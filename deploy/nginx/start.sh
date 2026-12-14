@@ -12,6 +12,15 @@ origin_host() {
 }
 
 app_host=$(origin_host "$APP_ORIGIN") || { echo 'Invalid APP_ORIGIN' >&2; exit 1; }
+API_UPSTREAM=${API_UPSTREAM:-}
+if [ -n "$API_UPSTREAM" ]; then
+  case "$API_UPSTREAM" in
+    *[!a-zA-Z0-9:.-]*) echo 'Invalid API_UPSTREAM' >&2; exit 1 ;;
+  esac
+  printf '%s\n' "$API_UPSTREAM" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9.-]*:[1-9][0-9]{0,4}$' &&
+    [ "${API_UPSTREAM##*:}" -le 65535 ] || { echo 'Invalid API_UPSTREAM' >&2; exit 1; }
+fi
+SANDBOX_ORIGIN=${SANDBOX_ORIGIN:-}
 sandbox_host=
 if [ -n "$SANDBOX_ORIGIN" ]; then
   sandbox_host=$(origin_host "$SANDBOX_ORIGIN") || { echo 'Invalid SANDBOX_ORIGIN' >&2; exit 1; }
@@ -28,6 +37,7 @@ if [ -z "$sandbox_host" ] || [ "$sandbox_host" = "$app_host" ]; then
 fi
 
 sed -e "$filter" \
+    -e 's|set \$api_upstream "";|set $api_upstream "'"$API_UPSTREAM"'";|' \
     -e "s|server_name glim\.localhost;|server_name $app_host;|" \
     -e "s|server_name glim-sandbox\.localhost;|server_name $sandbox_host;|" \
     -e "s|frame-ancestors [^;]*;|frame-ancestors $ancestors;|" \

@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "rootDir": ".",
+    "types": ["node", "vite/client"],
+    "customConditions": ["@glim/source"]
+  },
+  "include": ["src/wire.js", "src/**/*.ts", "src/**/*.tsx", "*.config.ts"],
+  "exclude": []
+}

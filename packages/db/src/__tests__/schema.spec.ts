@@ -8,7 +8,13 @@ import { describe, expect, it } from 'vitest'
 import { createDb, createPool } from '../client.js'
 import * as schema from '../schema/index.js'
 
+const authTables = [
+  'sessions', 'accounts', 'verifications', 'oauth_clients', 'oauth_resources',
+  'oauth_client_resources', 'oauth_consents', 'oauth_refresh_tokens', 'oauth_access_tokens',
+  'oauth_client_assertions',
+]
 const expectedTables = [
+  ...authTables,
   'users', 'user_invites', 'password_resets', 'external_identities', 'agent_grants',
   'spaces', 'space_members', 'domains', 'techniques', 'technique_relations',
   'assets', 'asset_versions', 'annotations', 'collections', 'collection_items',
@@ -49,8 +55,11 @@ const folder = new URL('../../drizzle/', import.meta.url)
 const up = readFileSync(new URL('0000_wave0_foundation.sql', folder), 'utf8')
 const down = readFileSync(new URL('0000_wave0_foundation.down.sql', folder), 'utf8')
 
-describe('Wave 0 schema', () => {
-  it('exports the 20 application tables and exactly the 25 contract enums', () => {
+const authUp = readFileSync(new URL('0001_wave1_auth.sql', folder), 'utf8')
+const authDown = readFileSync(new URL('0001_wave1_auth.down.sql', folder), 'utf8')
+
+describe('Wave 1A schema', () => {
+  it('exports the 30 application tables and exactly the 25 contract enums', () => {
     expect(tables.map(t => t.name).sort()).toEqual(expectedTables)
     expect(enums).toHaveLength(25)
     expect(Object.fromEntries(enums.map(e => [e.enumName, e.enumValues]))).toEqual(expectedEnums)
@@ -65,15 +74,16 @@ describe('Wave 0 schema', () => {
 
   it('loads only the UP statements through the Drizzle journal', () => {
     const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(folder) })
-    expect(migrations).toHaveLength(1)
+    expect(migrations).toHaveLength(2)
+    expect(migrations[1]?.sql).toEqual(authUp.split('--> statement-breakpoint'))
     expect(migrations[0]?.sql).toEqual(up.split('--> statement-breakpoint'))
     expect(up).toMatch(/^CREATE EXTENSION IF NOT EXISTS pg_trgm;/)
   })
 
   it('creates and removes the exact tables and ordered enum values', () => {
     const names = (sql: string, pattern: RegExp) => Array.from(sql.matchAll(pattern), m => m[1]).sort()
-    expect(names(up, /CREATE TABLE "public"\."(\w+)"/g)).toEqual(expectedTables)
-    expect(names(down, /DROP TABLE IF EXISTS "public"\."(\w+)"/g)).toEqual(expectedTables)
+    expect(names(up + authUp, /CREATE TABLE (?:"public"\.)?"(\w+)"/g)).toEqual(expectedTables)
+    expect(names(down + authDown, /DROP TABLE IF EXISTS "public"\."(\w+)"/g)).toEqual(expectedTables)
     const enumNames = Object.keys(expectedEnums).sort()
     expect(names(up, /CREATE TYPE "public"\."(\w+)"/g)).toEqual(enumNames)
     expect(names(down, /DROP TYPE IF EXISTS "public"\."(\w+)"/g)).toEqual(enumNames)
@@ -87,9 +97,10 @@ describe('Wave 0 schema', () => {
 
   it('includes every declared check, foreign key and index', () => {
     for (const table of tables) {
-      for (const check of table.checks) expect(up).toContain(`CONSTRAINT "${check.name}" CHECK`)
-      for (const fk of table.foreignKeys) expect(up).toContain(`ADD CONSTRAINT "${fk.getName()}"`)
-      for (const index of table.indexes) expect(up).toContain(`INDEX "${index.config.name}" ON "public"."${table.name}"`)
+      const migration = authTables.includes(table.name) ? authUp : up
+      for (const check of table.checks) expect(migration).toContain(`CONSTRAINT "${check.name}" CHECK`)
+      for (const fk of table.foreignKeys) expect(migration).toContain(`ADD CONSTRAINT "${fk.getName()}"`)
+      for (const index of table.indexes) expect(migration.replaceAll('"public".', '')).toContain(`INDEX "${index.config.name}" ON "${table.name}"`)
     }
   })
 

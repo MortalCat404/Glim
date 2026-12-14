@@ -16,6 +16,14 @@ type definitions (MIT), and TypeScript (Apache-2.0). Their distributions
 include their own license texts and third-party notices. Retain applicable
 licenses and attributions when redistributing bundled components.
 
+Reviewed third-party exceptions:
+  - lightningcss (MPL-2.0): build-time CSS compiler dependency of Tailwind CSS v4
+    (@tailwindcss/vite); not shipped in Glim runtime bundles.
+  - @img/sharp-libvips-* (LGPL-3.0-or-later): dynamically linked native libvips
+    binaries used by sharp (Apache-2.0) in the isolated worker image.
+  - gsap (GSAP Standard "no charge" license, https://gsap.com/standard-license):
+    locally pre-bundled inside the isolated apps/sandbox static preview build only.
+
 Public technique demonstrations
 -------------------------------
 Wave 0 includes no demonstration assets. Wave 3 will list each third-party

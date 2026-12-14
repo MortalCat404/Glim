@@ -1,0 +1,42 @@
+{
+  "name": "@glim/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "@glim/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "bootstrap:admin": "tsx src/cli/bootstrap-admin.ts",
+    "start": "node dist/server.js",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo"
+  },
+  "dependencies": {
+    "@better-auth/mcp": "1.7.30",
+    "@glim/contracts": "workspace:*",
+    "@glim/core": "workspace:*",
+    "@glim/db": "workspace:*",
+    "@glim/storage": "workspace:*",
+    "@hono/node-server": "2.1.11",
+    "@hono/zod-openapi": "1.6.4",
+    "@modelcontextprotocol/server": "2.5.0",
+    "better-auth": "1.7.30",
+    "drizzle-orm": "0.45.4",
+    "file-type": "22.3.0",
+    "hono": "5.0.2",
+    "pg": "8.23.1",
+    "pg-boss": "12.42.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}

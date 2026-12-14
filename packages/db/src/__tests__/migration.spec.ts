@@ -55,3 +55,20 @@ it('retains native hashes, text search and the partial favorite constraint', () 
   expect(up).toContain('CREATE UNIQUE INDEX "collections_one_favorite_per_user_idx" ' +
     'ON "public"."collections" ("owner_id") WHERE "is_favorite" = true;')
 })
+
+it('only adds Better Auth tables and binds both opaque token types to grants', () => {
+  const auth = read('0001_wave1_auth.sql')
+  const rollback = read('0001_wave1_auth.down.sql')
+  const latest = JSON.parse(read('meta/0001_snapshot.json'))
+  const journal = JSON.parse(read('meta/_journal.json'))
+  expect(latest.prevId).toBe(JSON.parse(read('meta/0000_snapshot.json')).id)
+  expect(latest.enums).toEqual(snapshot.enums)
+  expect(Object.keys(latest.tables)).toHaveLength(30)
+  for (const [key, table] of Object.entries(snapshot.tables)) expect(latest.tables[key]).toEqual(table)
+  expect(rollback).toContain(`WHERE created_at = ${journal.entries[1].when};`)
+  expect(rollback).not.toMatch(/\bCASCADE\b/i)
+  for (const kind of ['access', 'refresh']) {
+    expect(auth).toContain(`oauth_${kind}_tokens_grant_id_agent_grants_id_fk`)
+    expect(rollback.indexOf(`"oauth_${kind}_tokens"`)).toBeLessThan(rollback.indexOf('"sessions"'))
+  }
+})

@@ -1,0 +1,41 @@
+FROM node:24-bookworm-slim AS dependencies
+WORKDIR /app
+RUN npm install --global pnpm@11.22.0
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/db/package.json packages/db/
+COPY packages/core/package.json packages/core/
+COPY packages/storage/package.json packages/storage/
+COPY apps/worker/package.json apps/worker/
+
+FROM dependencies AS build
+RUN pnpm --filter @glim/worker... install --frozen-lockfile
+COPY packages/contracts/tsconfig.json packages/contracts/
+COPY packages/contracts/src packages/contracts/src
+COPY packages/db/tsconfig.json packages/db/
+COPY packages/db/src packages/db/src
+COPY packages/core/tsconfig.json packages/core/
+COPY packages/core/src packages/core/src
+COPY packages/storage/tsconfig.json packages/storage/
+COPY packages/storage/src packages/storage/src
+COPY apps/worker/tsconfig.json apps/worker/
+COPY apps/worker/src apps/worker/src
+RUN pnpm --filter @glim/worker... run build
+
+FROM dependencies AS production
+RUN pnpm --filter @glim/worker... install --prod --frozen-lockfile
+
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN groupadd --gid 10001 glim && useradd --no-create-home --uid 10001 --gid glim glim \
+    && install -d -o glim -g glim -m 0755 /var/lib/glim/storage
+COPY --from=production /app/ ./
+COPY --from=build /app/packages/contracts/dist packages/contracts/dist
+COPY --from=build /app/packages/db/dist packages/db/dist
+COPY --from=build /app/packages/core/dist packages/core/dist
+COPY --from=build /app/packages/storage/dist packages/storage/dist
+COPY --from=build /app/apps/worker/dist apps/worker/dist
+USER glim
+CMD ["node", "apps/worker/dist/main.js"]

@@ -1,0 +1,138 @@
+# AGENTS.md — Engineering Handbook for AI Agents Working on Glim
+
+> **Scope**: Applies to the entire `Glim` repository. Keep this file accurate, concise, and 100% open-source safe (no secrets, no internal company names/domains, no machine-local absolute paths).
+
+## 1. Repository Identity & Architecture
+
+**Glim (拾灵)** is an Apache-2.0 self-hosted team visual memory & controlled visual taxonomy platform.
+
+- **Runtime**: Node.js 24 LTS (`>=24.0.0`), TypeScript 5.9 (strict), `pnpm@11.22.0`, Turborepo v2.
+- **Package scope**: `@glim/*`. All workspace packages are ESM (`"type": "module"`) with `.js` relative import extensions (`moduleResolution: "NodeNext"`).
+- **4-Container Topology** (`deploy/docker-compose.yml`, 4 vCPU / 16 GB RAM target, **zero Redis**, **zero separate IAM**, **zero GPU required**):
+  1. `nginx` (`nginx:1.27-alpine`) — Main origin (`APP_ORIGIN`), optional isolated sandbox origin (`SANDBOX_ORIGIN` serving `apps/sandbox/dist/runner.html`), and authenticated media gateway (`X-Accel-Redirect`, `proxy_cache_lock`, header stripping).
+  2. `api` (`deploy/Dockerfile.api`, non-root UID `10001`) — Hono 5 modular monolith: REST API, Better Auth (`emailAndPassword` + `@better-auth/mcp`), Remote MCP (`/mcp`, `@modelcontextprotocol/server` v2), atomic upload routes, and media gateway auth. **Sole runtime enforcement point for authorization and audit.**
+  3. `worker` (`deploy/Dockerfile.worker`, non-root UID `10001`, `read_only: true`, `cap_drop: [ALL]`, isolated `/tmp`) — `pg-boss` v12 consumer running `execa` -> `ffmpeg`/`ffprobe` (`-protocol_whitelist file`, locked demuxer), `sharp` v0.35, ThumbHash, 64-bit pHash, `scdet` adaptive shot detection, short-GOP clip previews, and OWASP SSRF-pinned URL fetching.
+  4. `postgres` (`postgres:17-alpine`) — 30 tables, 25 enums, full-text + `pg_trgm` search, native `bit(64)` pHash, `pg-boss` v12 job queue, and Better Auth tables.
+
+## 2. Workspace Package Graph & Key Exports
+
+```text
+packages/contracts (@glim/contracts)   ← Frozen Zod v4.6.7 DTOs, enums, errors, policy/MCP/prompt/audit contracts
+        │
+        ├──► packages/db      (@glim/db)      ← Drizzle PG17 schema (30 tables, 25 enums), migrations + .down.sql rollback
+        ├──► packages/storage (@glim/storage) ← StorageDriver (local | s3 | aliyun-oss), key builders, shared pg-boss media queue
+        │
+        ▼
+packages/core      (@glim/core)        ← Single source of truth: @glim/core/policy (+ PG17 SQL filters) & @glim/core/audit
+        │
+        ├──► apps/api      (@glim/api)     ← Hono REST + Better Auth + MCP OAuth 2.1 + Upload/Media routes + bootstrap:admin CLI
+        ├──► apps/worker   (@glim/worker)  ← pg-boss v12 consumer + FFmpeg/sharp two-stage pipeline + SSRF fetcher
+        ├──► apps/sandbox  (@glim/sandbox) ← Self-contained single-file dist/runner.html (zero CDN, Sucrase whitelist, MessageChannel)
+        └──► apps/web      (@glim/web)     ← React 19 + Vite 7.3.6 + Tailwind v4 + Base UI + Paraglide v2 + 0Hz PlaybackCoordinator
+```
+
+### Important Integration Entrypoints
+- **API composition (`apps/api/src/app.ts`)**: `createApp({ db, config, registerRoutes })` registers auth + MCP + error handling + CSRF `Origin` checks + `Cache-Control: no-store`. Feature tracks plug routes in via `registerRoutes` (see `apps/api/src/routes/index.ts`).
+- **Actor resolution**: Always use `resolveWebActor(c, deps)` (`apps/api/src/auth/middleware.ts`) or `resolveMcpActor(req, db, config)` (`apps/api/src/mcp/auth.ts`). Never trust cached session/grant claims.
+- **Transactional job enqueue (`@glim/storage`)**: Always enqueue `pg-boss` v12 jobs inside the same PostgreSQL transaction using `enqueueMediaJob(fromDrizzle(tx, sql), payload, boss)`.
+- **Playback & Sandbox coordination (`apps/web`)**: Use `playbackCoordinator` (`apps/web/src/lib/playback/coordinator.ts`) and `MotionSandbox` / `singleActiveSandbox` (`apps/web/src/components/sandbox/`). Detail modals MUST call `enterDetailMutex(id)` / `exitDetailMutex(id)`.
+- **i18n (`apps/web`)**: Add bilingual UI strings to BOTH `apps/web/messages/zh-CN.json` and `apps/web/messages/en.json` (key parity is enforced by tests; Paraglide compiles to `apps/web/src/i18n/paraglide/`).
+
+## 3. Non-Negotiable Security & Engineering Redlines
+
+Every agent MUST obey these invariants without exception:
+
+1. **Contract-First (`@glim/contracts` & `@glim/db`)**:
+   - Change schemas in `@glim/contracts` and `@glim/db` before changing consumers.
+   - Any DB schema change MUST include a matching Drizzle migration (`pnpm run db:generate` -> 0 drift), an explicit `.down.sql` rollback file, and pass `pnpm run db:rollback-check` on real PostgreSQL 17.
+2. **Single Authorization & Audit Source (`@glim/core`)**:
+   - NEVER re-implement permission logic ad-hoc in routes, MCP handlers, or workers. Always call `policyService` (`@glim/core/policy`) and permission-first SQL filters (`buildReadableAssetsWhere`, `buildMcpCatalogAssetsWhere`, `buildMcpInboxAssetsWhere`).
+   - NEVER cache positive authorization decisions (`cookieCache: { enabled: false }`, no `LISTEN/NOTIFY` positive authz cache). Every API, MCP, and media request verifies current `users.status = 'ACTIVE'` and `agent_grants.revoked_at IS NULL` directly against primary PG17. Revocation MUST deny the very next request (0 pass-through).
+   - Write all audit records through `auditService` (`@glim/core/audit`) inside the same DB transaction (`tx`) as the business mutation. Never log plaintext tokens, passwords, cookies, Authorization headers, API keys, or `/invite/*` / `/reset-password/*` URLs.
+3. **0-SMTP Authentication & Better Auth MCP**:
+   - Configure `emailAndPassword({ disableSignUp: true, minPasswordLength: 10 })` (no public self-signup).
+   - Register ONLY `@better-auth/mcp` (`mcp()`); **NEVER** register `@better-auth/oauth-provider` simultaneously. Place `disabledPaths` at Better Auth root config (blocking public signup and anonymous DCR).
+   - OAuth tokens are opaque, stored ONLY as SHA-256 hashes, bound to `agent_grants.id` + `issuer`, with `refreshTokenReuseInterval: 0` (replay revokes the grant) and fresh `grant_id` on every re-authorization.
+   - Invite tokens (72h default, 30m bootstrap) and password reset tokens (30m default) are 256-bit CSPRNG, stored ONLY as hex SHA-256 (`token_hash`), consumed via atomic single-statement SQL `UPDATE ... WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > NOW() RETURNING *`.
+   - Password resets atomically revoke all existing Web sessions for that user. Disabling a user atomically revokes all Web sessions, all `agent_grants`, and all OAuth access/refresh tokens in one transaction (re-enabling NEVER revives old grants).
+   - First-admin cold start uses `pnpm --filter @glim/api bootstrap:admin --email <email> [--name <name>]` printing a single-use 30-minute link; NEVER hardcode default admin passwords.
+4. **Storage, Atomic Uploads & Media Gateway**:
+   - Uploads go strictly to isolated temp keys (`tmp-uploads/{sessionId}/{randomKey}`). On completion, re-verify actor & session ownership, inspect actual bytes + file magic bytes (`file-type`, strictly rejecting SVG/HTML/scripts/executables), copy server-side to immutable `assets/originals/{assetId}/{version}/{sha256}.{ext}`, then create asset + enqueue `pg-boss` job **in the same PostgreSQL transaction**.
+   - All protected media reads go through `GET|HEAD /media/:assetId/:variant/:version` (`Range` + conditional `304` authenticated BEFORE cache hit).
+   - Active non-confidential `TEAM_PUBLIC` derivatives: `Cache-Control: private, no-cache` + strong `ETag`, served via Nginx `X-Accel-Redirect` (`local-cache` / `upstream-cache` with `proxy_cache_lock`).
+   - Confidential assets, personal drafts, embargoed project spaces, and all `original` files: `Cache-Control: private, no-store` and `proxy_cache off` (and bypass Nginx static `If-None-Match: *` quirk).
+   - Strip client `Cookie` and `Authorization` before proxying upstream to storage; hide upstream `Set-Cookie`, `Cache-Control`, `ETag`, `Location`.
+5. **Isolated Media Worker (`apps/worker`)**:
+   - Use `execa` calling `ffmpeg`/`ffprobe` directly (**NEVER** use archived `fluent-ffmpeg`).
+   - Enforce `-protocol_whitelist file`, explicit demuxer (`-f mov`/`matroska`), pixel/duration/frame caps, `-threads 2`, hard process-group `SIGKILL` timeouts, stripped `env`, and non-root execution. Never pass user-supplied URLs to `ffmpeg`/`ffprobe`.
+   - Any external URL fetch MUST go through `fetchExternalUrl` (`apps/worker/src/ssrf.ts`), which checks DNS against all private/loopback/link-local/IPv6-mapped ranges, pins the socket to the validated IP (anti-DNS-rebinding), and re-validates every redirect hop.
+   - Before writing worker results to DB, re-check `assets.status === 'ACTIVE' && assets.currentVersion === job.version`. On failure, preserve `whySaved`, `sourceUrl`, and original file with `processState = 'FAILED'` for one-click retry.
+6. **Cross-Site UI Motion Sandbox (`apps/sandbox` & `apps/web/src/components/sandbox`)**:
+   - Enabled ONLY when `validateSandboxOrigin(appOrigin, sandboxOrigin)` approves a distinct site. **NEVER** fall back to same-host port swapping or same eTLD+1 subdomains. When unconfigured/unsafe, degrade gracefully via `<SandboxFallback />`.
+   - `apps/sandbox` builds a single self-contained `dist/runner.html` with all whitelisted libraries locally pre-bundled (zero CDN URLs) and excluded from the host `apps/web` bundle.
+   - Embed strictly with `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" />` (never `allow-same-origin`, `allow-top-navigation`, `allow-popups`, `allow-forms`), dual-confirmed one-shot `MessageChannel` handshake with 256-bit nonce, fresh iframe realm per snippet change, and strict anti-exfiltration CSP (`connect-src 'none'`, `worker-src 'none'`, `frame-src 'none'`, `object-src 'none'`, `form-action 'none'`, `base-uri 'none'`).
+7. **Frontend Rendering Performance Iron Laws (`apps/web`)**:
+   - Event-driven **0Hz idle `PlaybackCoordinator`**: zero active `requestAnimationFrame` loops when idle; 150ms hover single-active; detail modal mutex pauses gallery & sandbox; honor `prefers-reduced-motion`.
+   - Animate compositor properties (`transform`, `opacity`) only — never animate layout properties.
+   - Cap simultaneous `backdrop-filter` layers at `<= 3` (sidebar/rail, sticky topbar, active modal/drawer); cards and license badges use translucent solid backgrounds + 1px borders.
+   - Forbidden technologies: MinIO community edition, `fluent-ffmpeg`, Redis/Valkey, Kubernetes, browser `Web Speech API`, `immutable` caching for team media.
+
+## 4. Essential Commands & Conventions
+
+### Dual-`tsconfig` Clean-Checkout Convention
+Every workspace package (`packages/*`, `apps/*`) MUST support `pnpm run clean && pnpm -r typecheck && pnpm -r build` on a clean checkout **before** any `dist/` exists:
+- `package.json` `exports`: place `"@glim/source": "./src/..."` BEFORE `"types": "./dist/..."` and `"default": "./dist/..."`.
+- `tsconfig.typecheck.json`: `"noEmit": true`, `"customConditions": ["@glim/source"]`, includes tests.
+- `tsconfig.json`: emits `dist/` from `rootDir: "src"`, excludes `**/*.spec.ts` and `**/*.test.ts`.
+
+### Verification Commands (Node 24 LTS)
+```sh
+pnpm run check:licenses                      # Apache-2.0 dependency license compliance gate (414 packages)
+node --test scripts/check-licenses.test.mjs  # License scanner regression tests
+pnpm run clean && pnpm -r typecheck && pnpm -r build
+pnpm run db:generate                         # Must report 0 drift when schema is frozen
+pnpm run db:migrate                          # Apply PG17 migrations against DATABASE_URL
+pnpm run db:rollback-check                   # PG17 UP -> verify 30 tables / bit(64) / CHECKs -> DOWN -> UP
+pnpm run test                                # Run all workspace tests (set DATABASE_URL for live PG17 tests)
+pnpm run test:authz                          # Run 10,720-cell policy matrix + 420 PG17 SQL parity + audit tests
+node apps/sandbox/scripts/check-browser.mjs  # Real Playwright Chromium cross-site sandbox security test
+pnpm --filter @glim/api bootstrap:admin --email admin@example.org --name Admin
+```
+
+### Local Infrastructure (Docker Compose)
+```sh
+# Lightweight Wave 0/dev infra (PG17 + dual-origin Nginx):
+cp -n deploy/.env.example deploy/.env
+docker compose -f deploy/docker-compose.yml up -d --wait
+
+# Full 4-container stack (PG17 + Nginx + non-root API + non-root Worker):
+API_UPSTREAM=api:3000 AUTH_SECRET="<32+ char local secret>" \
+  docker compose -f deploy/docker-compose.yml --profile full up -d --build --wait
+```
+Default local origins: `http://glim.localhost:8080` and `http://glim-sandbox.localhost:8080`.
+
+### Open-Source & License Policy
+- License: **Apache-2.0**. Prefer `MIT`, `Apache-2.0`, `ISC`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `CC0-1.0`.
+- `scripts/check-licenses.mjs` scans `node_modules`, `packages/*`, and `apps/*`, strictly rejecting `GPL*`, `AGPL*`, `SSPL*`, `BUSL*`, and unreviewed `LGPL*`/`MPL*`/custom licenses.
+- Approved SPDX exception: `Apache-2.0 WITH LLVM-exception` (`@bytecodealliance/*`, build-time Paraglide tooling).
+- Reviewed package-scoped exceptions (in `scripts/check-licenses.mjs` and `NOTICE`):
+  - `vite` pinned to `7.3.6` in `pnpm-workspace.yaml`.
+  - `lightningcss` / `lightningcss-*` (`MPL-2.0`): build-time Tailwind CSS v4 dependency, not shipped in runtime bundles.
+  - `@img/sharp-libvips-*` (`LGPL-3.0-or-later`): dynamically linked native libvips runtime for `sharp` (`Apache-2.0`) in `apps/worker`.
+  - `gsap` (GSAP Standard "no charge" license): isolated preview library bundled inside `apps/sandbox/dist/runner.html` only.
+- Never commit secrets, `.env` files, proprietary assets, or internal URLs. `gitleaks` scans full Git history in CI.
+
+## 5. Wave Status & File Ownership Matrix
+
+- **Wave 0 (Frozen, Commit `5162763`)**: OSS hygiene, monorepo, `@glim/contracts`, `@glim/db` (base 20 tables), `@glim/core` (`PolicyService`, `AuditService`), `tests/authz`. Gate G0 passed.
+- **Wave 1 (Implemented, Gate G1 Verification)**:
+  - **Track 1A**: `packages/db` (`0001_wave1_auth` + 10 Better Auth/OAuth tables -> 30 tables total), `apps/api/src/{auth,mcp,cli,app.ts,config.ts,server.ts}`.
+  - **Track 1B**: `packages/storage/*`, `apps/worker/*`, `apps/api/src/routes/{uploads,media,index}.ts`, `deploy/{nginx/*,docker-compose.yml,Dockerfile.api,Dockerfile.worker}`.
+  - **Track 1C**: `apps/sandbox/*` (single-file `dist/runner.html`), `apps/web/src/components/sandbox/*`.
+  - **Track 1D**: `apps/web/src/{styles,components/ui,layouts,i18n,lib/playback,routes}/*`, `apps/web/messages/*`.
+- **Wave 2 (Upcoming — Business Loop, 4 Disjoint Tracks)**:
+  - **Track 2A (Capture, Dedupe, Inbox & Annotations)**: `packages/core/src/ingest/*`, `apps/api/src/routes/assets*`, `apps/api/src/routes/annotations*`, `apps/web/src/features/capture/*`, `apps/web/src/features/inbox/*`.
+  - **Track 2B (Discover, Unified Library, Inline Smart Tag Bar & Bilingual Search)**: `packages/core/src/taxonomy/*`, `packages/core/src/search/*`, `apps/api/src/routes/{taxonomy,search,events}*`, `apps/web/src/features/{discover,library,search}/*`.
+  - **Track 2C (Prompt Compiler, `.md` Spec, Basket, Collections & Tombstones)**: `packages/core/src/{prompts,collections}/*`, `apps/api/src/routes/{prompts,collections}*`, `apps/web/src/features/{detail,basket,collections}/*`.
+  - **Track 2D (MCP 10 Tools, Official Skill, Motion 3-Start, Optional AI & Admin)**: `apps/api/src/mcp/tools/*`, `packages/ai/*`, `packages/skill/*`, `apps/api/src/routes/admin*`, `apps/web/src/features/{motion-studio,agents,admin}/*`.
+- **Rule for parallel agents**: Edit ONLY files inside your assigned track boundary. Do not run `git commit` unless explicitly instructed. Always clean up any temporary verification directories before finishing.

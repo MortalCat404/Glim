@@ -1,0 +1,61 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createRootRoute, createRoute, createRouter, lazyRouteComponent, Navigate, Outlet, RouterProvider,
+} from '@tanstack/react-router'
+import { ToastProvider } from './components/ui/Toast.js'
+import { LocaleProvider } from './i18n/locale.js'
+import { validateFilters } from './layouts/navigation.js'
+import { AuthPage } from './routes/auth/AuthPage.js'
+import { WorkspacePage } from './routes/WorkspacePage.js'
+import { ThemeProvider } from './styles/theme.js'
+
+const client = new QueryClient()
+const home = () => <Navigate to="/discover" replace />
+const root = createRootRoute({ component: Outlet, notFoundComponent: home })
+const index = createRoute({ getParentRoute: () => root, path: '/', component: home })
+const login = createRoute({
+  getParentRoute: () => root, path: '/login', component: () => <AuthPage mode="login" />,
+})
+const invite = createRoute({
+  getParentRoute: () => root, path: '/invite/$token',
+  component: function Invite() {
+    const { token } = invite.useParams()
+    return <AuthPage mode="invite" key={token} token={token} />
+  },
+})
+const reset = createRoute({
+  getParentRoute: () => root, path: '/reset-password/$token',
+  component: function Reset() {
+    const { token } = reset.useParams()
+    return <AuthPage mode="reset" key={token} token={token} />
+  },
+})
+const workspace = createRoute({
+  getParentRoute: () => root, id: 'workspace',
+  component: lazyRouteComponent(() => import('./routes/Workspace.js'), 'Workspace'),
+})
+const pages = (['discover', 'library', 'inbox', 'collections', 'agents', 'admin'] as const).map(page =>
+  createRoute({
+    getParentRoute: () => workspace,
+    path: page,
+    validateSearch: validateFilters,
+    component: () => <WorkspacePage page={page} />,
+  }))
+const routeTree = root.addChildren([index, login, invite, reset, workspace.addChildren(pages)])
+const router = createRouter({ routeTree, defaultGcTime: 0, defaultPreload: false })
+
+declare module '@tanstack/react-router' {
+  interface Register { router: typeof router }
+}
+
+export function App() {
+  return (
+    <ThemeProvider>
+      <LocaleProvider>
+        <QueryClientProvider client={client}>
+          <ToastProvider><RouterProvider router={router} /></ToastProvider>
+        </QueryClientProvider>
+      </LocaleProvider>
+    </ThemeProvider>
+  )
+}

@@ -8,3 +8,6 @@ overrides:
 
 allowBuilds:
   esbuild: true
+
+minimumReleaseAgeExclude:
+  - pg-boss@12.42.0

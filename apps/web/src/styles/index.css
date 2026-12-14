@@ -1,0 +1,120 @@
+@import "tailwindcss" source(none);
+@import "./controls.css";
+@import "./shell.css";
+@source "../components";
+@source "../layouts";
+@source "../routes";
+
+@theme inline {
+  --color-secondary: var(--text-2);
+  --color-muted: var(--text-3);
+  --color-brand-fg: var(--brand-fg);
+  --color-surface: var(--surface);
+  --color-accent-fg: var(--accent-fg);
+  --font-sans: var(--font);
+}
+
+:root {
+  --brand: oklch(from #6c4acc l c h);
+  --brand-hi: oklch(from #8263df l c h);
+  --accent: oklch(from #f2b476 l c h);
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --nav-h: 64px;
+  --sidebar-w: 244px;
+  --rail-w: 60px;
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
+}
+
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg: oklch(from #0b0a0f l c h);
+  --bg-2: oklch(from #100e16 l c h);
+  --surface: oklch(from #15131d l c h);
+  --surface-2: oklch(from #1c1926 l c h);
+  --surface-3: oklch(from #262233 l c h);
+  --surface-4: oklch(from #322d42 l c h);
+  --line: rgb(240 236 248 / 7%);
+  --line-2: rgb(240 236 248 / 13%);
+  --line-3: rgb(240 236 248 / 22%);
+  --text: oklch(from #f1eef7 l c h);
+  --text-2: oklch(from #b2abc0 l c h);
+  --text-3: oklch(from #837b94 l c h);
+  --brand-fg: oklch(from #a992ff l c h);
+  --brand-soft: oklch(from var(--brand) l c h / 16%);
+  --brand-soft-2: oklch(from var(--brand) l c h / 28%);
+  --accent-fg: oklch(from #f5be86 l c h);
+  --accent-soft: oklch(from var(--accent) l c h / 14%);
+  --ok: oklch(from #3dba7e l c h);
+  --warn: oklch(from #e6c23a l c h);
+  --danger: oklch(from #e5584f l c h);
+  --shadow-1: inset 0 1px 0 #ffffff0a, 0 8px 24px #0006;
+  --shadow-2: inset 0 1px 0 #ffffff0d, 0 24px 80px #000a;
+  --scrim: rgb(6 5 9 / 82%);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: oklch(from #f6f5f9 l c h);
+  --bg-2: oklch(from #efedf4 l c h);
+  --surface: oklch(100% 0 0);
+  --surface-2: oklch(from #f5f3f9 l c h);
+  --surface-3: oklch(from #ece9f3 l c h);
+  --surface-4: oklch(from #e1dde9 l c h);
+  --line: rgb(48 37 55 / 8%);
+  --line-2: rgb(48 37 55 / 14%);
+  --line-3: rgb(48 37 55 / 24%);
+  --text: oklch(from #2d2234 l c h);
+  --text-2: oklch(from #5a5168 l c h);
+  --text-3: oklch(from #7d748b l c h);
+  --brand-fg: oklch(from #5a39bf l c h);
+  --brand-soft: oklch(from var(--brand) l c h / 9%);
+  --brand-soft-2: oklch(from var(--brand) l c h / 18%);
+  --accent-fg: oklch(from #ae6319 l c h);
+  --accent-soft: oklch(from var(--accent) l c h / 22%);
+  --ok: oklch(from #19794b l c h);
+  --warn: oklch(from #826600 l c h);
+  --danger: oklch(from #c4312a l c h);
+  --shadow-1: 0 1px 2px #3025370f, 0 8px 24px #3025370d;
+  --shadow-2: 0 24px 80px #30253733;
+  --scrim: rgb(32 24 42 / 52%);
+}
+
+@layer base {
+  body {
+    color: var(--text);
+    background: var(--bg);
+    font: 14px/1.55 var(--font);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, [role="menuitem"] { cursor: pointer; }
+  button:disabled, [data-disabled] { cursor: default; opacity: .5; }
+  :focus-visible { outline: 2px solid var(--brand-fg); outline-offset: 2px; }
+  ::selection { background: var(--brand-soft-2); }
+  svg.lucide { width: 16px; height: 16px; flex: none; stroke-width: 1.75; }
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border: 1px solid var(--line-2);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font: 11px/1 var(--mono);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

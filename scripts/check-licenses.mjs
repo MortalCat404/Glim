@@ -7,6 +7,32 @@ const allowed = new Set([
   'Zlib', 'Python-2.0', 'WTFPL', 'Artistic-2.0', 'MIT-0', 'PostgreSQL',
 ])
 
+const allowedWithExceptions = new Set([
+  'Apache-2.0 WITH LLVM-exception',
+])
+
+// Strictly scoped, reviewed third-party exceptions documented in NOTICE & AGENTS.md.
+// All copyleft GPL/AGPL/SSPL/BUSL and unreviewed LGPL/MPL/custom licenses remain rejected.
+const reviewedExceptions = [
+  {
+    match: /^lightningcss(?:-[a-z0-9-]+)?$/,
+    license: 'MPL-2.0',
+  },
+  {
+    match: /^@img\/sharp-libvips-[a-z0-9-]+$/,
+    license: 'LGPL-3.0-or-later',
+  },
+  {
+    match: /^gsap$/,
+    license: "Standard 'no charge' license: https://gsap.com/standard-license.",
+  },
+]
+
+function isReviewedException(name, value) {
+  if (typeof name !== 'string' || typeof value !== 'string') return false
+  return reviewedExceptions.some(entry => entry.match.test(name) && entry.license === value)
+}
+
 // Parse all operands, even after the boolean result is known. A malformed
 // suffix must invalidate the expression. SPDX gives AND precedence over OR.
 function permitsExpression(expression) {
@@ -33,8 +59,8 @@ function permitsExpression(expression) {
     const id = identifier()
     if (tokens[cursor] === 'WITH') {
       cursor++
-      identifier()
-      return false // No license-plus-exception pair is approved.
+      const exception = identifier()
+      return allowedWithExceptions.has(`${id} WITH ${exception}`)
     }
     // Exact matches only. GPL*, AGPL*, LGPL*, SSPL*, EUPL*, BUSL*, CPAL*,
     // OSL* and unknown identifiers all fail this branch.
@@ -97,7 +123,7 @@ function inspectPackage(directory) {
   try {
     const pkg = JSON.parse(readFileSync(manifest, 'utf8'))
     const license = pkg.license ?? pkg.licenses
-    if (!permitsLicense(license)) {
+    if (!permitsLicense(license) && !isReviewedException(pkg.name, license)) {
       const label = `${pkg.name ?? relative(root, path)}@${pkg.version ?? '?'}`
       violations.push(`${label} — ${JSON.stringify(license) ?? '<missing>'} (${relative(root, path)})`)
     }
@@ -130,6 +156,7 @@ function scanModules(directory) {
 
 scanModules(join(root, 'node_modules'))
 for (const directory of directories(join(root, 'packages'))) inspectPackage(directory)
+for (const directory of directories(join(root, 'apps'))) inspectPackage(directory)
 
 if (violations.length) {
   console.error(`License check failed for ${violations.length} of ${packages.size} packages:`)

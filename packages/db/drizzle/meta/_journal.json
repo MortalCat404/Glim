@@ -8,6 +8,13 @@
       "when": 1797217200000,
       "tag": "0000_wave0_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797223768944,
+      "tag": "0001_wave1_auth",
+      "breakpoints": true
     }
   ]
 }

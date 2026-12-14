@@ -1,5 +1,23 @@
 name: glim
 
+x-runtime: &runtime
+  DATABASE_URL: "postgresql://${POSTGRES_USER:-glim}:${POSTGRES_PASSWORD:-local}@postgres:5432/${POSTGRES_DB:-glim}"
+  STORAGE_DRIVER: "${STORAGE_DRIVER:-local}"
+  LOCAL_STORAGE_ROOT: /var/lib/glim/storage
+  S3_ENDPOINT: "${S3_ENDPOINT:-}"
+  S3_INTERNAL_ENDPOINT: "${S3_INTERNAL_ENDPOINT:-}"
+  S3_REGION: "${S3_REGION:-}"
+  S3_BUCKET: "${S3_BUCKET:-}"
+  S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-}"
+  S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:-}"
+  S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-false}"
+  OSS_ENDPOINT: "${OSS_ENDPOINT:-}"
+  OSS_INTERNAL_ENDPOINT: "${OSS_INTERNAL_ENDPOINT:-}"
+  OSS_REGION: "${OSS_REGION:-}"
+  OSS_BUCKET: "${OSS_BUCKET:-}"
+  OSS_ACCESS_KEY_ID: "${OSS_ACCESS_KEY_ID:-}"
+  OSS_ACCESS_KEY_SECRET: "${OSS_ACCESS_KEY_SECRET:-}"
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -33,13 +51,20 @@ services:
     environment:
       APP_ORIGIN: "${APP_ORIGIN:-http://glim.localhost:${HTTP_PORT:-8080}}"
       SANDBOX_ORIGIN: "${SANDBOX_ORIGIN-http://glim-sandbox.localhost:${HTTP_PORT:-8080}}"
+      API_UPSTREAM: "${API_UPSTREAM:-}"
     command: ["/bin/sh", "/etc/nginx/start.sh"]
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/start.sh:/etc/nginx/start.sh:ro
-      - glim_local_storage:/var/lib/glim/storage:ro
+      - ../apps/sandbox/dist:/var/www/glim-sandbox:ro
+      - type: volume
+        source: glim_local_storage
+        target: /var/lib/glim/storage
+        read_only: true
+        volume:
+          nocopy: true
     healthcheck:
       test:
         - CMD-SHELL
@@ -48,10 +73,55 @@ services:
       timeout: 3s
       retries: 12
 
-  # Wave 1: api (glim-api) joins this network behind Nginx for /api, /mcp
-  # and /media. Both api and worker (glim-worker) wait for healthy postgres,
-  # use postgres:5432 and mount glim_local_storage read-write at LOCAL_STORAGE_ROOT.
-  # The worker consumes PostgreSQL jobs without publishing any host ports.
+  # For the full profile, set API_UPSTREAM=api:3000 and supply AUTH_SECRET (32+ characters).
+  api:
+    profiles: ["full"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    user: "10001:10001"
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *runtime
+      APP_ORIGIN: "${APP_ORIGIN:-http://glim.localhost:${HTTP_PORT:-8080}}"
+      AUTH_SECRET: "${AUTH_SECRET:-}"
+      TRUST_PROXY: "true"
+      MEDIA_ACCEL_MODE: nginx
+    command: ["sh", "-ec", "node packages/db/dist/migrate.js && exec node apps/api/dist/server.js"]
+    volumes:
+      - glim_local_storage:/var/lib/glim/storage
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/auth/ok').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+
+  worker:
+    profiles: ["full"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.worker
+    user: "10001:10001"
+    init: true
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      <<: *runtime
+    cpus: 2.0
+    mem_limit: 4g
+    pids_limit: 128
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 11m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=1g,uid=10001,gid=10001,mode=0700
+    volumes:
+      - glim_local_storage:/var/lib/glim/storage
 
 volumes:
   glim_pg_data:

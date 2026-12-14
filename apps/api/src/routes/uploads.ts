@@ -1,0 +1,281 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { extname } from 'node:path'
+import { Readable } from 'node:stream'
+import {
+  AssetDtoSchema, CompleteUploadRequestSchema, CompleteUploadResponseSchema, CreateAssetRequestSchema,
+  InitUploadRequestSchema, InitUploadResponseSchema, UPLOAD_LIMITS_BYTES, type MediaType,
+} from '@glim/contracts'
+import { buildReadableAssetsWhere, policyService } from '@glim/core/policy'
+import { assets, assetVersions, spaces, uploadSessions, type GlimDb } from '@glim/db'
+import { enqueueMediaJob, LocalStorageDriver, mediaExtensions, originalAssetKey, readManifest, tempUploadKey,
+  type StorageDriver } from '@glim/storage'
+import { and, eq, gt, inArray, ne, sql } from 'drizzle-orm'
+import { fileTypeFromBuffer } from 'file-type'
+import type { Context, MiddlewareHandler } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { fromDrizzle } from 'pg-boss'
+import { z } from 'zod'
+import type { ApiApp, ApiDeps } from '../app.js'
+import { AuthError, lockActiveUser, projectSpaces, record } from '../auth/common.js'
+import { resolveWebActor, type ApiEnv } from '../auth/middleware.js'
+import type { MediaServices } from './index.js'
+
+const maxSize = (type: MediaType) => type === 'IMAGE' ? UPLOAD_LIMITS_BYTES.IMAGE : UPLOAD_LIMITS_BYTES.VIDEO
+const invalid = () => new AuthError('UPLOAD_SESSION_INVALID')
+const signatureError = () => new AuthError('INVALID_FILE_SIGNATURE')
+const tooLarge = () => new AuthError('FILE_TOO_LARGE', 413)
+const smallBody = bodyLimit({ maxSize: 64 * 1024, onError: () => { throw tooLarge() } })
+
+const fields = CreateAssetRequestSchema.shape
+const completeBody = CompleteUploadRequestSchema.extend({
+  sessionId: z.uuid().optional(), title: fields.title, whySaved: fields.whySaved,
+  sourceUrl: fields.sourceUrl, spaceType: fields.spaceType, spaceId: fields.spaceId, licenseType: fields.licenseType,
+}).refine(p => (p.spaceType === 'PROJECT_SPACE') === Boolean(p.spaceId))
+  .refine(p => {
+    if (!p.sourceUrl) return true
+    const url = URL.parse(p.sourceUrl)
+    return url && !url.username && !url.password
+  })
+
+async function body(c: Context) {
+  const text = await c.req.text()
+  try { return text ? JSON.parse(text) as unknown : {} }
+  catch { throw new AuthError('VALIDATION_ERROR') }
+}
+
+async function sessionFor(db: GlimDb, storage: StorageDriver, id: string, ownerId: string) {
+  const [row] = await db.select().from(uploadSessions).where(eq(uploadSessions.id, z.uuid().parse(id)))
+  if (!row || row.storageDriver !== storage.driver) throw invalid()
+  if (row.ownerId !== ownerId) throw new AuthError('FORBIDDEN', 403)
+  if (row.expiresAt.getTime() <= Date.now() || row.status === 'EXPIRED') throw new AuthError('UPLOAD_SESSION_EXPIRED')
+  if (row.status !== 'INITIATED' && row.status !== 'UPLOADED') throw invalid()
+  return row
+}
+
+async function* bounded(body: ReadableStream<Uint8Array>, limit: number) {
+  let bytes = 0
+  const reader = body.getReader()
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > limit) throw tooLarge()
+      yield value
+    }
+    if (!bytes) throw tooLarge()
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}
+
+// A presigned PUT may still be valid between HEAD, the magic-byte read and COPY.
+// Bind the inspected prefix to the digest, then verify the immutable cloud copy.
+async function digest(storage: StorageDriver, key: string, size: number, prefix?: Buffer) {
+  const { stream } = await storage.getObjectStream(key)
+  let bytes = 0
+  const hash = createHash('sha256')
+  for await (const chunk of stream) {
+    if (prefix && bytes < prefix.length &&
+      !prefix.subarray(bytes, bytes + chunk.length).equals(chunk.subarray(0, prefix.length - bytes))) {
+      throw signatureError()
+    }
+    bytes += chunk.length
+    if (bytes > size) throw tooLarge()
+    hash.update(chunk)
+  }
+  if (bytes !== size) throw signatureError()
+  return hash.digest('hex')
+}
+
+async function inspect(storage: StorageDriver, row: typeof uploadSessions.$inferSelect) {
+  const object = await storage.headObject(row.tmpStorageKey)
+  if (!object) throw invalid()
+  const { sizeBytes } = object
+  if (sizeBytes <= 0 || sizeBytes > Math.min(row.sizeBytes, maxSize(row.mediaType))) throw tooLarge()
+  const bytes = await storage.readBytes(row.tmpStorageKey, Math.min(sizeBytes, 64 * 1024))
+  const detected = await fileTypeFromBuffer(bytes).catch(() => undefined)
+  const ext = mediaExtensions.get(row.mimeType)
+  if (!detected || detected.mime !== row.mimeType || !ext ||
+    !ext.includes(extname(row.fileName).slice(1).toLowerCase())) throw signatureError()
+  const sha256 = await digest(storage, row.tmpStorageKey, sizeBytes, bytes)
+  if (row.declaredSha256 && row.declaredSha256.toLowerCase() !== sha256) throw signatureError()
+  return { sizeBytes, sha256, mimeType: detected.mime, ext: ext[0]! }
+}
+
+// Another completion can commit and remove the temporary object during a read.
+function tempReadError(error: unknown): never {
+  const e = error as { code?: string; status?: number; $metadata?: { httpStatusCode?: number } }
+  if (e.code === 'ENOENT' || e.status === 404 || e.$metadata?.httpStatusCode === 404) throw invalid()
+  throw error
+}
+
+export function registerUploads(app: ApiApp, deps: ApiDeps, { storage, boss }: MediaServices) {
+  const { db } = deps
+  const protect: MiddlewareHandler<ApiEnv> = async (c, next) => {
+    c.header('Cache-Control', 'private, no-store')
+    const origin = c.req.header('Origin')
+    if (origin && origin !== deps.config.appOrigin) throw new AuthError('FORBIDDEN', 403)
+    await next()
+  }
+  app.use('/api/v1/uploads/*', protect)
+  app.post('/api/v1/uploads/init', smallBody, async c => {
+    const actor = await resolveWebActor(c, deps)
+    const parsed = InitUploadRequestSchema.safeParse(await body(c))
+    if (!parsed.success) {
+      if (parsed.error.issues.some(i => i.message === 'FILE_TOO_LARGE')) throw tooLarge()
+      throw new AuthError('VALIDATION_ERROR')
+    }
+    const { fileName, sizeBytes, mimeType, mediaType, sha256 } = parsed.data
+    if (!mediaExtensions.has(mimeType) || mimeType.startsWith('image/') !== (mediaType === 'IMAGE')) {
+      throw new AuthError('UNSUPPORTED_MEDIA_TYPE', 415)
+    }
+    const id = randomUUID()
+    const tmpStorageKey = tempUploadKey(id, randomBytes(32).toString('hex'))
+    const expiresAt = new Date(Date.now() + 30 * 60_000)
+    const target = InitUploadResponseSchema.parse(await storage.createTempUploadTarget({
+      sessionId: id, key: tmpStorageKey, contentType: mimeType, sizeBytes, expiresAt,
+    }))
+    await db.transaction(async tx => {
+      await lockActiveUser(tx, actor.userId)
+      await tx.insert(uploadSessions).values({
+        id, fileName, sizeBytes, mimeType, mediaType, declaredSha256: sha256 ?? null,
+        storageDriver: storage.driver, tmpStorageKey, ownerId: actor.userId, expiresAt,
+      })
+      await record(tx, 'UPLOAD_INIT', actor.userId, 'UPLOAD_SESSION', id, c.get('requestId'))
+    })
+    return c.json(target, 201)
+  })
+
+  if (storage instanceof LocalStorageDriver) {
+    app.put('/api/v1/uploads/:sessionId/binary', async c => {
+      const actor = await resolveWebActor(c, deps)
+      const id = c.req.param('sessionId')
+      if (!storage.verifyUploadSignature(id, c.req.query('sig') ?? '', c.req.query('exp') ?? '')) {
+        throw new AuthError('FORBIDDEN', 403)
+      }
+      const row = await sessionFor(db, storage, id, actor.userId)
+      if (row.status !== 'INITIATED') throw invalid()
+      const limit = Math.min(maxSize(row.mediaType), row.sizeBytes)
+      if (!c.req.raw.body || Number(c.req.header('Content-Length')) > limit) throw tooLarge()
+      const input = Readable.from(bounded(c.req.raw.body, limit), { objectMode: false })
+      const result = await storage.putObject(row.tmpStorageKey, input, row.mimeType).catch(e => {
+        if (e.code === 'EEXIST') throw invalid()
+        throw e
+      })
+      await db.transaction(async tx => {
+        await lockActiveUser(tx, actor.userId)
+        const [updated] = await tx.update(uploadSessions)
+          .set({ status: 'UPLOADED', actualSizeBytes: result.sizeBytes, updatedAt: sql`now()` })
+          .where(and(eq(uploadSessions.id, id), eq(uploadSessions.ownerId, actor.userId),
+            eq(uploadSessions.status, 'INITIATED'), gt(uploadSessions.expiresAt, sql`now()`)))
+          .returning({ id: uploadSessions.id })
+        if (!updated) throw invalid()
+      })
+      return c.body(null, 204)
+    })
+  }
+
+  app.post('/api/v1/uploads/:sessionId/complete', smallBody, async c => {
+    const actor = await resolveWebActor(c, deps)
+    const id = c.req.param('sessionId')
+    const row = await sessionFor(db, storage, id, actor.userId)
+    const meta = completeBody.parse(await body(c))
+    if ((meta.sessionId && meta.sessionId !== id) || (storage.driver === 'local' && row.status !== 'UPLOADED')) {
+      throw invalid()
+    }
+    const { sizeBytes, mimeType, sha256, ext } = await inspect(storage, row).catch(tempReadError)
+    const assetId = randomUUID()
+    const key = originalAssetKey(assetId, 1, sha256, ext)
+    const spaceType = meta.spaceType ?? 'TEAM_PUBLIC'
+    const licenseType = meta.licenseType ?? 'INTERNAL_ORIGINAL'
+    const requestId = c.get('requestId')
+    let committing = false
+    await storage.copyObject(row.tmpStorageKey, key).catch(tempReadError)
+    try {
+      if (storage.driver !== 'local' && await digest(storage, key, sizeBytes) !== sha256) throw signatureError()
+      const response = await db.transaction(async tx => {
+        const owner = await lockActiveUser(tx, actor.userId)
+        const current = { ...actor, role: owner.role, projectSpaceIds: await projectSpaces(tx, owner.id) }
+        const target = { id: assetId, status: 'ACTIVE' as const, ownerId: owner.id, spaceType,
+          spaceId: meta.spaceId ?? null, licenseType, spaceEmbargoUntil: null }
+        if (!policyService.evaluateAsset(current, target).capabilities.canEdit) throw new AuthError('FORBIDDEN', 403)
+        if (meta.spaceId) {
+          const [space] = await tx.select({ id: spaces.id }).from(spaces)
+            .where(and(eq(spaces.id, meta.spaceId), eq(spaces.type, 'PROJECT_SPACE')))
+          if (!space) throw new AuthError('NOT_FOUND', 404)
+        }
+        // asset_id is an immediate FK. Claim the row first and bind the FK after INSERT.
+        const [claimed] = await tx.update(uploadSessions).set({
+          status: 'COMPLETED', completedAt: sql`now()`, actualSizeBytes: sizeBytes,
+          detectedMimeType: mimeType, updatedAt: sql`now()`,
+        }).where(and(eq(uploadSessions.id, row.id), eq(uploadSessions.ownerId, owner.id),
+          inArray(uploadSessions.status, ['INITIATED', 'UPLOADED']), gt(uploadSessions.expiresAt, sql`now()`)))
+          .returning({ id: uploadSessions.id })
+        if (!claimed) {
+          if (row.expiresAt.getTime() <= Date.now()) throw new AuthError('UPLOAD_SESSION_EXPIRED')
+          throw invalid()
+        }
+        const [asset] = await tx.insert(assets).values({
+          id: assetId, code: `A-${randomBytes(8).readBigUInt64BE()}`, ownerId: owner.id,
+          mediaType: row.mediaType, motionKind: row.mediaType === 'UI_MOTION' ? 'RECORDING' : null,
+          title: meta.title ?? null, whySaved: meta.whySaved ?? null, sourceUrl: meta.sourceUrl ?? null,
+          sourceDomain: meta.sourceUrl ? new URL(meta.sourceUrl).hostname : null,
+          spaceType, spaceId: target.spaceId, licenseType, originalStorageKey: key, sha256, sizeBytes,
+          mimeType, currentVersion: 1, processState: 'PENDING',
+        }).returning()
+        if (!asset) throw new AuthError('INTERNAL_ERROR', 500)
+        await tx.insert(assetVersions).values({ assetId, version: 1, storageKey: key, sha256, sizeBytes,
+          mimeType, createdBy: owner.id, processState: 'PENDING' })
+        await tx.update(uploadSessions).set({ assetId }).where(eq(uploadSessions.id, claimed.id))
+        const matches = await tx.select({ assetId: assets.id, code: assets.code }).from(assets)
+          .where(and(buildReadableAssetsWhere(current), eq(assets.sha256, sha256), ne(assets.id, assetId)))
+        await enqueueMediaJob(fromDrizzle(tx, sql), { assetId, version: 1 }, boss)
+        await record(tx, 'UPLOAD_COMPLETE', owner.id, 'UPLOAD_SESSION', id, requestId)
+        await record(tx, 'ASSET_CREATE', owner.id, 'ASSET', assetId, requestId)
+        const output = CompleteUploadResponseSchema.parse({
+          asset: AssetDtoSchema.strip().parse({ ...asset, annotations: [],
+            createdAt: asset.createdAt.toISOString(), updatedAt: asset.updatedAt.toISOString() }),
+          duplicates: matches.map(match => ({ ...match, matchType: 'SHA256', hammingDistance: null })),
+        })
+        committing = true
+        return output
+      })
+      await storage.deleteObject(row.tmpStorageKey).catch(() => {})
+      return c.json(response, 201)
+    } catch (error) {
+      // A lost COMMIT acknowledgement is ambiguous. Never delete a possibly live original.
+      if (!committing) await storage.deleteObject(key).catch(() => {})
+      throw error
+    }
+  })
+
+  app.post('/api/v1/assets/:assetId/retry-processing', protect, smallBody, async c => {
+    const actor = await resolveWebActor(c, deps)
+    const assetId = z.uuid().parse(c.req.param('assetId'))
+    await db.transaction(async tx => {
+      const user = await lockActiveUser(tx, actor.userId)
+      const [row] = await tx.select({ asset: assets, embargo: spaces.embargoUntil }).from(assets)
+        .leftJoin(spaces, eq(assets.spaceId, spaces.id)).where(eq(assets.id, assetId)).for('update', { of: assets })
+      if (!row) throw new AuthError('NOT_FOUND', 404)
+      const decision = policyService.evaluateAsset({ ...actor, role: user.role,
+        projectSpaceIds: await projectSpaces(tx, actor.userId) },
+      { ...row.asset, spaceEmbargoUntil: row.embargo?.toISOString() ?? null })
+      if (!decision.capabilities.canView) throw new AuthError('NOT_FOUND', 404)
+      if (!decision.capabilities.canEdit) throw new AuthError('FORBIDDEN', 403)
+      if (row.asset.processState !== 'FAILED') throw new AuthError('CONFLICT', 409)
+      const version = row.asset.currentVersion
+      const where = and(eq(assetVersions.assetId, assetId), eq(assetVersions.version, version))
+      const [revision] = await tx.select().from(assetVersions).where(where).for('update')
+      if (!revision) throw new AuthError('CONFLICT', 409)
+      const manifest = readManifest(revision.derivativesManifest)
+      const retry = (manifest.retry ?? 0) + 1
+      const state = { processState: 'PENDING' as const, processError: null }
+      await tx.update(assets).set({ ...state, updatedAt: sql`now()` }).where(eq(assets.id, assetId))
+      await tx.update(assetVersions).set({ ...state, derivativesManifest: { ...manifest, retry } }).where(where)
+      await enqueueMediaJob(fromDrizzle(tx, sql), { assetId, version, retry }, boss)
+      await record(tx, 'ASSET_UPDATE', actor.userId, 'ASSET', assetId, c.get('requestId'))
+    })
+    return c.json({ assetId, processState: 'PENDING' }, 202)
+  })
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; child-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="x-dns-prefetch-control" content="off">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Glim motion preview</title>
+    <style>
+      :root { color-scheme: dark; background: #09080e; color: #faf8ff; font: 100%/1.5 system-ui, sans-serif; }
+      :root[data-theme="light"] { color-scheme: light; background: #faf8ff; color: #14111b; }
+      body { margin: 0; }
+      #stage { display: grid; min-height: 100dvh; place-items: center; }
+      #failure { max-width: 34rem; margin: 0 auto; padding: 1.5rem; overflow-wrap: anywhere; }
+      :root[data-paused="true"] *, :root[data-paused="true"] *::before, :root[data-paused="true"] *::after {
+        animation-play-state: paused !important;
+      }
+      :root[data-reduced-motion="true"] *, :root[data-reduced-motion="true"] *::before,
+      :root[data-reduced-motion="true"] *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+    </style>
+    <style type="text/tailwindcss">
+      @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module" src="./src/runner.tsx"></script>
+  </body>
+</html>
