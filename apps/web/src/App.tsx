@@ -1,3 +1,4 @@
+import { lazy } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createRootRoute, createRoute, createRouter, lazyRouteComponent, Navigate, Outlet, RouterProvider,
@@ -6,11 +7,11 @@ import { ToastProvider } from './components/ui/Toast.js'
 import { LocaleProvider } from './i18n/locale.js'
 import { validateFilters } from './layouts/navigation.js'
 import { AuthPage } from './routes/auth/AuthPage.js'
-import { WorkspacePage } from './routes/WorkspacePage.js'
 import { ThemeProvider } from './styles/theme.js'
 
 const client = new QueryClient()
-const home = () => <Navigate to="/discover" replace />
+const WorkspacePage = lazy(async () => ({ default: (await import('./routes/WorkspacePage.js')).WorkspacePage }))
+const home = () => <Navigate to="/discover" search={previous => validateFilters(previous)} replace />
 const root = createRootRoute({ component: Outlet, notFoundComponent: home })
 const index = createRoute({ getParentRoute: () => root, path: '/', component: home })
 const login = createRoute({

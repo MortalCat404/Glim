@@ -6,6 +6,7 @@ COPY packages/contracts/package.json packages/contracts/
 COPY packages/db/package.json packages/db/
 COPY packages/core/package.json packages/core/
 COPY packages/storage/package.json packages/storage/
+COPY packages/ai/package.json packages/ai/
 COPY apps/worker/package.json apps/worker/
 
 FROM dependencies AS build
@@ -18,6 +19,8 @@ COPY packages/core/tsconfig.json packages/core/
 COPY packages/core/src packages/core/src
 COPY packages/storage/tsconfig.json packages/storage/
 COPY packages/storage/src packages/storage/src
+COPY packages/ai/tsconfig.json packages/ai/
+COPY packages/ai/src packages/ai/src
 COPY apps/worker/tsconfig.json apps/worker/
 COPY apps/worker/src apps/worker/src
 RUN pnpm --filter @glim/worker... run build
@@ -36,6 +39,7 @@ COPY --from=build /app/packages/contracts/dist packages/contracts/dist
 COPY --from=build /app/packages/db/dist packages/db/dist
 COPY --from=build /app/packages/core/dist packages/core/dist
 COPY --from=build /app/packages/storage/dist packages/storage/dist
+COPY --from=build /app/packages/ai/dist packages/ai/dist
 COPY --from=build /app/apps/worker/dist apps/worker/dist
 USER glim
 CMD ["node", "apps/worker/dist/main.js"]

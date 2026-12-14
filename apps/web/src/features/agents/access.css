@@ -1,0 +1,50 @@
+.page.access-page { max-width: 1220px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.access-page h1 { margin-bottom: 0; }
+.access-page h2 { display: flex; align-items: center; gap: 9px; font-size: 18px; }
+.access-page h2 svg.lucide { color: var(--brand-fg); width: 19px; height: 19px; }
+.access-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: clamp(16px, 2vw, 26px);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+}
+.access-muted, .access-table small { color: var(--text-2); font-size: 13px; }
+.access-page code { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.access-row, .access-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.access-tabs { border-bottom: 1px solid var(--line-2); gap: 4px 16px; }
+.access-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 4px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-2);
+}
+.access-tabs button:hover { color: var(--text); }
+.access-tabs button[aria-pressed=true] { color: var(--brand-fg); font-weight: 620; border-color: currentColor; }
+.access-snippet { background: var(--bg-2); border-radius: var(--r-md); border: 1px solid var(--line-2); }
+.access-snippet .access-row { justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line-2); color: var(--text-2); }
+.access-snippet pre { padding: 16px; white-space: pre-wrap; color: var(--brand-fg); }
+.access-scroll { overflow-x: auto; }
+.access-table { width: 100%; text-align: left; font-size: 13px; }
+.access-table :is(th, td) { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--line); min-width: 76px; overflow-wrap: anywhere; }
+.access-table th { font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.access-table td:last-child { padding-right: 0; }
+.access-table tr:last-child td { border: none; }
+.access-table small { display: block; margin-top: 3px; font-size: 12px; }
+.access-table time { display: inline-block; min-width: 96px; }
+.access-page .access-badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--r-xs);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.access-badge:is([data-tone="active"], [data-tone="SUCCESS"]) { color: var(--ok); }
+.access-badge[data-tone="DENIED"] { color: var(--accent-fg); }
+.access-badge[data-tone="FAILED"] { color: var(--danger); }

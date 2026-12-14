@@ -1,0 +1,140 @@
+import { randomUUID } from 'node:crypto'
+import type { PromptConflictWarning } from '@glim/contracts'
+import type { ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LocaleProvider } from '../../../i18n/locale.js'
+import { playbackCoordinator } from '../../../lib/playback/coordinator.js'
+import { basketStore } from '../../basket/basket-store.js'
+import { ReferenceBasketDrawer } from '../../basket/ReferenceBasketDrawer.js'
+import { AssetDetailDrawer } from '../AssetDetailDrawer.js'
+import { AssetTombstoneView } from '../AssetTombstoneView.js'
+import { ClipboardCopyFallbackDialog, copyTextWithFallback } from '../ClipboardCopyFallbackDialog.js'
+import { ConflictWarnings } from '../reference-ui.js'
+import { ArchivedError, citeCopies, referenceApi } from '../reference-api.js'
+
+// Vitest uses Node in this workspace. Flush the captured React layout callbacks
+// explicitly and render portal contents inline to inspect the fallback controls.
+const effects = vi.hoisted(() => [] as Array<() => void | (() => void)>)
+vi.mock('react', async load => ({
+  ...await load<typeof import('react')>(),
+  useLayoutEffect: (effect: () => void | (() => void)) => { effects.push(effect) },
+}))
+vi.mock('@base-ui/react/dialog', async load => {
+  const { Dialog } = await load<typeof import('@base-ui/react/dialog')>()
+  const inline = ({ children }: { children: ReactNode }) => children
+  return { Dialog: { ...Dialog, Portal: inline, Popup: inline, Backdrop: () => null } }
+})
+
+const html = (child: ReactNode) => renderToStaticMarkup(<LocaleProvider>{child}</LocaleProvider>)
+const id = randomUUID()
+
+afterEach(() => {
+  effects.length = 0
+  basketStore.clear()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('detail and basket', () => {
+  it('acquires the asset mutex during drawer mount, releases on cleanup, and does nothing when closed', () => {
+    const enter = vi.spyOn(playbackCoordinator, 'enterDetailMutex')
+    const exit = vi.spyOn(playbackCoordinator, 'exitDetailMutex')
+    html(<AssetDetailDrawer asset={{ id }} onClose={() => {}} />)
+    // The first effect belongs to LocaleProvider and the second to MountedDrawer.
+    const cleanup = effects[1]!()
+    expect(enter).toHaveBeenCalledWith(id)
+    expect(playbackCoordinator.getSnapshot().detailOwnerId).toBe(id)
+    if (typeof cleanup === 'function') cleanup()
+    expect(exit).toHaveBeenCalledWith(id)
+    expect(playbackCoordinator.getSnapshot().detailOwnerId).toBeNull()
+    effects.length = 0
+    html(<AssetDetailDrawer open={false} assetId={id} onClose={() => {}} />)
+    expect(effects).toHaveLength(1)
+  })
+
+  it.each(['denied', 'absent'])('shows selectable dialog text on %s clipboard', async state => {
+    const writeText = vi.fn(async () => { throw new Error('denied') })
+    vi.stubGlobal('navigator', state === 'absent' ? {} : { clipboard: { writeText } })
+    let markup = ''
+    const copied = await copyTextWithFallback('A-101 <reference>', text => {
+      markup = html(<ClipboardCopyFallbackDialog text={text} onClose={() => {}} />)
+    })
+    expect(copied).toBe(false)
+    expect(markup).toContain('手动复制')
+    expect(markup).toContain('⌘C')
+    expect(markup).toContain('<textarea')
+    expect(markup).toContain('A-101 &lt;reference&gt;')
+  })
+
+  it('avoids manual fallback on clipboard success and records a key per distinct asset', async () => {
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const fallback = vi.fn()
+    expect(await copyTextWithFallback('reference', fallback)).toBe(true)
+    expect(writeText).toHaveBeenCalledWith('reference')
+    expect(fallback).not.toHaveBeenCalled()
+    const fetcher = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}))
+    vi.stubGlobal('fetch', fetcher)
+    await citeCopies({ target: 'IMAGE_GEN', purpose: 'study', items: [id, id, randomUUID()].map(assetId => ({ assetId })) }, 'WEB_BASKET')
+    const bodies = fetcher.mock.calls.map(([, init]) => JSON.parse(String(init.body)))
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]).toMatchObject({ source: 'WEB_BASKET', assetId: id, target: 'IMAGE_GEN' })
+    expect(bodies[0].idempotencyKey).not.toEqual(bodies[1].idempotencyKey)
+  })
+
+  it('keeps only 20 unique references and restores user-specific selections and task settings', () => {
+    const memory = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => memory.get(key), setItem: (key: string, value: string) => memory.set(key, value),
+    })
+    basketStore.setUser('one')
+    const listener = vi.fn()
+    const off = basketStore.subscribe(listener)
+    const row = { assetId: id, code: 'A-1' }
+    basketStore.add(row)
+    basketStore.add({ ...row, borrow: ['editing'], doNotBorrow: ['logo'] })
+    for (let i = 2; i <= 20; i++) basketStore.add({ assetId: randomUUID(), code: 'A-' + i })
+    expect(basketStore.add({ assetId: randomUUID(), code: 'A-21' })).toBe(false)
+    basketStore.setTarget('CODE_AGENT')
+    basketStore.setTaskDescription('Prototype')
+    expect(listener).toHaveBeenCalledTimes(23)
+    off()
+    basketStore.setUser('two')
+    expect(basketStore.getSnapshot().items).toHaveLength(0)
+    basketStore.setUser('one')
+    expect(basketStore.getSnapshot()).toMatchObject({ target: 'CODE_AGENT', taskDescription: 'Prototype' })
+    expect(basketStore.getSnapshot().items).toHaveLength(20)
+    expect(basketStore.getSnapshot().items[0]).toMatchObject({ borrow: ['editing'], doNotBorrow: ['logo'] })
+    basketStore.remove(id)
+    expect(basketStore.getSnapshot().items).toHaveLength(19)
+  })
+
+  it('renders gentle rhythm and style notices with one inspiration guardrail', () => {
+    const warnings: PromptConflictWarning[] = [
+      { code: 'RHYTHM_CONFLICT', message: 'Choose a pace', assetIds: [id] },
+      { code: 'STYLE_CONFLICT', message: 'Choose a style', assetIds: [id] },
+      { code: 'INSPIRATION_GUARDRAIL', message: 'Inspiration only', assetIds: [id] },
+    ]
+    const markup = html(<ConflictWarnings warnings={warnings} inspiration />)
+    expect(markup).toContain('Choose a pace')
+    expect(markup).toContain('Choose a style')
+    expect(markup.match(/INSPIRATION_GUARDRAIL/g)).toHaveLength(1)
+    expect(html(<ReferenceBasketDrawer open />)).toContain('参考篮')
+  })
+
+  it('decodes the 410 envelope, shows the archive record and never follows another asset', async () => {
+    const tombstone = { id, code: 'A-17', status: 'ARCHIVED' as const, archiveReason: 'Retired', archivedAt: new Date().toISOString() }
+    const fetcher = vi.fn(async () => Response.json({
+      code: 'ASSET_ARCHIVED', requestId: 'abc', message: 'Gone', details: { tombstone },
+    }, { status: 410 }))
+    vi.stubGlobal('fetch', fetcher)
+    await expect(referenceApi('assets/' + id)).rejects.toBeInstanceOf(ArchivedError)
+    expect(fetcher).toHaveBeenCalledOnce()
+    const markup = html(<AssetTombstoneView tombstone={tombstone} />)
+    expect(markup).toContain(tombstone.archivedAt)
+    expect(markup).toContain('A-17')
+    expect(markup).toContain('Retired')
+    expect(markup).not.toMatch(/href=|<video|<img|<iframe/)
+  })
+})

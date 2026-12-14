@@ -1,0 +1,17 @@
+{
+  "name": "@glim/skill",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "files": [
+    "SKILL.md",
+    "references/**"
+  ],
+  "scripts": {
+    "typecheck": "node -e \"process.exit(0)\"",
+    "build": "node -e \"process.exit(0)\"",
+    "test": "vitest run --root ../.. packages/skill",
+    "clean": "node -e \"process.exit(0)\""
+  }
+}

@@ -1,0 +1,140 @@
+import { AiEngineModeSchema, type AiEngineSettingsDto } from '@glim/contracts'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Cpu, ShieldCheck } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { Button } from '../../components/ui/Button.js'
+import { useLocale } from '../../i18n/locale.js'
+import { ApiClientError } from '../../lib/api-client.js'
+import { QueryState } from '../agents/Access.js'
+import { adminApi, settingsUpdate } from './api.js'
+import { useAdminCopy } from './copy.js'
+
+const key = ['admin', 'ai'] as const
+
+export function AiEngine() {
+  const [saved, setSaved] = useState(false)
+  const query = useQuery({
+    queryKey: key, queryFn: ({ signal }) => adminApi.ai(signal), retry: false, gcTime: 0,
+  })
+  if (query.isError || !query.data) return <QueryState query={query} />
+  return <EngineForm settings={query.data} key={JSON.stringify(query.data)} saved={saved} onSaved={setSaved} />
+}
+
+export function EngineForm({ settings, saved, onSaved }: {
+  settings: AiEngineSettingsDto; saved?: boolean; onSaved?: (value: boolean) => void
+}) {
+  const c = useAdminCopy()
+  const { t } = useLocale()
+  const client = useQueryClient()
+  const [mode, setMode] = useState(settings.mode)
+  const [clear, setClear] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<'failed' | 'invalid' | 'disabled'>()
+  const [result, setResult] = useState<Awaited<ReturnType<typeof adminApi.backfill>>>()
+  const disabled = mode === 'DISABLED'
+  const canRun = !disabled && settings.mode === mode && !dirty && !busy
+
+  function edit() {
+    setDirty(true)
+    setError(undefined)
+    onSaved?.(false)
+    setResult(undefined)
+  }
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const form = event.currentTarget
+    // Read the key only on submit. Never retain it in React state, query data or mutation variables.
+    let update
+    try { update = settingsUpdate(mode, new FormData(form)) } catch { return setError('invalid') }
+    setBusy(true)
+    setError(undefined)
+    try {
+      await client.cancelQueries({ queryKey: key })
+      const next = await adminApi.updateAi(update)
+      form.reset()
+      setClear(false)
+      setDirty(false)
+      onSaved?.(true)
+      client.setQueryData(key, next)
+    } catch { setError('failed') }
+    finally { setBusy(false) }
+  }
+
+  async function backfill() {
+    if (!canRun) return
+    setBusy(true)
+    setResult(undefined)
+    setError(undefined)
+    try { setResult(await adminApi.backfill()) }
+    catch (err) {
+      if (err instanceof ApiClientError && err.code === 'AI_ENGINE_DISABLED') {
+        setError('disabled')
+        void client.invalidateQueries({ queryKey: key })
+      } else setError('failed')
+    } finally { setBusy(false) }
+  }
+
+  return <section className="access-card">
+    <h2><Cpu />{c.settings}</h2>
+    <aside className="admin-privacy">
+      <ShieldCheck /><div><strong>{c.confidential}</strong><p>{c.policy}</p></div>
+    </aside>
+    <form onSubmit={save} onChange={edit} method="post" autoComplete="off">
+      <fieldset className="admin-engine" disabled={busy}>
+        <label className="field">{c.mode}
+          <select className="input" name="mode" value={mode} onChange={e => {
+            setMode(AiEngineModeSchema.parse(e.target.value))
+            setClear(false)
+          }}>
+            {AiEngineModeSchema.options.map(value => <option key={value} value={value}>{c[value]}</option>)}
+          </select>
+        </label>
+        {disabled ? <p className="access-muted">{c.native}</p> : <>
+          <div className="admin-form">
+            <label className="field">{c.endpoint}
+              <input type="url" name="endpoint" className="input" required defaultValue={settings.endpoint ?? ''} />
+            </label>
+            <label className="field">{c.model}
+              <input className="input" name="model" required defaultValue={settings.model ?? ''} />
+            </label>
+          </div>
+          <div className="admin-form">
+            <label className="field">{c.key}
+              <input key={mode + String(clear)} className="input" type="password" name="apiKey" autoComplete="new-password"
+                disabled={clear} placeholder={settings.hasApiKey ? c.retain : ''} />
+            </label>
+            {settings.hasApiKey && <div className="access-row">
+              <span className="access-badge" data-tone="active">{c.configured}</span>
+              <label><input type="checkbox" name="clearKey" checked={clear}
+                onChange={e => setClear(e.target.checked)} /> {c.clear}</label>
+            </div>}
+          </div>
+          <div className="admin-form">
+            <label className="field">{c.frames}
+              <input type="number" required className="input" name="maxFrames" min="1" max="16" step="1"
+                defaultValue={settings.maxFrames} />
+            </label>
+            <label className="field">{c.confidence}
+              <input type="number" required className="input" name="minConfidence" min="0.1" max="1" step="any"
+                defaultValue={settings.minConfidence} />
+            </label>
+          </div>
+        </>}
+        <div className="access-row">
+          <Button type="submit" variant="primary" disabled={busy || !dirty}>{c.save}</Button>
+          {saved && <span role="status">{c.saved}</span>}
+        </div>
+      </fieldset>
+    </form>
+    {error && <p role="alert" className="error">
+      {error === 'invalid' ? c.baseUrl : error === 'disabled' ? c.DISABLED : t('request_failed')}
+    </p>}
+    <div className="access-row admin-backfill">
+      <Button disabled={!canRun} onClick={() => void backfill()}>{c.backfill}</Button>
+      {!disabled && dirty && <span className="access-muted">{c.saveFirst}</span>}
+      {result && <span role="status">{c.queued} {result.queuedCount} · {c.skipped} {result.skippedConfidentialCount}</span>}
+    </div>
+  </section>
+}

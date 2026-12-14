@@ -19,6 +19,7 @@
     "clean": "rm -rf dist tsconfig.tsbuildinfo"
   },
   "dependencies": {
+    "@glim/ai": "workspace:*",
     "@glim/contracts": "workspace:*",
     "@glim/core": "workspace:*",
     "@glim/db": "workspace:*",

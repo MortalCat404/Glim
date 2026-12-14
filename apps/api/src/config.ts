@@ -1,3 +1,4 @@
+import { StorageDriverSchema, type StorageDriver } from '@glim/contracts'
 import { z } from 'zod'
 
 export const appOriginSchema = z.url({ protocol: /^https?$/ }).refine(value => {
@@ -10,12 +11,18 @@ export interface AuthConfig {
   appOrigin: string
   authSecret: string
   trustProxy?: boolean
+  masterEncryptionKey?: string | undefined
+  sandboxOrigin?: string | undefined
+  storageDriver?: StorageDriver
 }
 
 export function loadConfig(env = process.env) {
   return {
     appOrigin: appOriginSchema.parse(env.APP_ORIGIN),
     authSecret: z.string().min(32).parse(env.AUTH_SECRET),
+    masterEncryptionKey: z.string().min(32).optional().parse(env.MASTER_ENCRYPTION_KEY || undefined),
+    sandboxOrigin: appOriginSchema.optional().parse(env.SANDBOX_ORIGIN || undefined),
+    storageDriver: StorageDriverSchema.default('local').parse(env.STORAGE_DRIVER),
     port: z.coerce.number().int().min(1).max(65535).default(3000).parse(env.PORT),
     trustProxy: env.TRUST_PROXY === 'true',
     accelMode: z.enum(['direct', 'nginx']).default('direct').parse(env.MEDIA_ACCEL_MODE),

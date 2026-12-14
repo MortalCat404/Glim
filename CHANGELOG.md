@@ -28,3 +28,22 @@ All notable changes to Glim are recorded here following
     sidebar shell, Paraglide JS v2 bilingual (`zh-CN` / `en`) i18n, 0-SMTP auth routes, and
     event-driven 0Hz idle `PlaybackCoordinator`.
 - Repository-wide `AGENTS.md` engineering handbook for AI coding agents.
+- Wave 2 full business loop across four tracks (Gate G2 passed):
+  - Capture workbench (`⌘V`/drop/URL/filmstrip `I`/`O` trim), visibility-scoped `sha256` +
+    native PG17 `bit(64)` `phash` deduplication & contribution merging, Inbox `J`/`K` batch
+    triage with shot-snapped annotations, dashed `AI` -> solid `CONFIRMED` conversion, and
+    one-click transcode retry.
+  - Discover page, unified virtualized Library (`@tanstack/react-virtual`, ThumbHash 0-CLS,
+    on-demand filmstrip scrubbing, `V` pure gallery mode), Inline Smart Tag Bar with side-by-side
+    confusable comparisons, bilingual zero-terminology search (Node 24 `Intl.Segmenter` + PG17
+    `tsvector`/`pg_trgm` + permission-first SQL), `⌘K` palette, and authenticated SSE invalidations.
+  - Single-truth plain-text `.md` asset spec, 5-target Reference Prompt Compiler with automatic
+    `EXTERNAL_INSPIRATION` guardrails and rhythm/style conflict warnings, Asset Detail Drawer,
+    `C` Quick Copy with clipboard fallback & idempotent citations, Reference Basket (`B`) with
+    permission-filtered `?pick=` share links, Favorites (`S`) & Collections, and two-step
+    Archive -> `410 ASSET_ARCHIVED` 5-field Tombstones.
+  - All 10 Remote MCP MVP tools over OAuth 2.1, official `@glim/skill` (`SKILL.md` + references),
+    UI Motion 3-Start Studio (lazy-loaded CodeMirror 6 + live cross-site Sandbox / Recording +
+    Curves / 3-part Idea Note), `/agents` self-service & `/admin` console, and optional `@glim/ai`
+    engine (Vercel AI SDK v7, AES-256-GCM key storage, 4-checkpoint confidential anti-TOCTOU redline,
+    clean `DISABLED` zero-AI mode).

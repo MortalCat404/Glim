@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { runAssetAiTagging } from '@glim/ai'
+import {
+  AiEngineSettingsDtoSchema, AuditLogDtoSchema, InstanceSettingsDtoSchema, UserDtoSchema, type WebActorContext,
+} from '@glim/contracts'
+import { auditService } from '@glim/core/audit'
+import {
+  agentGrants, annotations, assets, auditLogs, createDb, domainEvents, domains, spaces, systemSettings, techniques, type GlimDb,
+} from '@glim/db'
+import { eq } from 'drizzle-orm'
+import type { PgBoss } from 'pg-boss'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { createApp, type ApiApp } from '../../app.js'
+import { newToken } from '../../auth/common.js'
+import * as middleware from '../../auth/middleware.js'
+import { bootstrapAdmin } from '../../cli/bootstrap-admin.js'
+import { registerAdminRoutes } from '../admin.js'
+import { registerBusinessRoutes } from '../index.js'
+
+const config = {
+  appOrigin: 'https://glim.example.org', authSecret: newToken(), masterEncryptionKey: newToken(),
+  sandboxOrigin: 'https://sandbox.example.net', storageDriver: 's3' as const,
+}
+const member: WebActorContext = { type: 'web', userId: 'member', role: 'MEMBER', status: 'ACTIVE', projectSpaceIds: [] }
+const routes = [
+  ['GET', 'users'], ['GET', 'audit'], ['GET', 'grants'], ['PATCH', 'users/member/role'],
+  ['GET', 'ai'], ['PUT', 'ai'], ['POST', 'ai/backfill'],
+] as const
+const makeRequest = (app: ApiApp, cookie: string, path: string, method = 'GET', data?: unknown) =>
+  app.request('/api/v1/' + path, {
+    method, headers: { origin: config.appOrigin, cookie, 'content-type': 'application/json' },
+    ...(data !== undefined && { body: JSON.stringify(data) }),
+  })
+
+describe('admin route boundaries', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('rejects a non-admin before parsing any admin request or accessing a table', async () => {
+    vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue(member)
+    const app = createApp({ db: {} as GlimDb, config, registerRoutes: registerBusinessRoutes })
+    for (const [method, tail] of routes) {
+      const response = await makeRequest(app, '', 'admin/' + tail, method)
+      expect(response.status, tail).toBe(403)
+      expect(await response.json()).toMatchObject({ code: 'INSUFFICIENT_ROLE' })
+    }
+  })
+
+  it('uses safe empty-instance defaults and rejects cross-origin requests and invalid pagination', async () => {
+    const actor = vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue(member)
+    const db = { select: () => ({ from: () => ({ where: () => [] }) }) } as unknown as GlimDb
+    const app = createApp({ db, config, registerRoutes: registerAdminRoutes })
+    for (const path of ['settings/instance', 'agents/activity']) {
+      const denied = await app.request('/api/v1/' + path, { headers: { origin: 'https://foreign.example.org' } })
+      expect(denied.status).toBe(403)
+      expect(denied.headers.get('cache-control')).toContain('no-store')
+    }
+    const response = await makeRequest(app, '', 'settings/instance')
+    expect(InstanceSettingsDtoSchema.parse(await response.json())).toMatchObject({
+      appName: 'Glim', defaultLocale: 'zh-CN', storageDriver: 's3', sandboxEnabled: true,
+      webhookEnabled: false, webhookProvider: null, aiEngine: { mode: 'DISABLED', hasApiKey: false },
+    })
+    actor.mockResolvedValue({ ...member, role: 'ADMIN' })
+    for (const path of ['admin/audit?limit=101', 'admin/audit?cursor=oops', 'agents/activity?limit=0']) {
+      expect((await makeRequest(app, '', path)).status).toBe(400)
+    }
+    expect((await makeRequest(app, '', 'admin/ai/backfill', 'POST', { limit: 201 })).status).toBe(400)
+  })
+})
+
+describe.skipIf(!process.env.DATABASE_URL)('admin and self-service routes with PG17 and Better Auth', () => {
+  const schema = 'glim_admin_' + randomUUID().replaceAll('-', '')
+  const send = vi.fn(async (_queue: string, _payload: unknown, _options: unknown) => randomUUID())
+  const boss = { send } as unknown as PgBoss
+  let db: ReturnType<typeof createDb>
+  let app: ApiApp
+  let admin: { id: string; cookie: string }
+  let other: typeof admin
+  const request = (path: string, method = 'GET', data?: unknown) => makeRequest(app, admin.cookie, 'admin/' + path, method, data)
+  async function accept(link: string, email: string) {
+    const response = await makeRequest(app, '', 'auth/accept-invite', 'POST', {
+      email, token: link.split('/').pop(), name: 'Contributor', password: newToken(),
+    })
+    expect(response.status).toBe(200)
+    return { id: UserDtoSchema.parse(await response.json()).id, cookie: response.headers.getSetCookie()[0]!.split(';')[0]! }
+  }
+
+  beforeAll(async () => {
+    const url = new URL(process.env.DATABASE_URL!)
+    url.searchParams.set('options', `-c search_path=${schema},public`)
+    db = createDb(url.toString())
+    await db.$client.query(`CREATE SCHEMA "${schema}"`)
+    expect((await db.$client.query('select current_schema() as name')).rows[0].name).toBe(schema)
+    for (const file of ['0000_wave0_foundation', '0001_wave1_auth']) {
+      const migration = await readFile(new URL(`../../../../../packages/db/drizzle/${file}.sql`, import.meta.url), 'utf8')
+      await db.$client.query(migration.replaceAll('"public".', `"${schema}".`))
+    }
+    app = createApp({ db, config, registerRoutes: (app, deps) => registerBusinessRoutes(app, deps, { boss }) })
+    const email = randomUUID() + '@example.org'
+    admin = await accept(await bootstrapAdmin(db, config.appOrigin, email), email)
+    const address = randomUUID() + '@example.org'
+    const invited = await request('invites', 'POST', { role: 'MEMBER', email: address })
+    other = await accept(z.object({ invitePath: z.string() }).parse(await invited.json()).invitePath, address)
+  }, 30_000)
+
+  afterAll(async () => {
+    if (db) {
+      try { await db.$client.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`) }
+      finally { await db.$client.end() }
+    }
+  })
+
+  it('guards the last admin, audits role changes, and exposes only safe user and grant DTOs', async () => {
+    expect((await makeRequest(app, other.cookie, 'admin/users')).status).toBe(403)
+    const denied = await request('users/' + admin.id + '/role', 'PATCH', { role: 'MEMBER' })
+    expect(denied.status).toBe(409)
+    expect(await denied.json()).toMatchObject({ code: 'CONFLICT' })
+    const changed = await request('users/' + other.id + '/role', 'PATCH', { role: 'CURATOR' })
+    expect(UserDtoSchema.parse(await changed.json()).role).toBe('CURATOR')
+    const list = z.object({ items: z.array(UserDtoSchema) }).parse(await (await request('users')).json())
+    expect(list.items.map(row => row.id)).toEqual([other.id, admin.id])
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'USER_ROLE_CHANGE'))).toHaveLength(1)
+    expect(await db.select().from(domainEvents).where(eq(domainEvents.type, 'USER_CHANGED'))).toHaveLength(1)
+    await db.insert(agentGrants).values({ userId: other.id, clientId: 'editor', clientName: 'Editor', scopes: ['glim:read'] })
+    const grants = await (await request('grants')).json()
+    expect(grants).toMatchObject({ items: [{ userId: other.id, userEmail: list.items[0]!.email, userName: 'Contributor' }] })
+    expect(JSON.stringify(grants)).not.toContain('revokeReason')
+  })
+
+  it('shares only key presence, rejects disabled backfill and queues only eligible, unannotated public media', async () => {
+    const disabled = await request('ai/backfill', 'POST')
+    expect(disabled.status).toBe(400)
+    expect(await disabled.json()).toMatchObject({ code: 'AI_ENGINE_DISABLED' })
+    expect(send).not.toHaveBeenCalled()
+    const key = newToken()
+    const updated = await request('ai', 'PUT', { mode: 'SELF_HOSTED', endpoint: 'http://localhost:11434/v1',
+      model: 'vision', apiKey: key })
+    const dto = AiEngineSettingsDtoSchema.parse(await updated.json())
+    expect(dto.hasApiKey).toBe(true)
+    const [stored] = await db.select().from(systemSettings).where(eq(systemSettings.key, 'AI_ENGINE_API_KEY'))
+    expect(stored?.value).toBeNull()
+    expect(stored?.encryptedSecret).toMatch(/^v1:/)
+    expect(await (await request('ai')).json()).toEqual(dto)
+    const instance = await makeRequest(app, other.cookie, 'settings/instance')
+    expect(InstanceSettingsDtoSchema.parse(await instance.json()).aiEngine).toEqual(dto)
+    const logs = await db.select().from(auditLogs)
+    const visible = JSON.stringify([logs, dto])
+    expect(visible).not.toContain(key)
+    expect(visible).not.toContain(stored!.encryptedSecret!)
+    expect(logs.some(row => row.action === 'AI_SETTINGS_UPDATE')).toBe(true)
+    expect((await request('ai', 'PUT', { mode: 'CLOUD_API' })).status).toBe(400)
+    const base = { ownerId: admin.id, mediaType: 'IMAGE' as const, processState: 'READY' as const }
+    const id = randomUUID()
+    const annotated = randomUUID()
+    const project = randomUUID()
+    await db.insert(spaces).values({ id: project, slug: 'embargo', name: 'Project', type: 'PROJECT_SPACE',
+      embargoUntil: new Date(Date.now() + 86_400_000) })
+    await db.insert(assets).values([
+      { ...base, code: 'A-1', id }, { ...base, code: 'A-2', licenseType: 'CONFIDENTIAL' },
+      { ...base, code: 'A-3', spaceType: 'PERSONAL_DRAFT' }, { ...base, code: 'A-4', processState: 'PENDING' },
+      { ...base, code: 'A-5', id: annotated },
+      { ...base, code: 'A-6', spaceType: 'PROJECT_SPACE', spaceId: project },
+    ])
+    const domainId = randomUUID()
+    const techniqueId = randomUUID()
+    await db.insert(domains).values({ id: domainId, slug: 'lighting', nameZh: '光线', nameEn: 'Lighting' })
+    await db.insert(techniques).values({ id: techniqueId, domainId, code: 'T-1', nameZh: '边缘光', nameEn: 'Rim' })
+    await db.insert(annotations).values({ assetId: annotated, techniqueId })
+    const counts = { queuedCount: 1, skippedConfidentialCount: 2 }
+    expect(await (await request('ai/backfill', 'POST')).json()).toEqual(counts)
+    expect(send).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledWith('ai-tag', expect.objectContaining({ assetId: id, version: 1 }),
+      expect.objectContaining({ db: { executeSql: expect.any(Function) } }))
+    const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'AI_BACKFILL'))
+    expect(audit?.details).toEqual(counts)
+    // Simulate the claimed backfill job with the provider offline. Concurrent edits
+    // use the pool, outside the tagger's write transaction.
+    const tag = (flip: boolean) => runAssetAiTagging(db, id, 1, {
+      masterKey: config.masterEncryptionKey, prepareGrid: async () => Buffer.from('grid'),
+      generateFn: async () => {
+        if (flip) await db.update(assets).set({ licenseType: 'CONFIDENTIAL' }).where(eq(assets.id, id))
+        return [{ techniqueId, scopeType: 'WHOLE', startMs: null, endMs: null, note: null, confidence: 0.8 }]
+      },
+    })
+    expect(await tag(true)).toEqual({ written: 0, reason: 'CONFIDENTIAL_BLOCKED' })
+    expect(await db.select().from(annotations).where(eq(annotations.assetId, id))).toHaveLength(0)
+    await db.update(assets).set({ licenseType: 'COMMERCIAL' }).where(eq(assets.id, id))
+    expect((await tag(false)).written).toBe(1)
+    expect((await tag(false)).written).toBe(0)
+    expect(await db.select().from(annotations).where(eq(annotations.assetId, id))).toMatchObject([{ state: 'AI' }])
+    expect(await (await request('ai', 'PUT', { apiKey: null })).json()).toMatchObject({ hasApiKey: false })
+  })
+
+  it('isolates activity by actor and action and pages filtered audit logs without duplicates', async () => {
+    for (const userId of [admin.id, other.id, other.id]) {
+      await auditService.record(db, { requestId: randomUUID(), actorType: 'web', actorUserId: userId,
+        action: 'CITATION_RECORD', outcome: 'SUCCESS' })
+    }
+    const activity = await makeRequest(app, other.cookie, 'agents/activity?actorUserId=' + admin.id)
+    const { items } = z.object({ items: AuditLogDtoSchema.array() }).parse(await activity.json())
+    expect(items).toHaveLength(2)
+    expect(items.every(i => i.actorUserId === other.id && i.action === 'CITATION_RECORD')).toBe(true)
+    const query = 'audit?limit=1&action=CITATION_RECORD&outcome=SUCCESS&actorUserId=' + other.id
+    const page = z.object({ items: AuditLogDtoSchema.array(), nextCursor: z.string().nullable() })
+    const first = page.parse(await (await request(query)).json())
+    expect(first.nextCursor).toBeTruthy()
+    const second = page.parse(await (await request(query + '&cursor=' + encodeURIComponent(first.nextCursor!))).json())
+    expect(second.nextCursor).toBeNull()
+    expect([first.items[0]?.id, second.items[0]?.id]).toEqual(items.map(row => row.id))
+  })
+
+  it('serializes competing demotions so one active admin remains', async () => {
+    expect((await request('users/' + other.id + '/role', 'PATCH', { role: 'ADMIN' })).status).toBe(200)
+    const results = await Promise.all([admin, other].map(user =>
+      makeRequest(app, user.cookie, 'admin/users/' + user.id + '/role', 'PATCH', { role: 'MEMBER' })))
+    expect(results.map(r => r.status).sort()).toEqual([200, 409])
+  })
+})

@@ -1,9 +1,9 @@
-import { McpScopeSchema, McpToolNameSchema, type McpActorContext } from '@glim/contracts'
-import { policyService } from '@glim/core/policy'
+import { McpScopeSchema, type McpActorContext } from '@glim/contracts'
 import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
 import type { ApiApp, ApiDeps } from '../app.js'
 import { AuthError } from '../auth/common.js'
 import { resolveWebActor } from '../auth/middleware.js'
+import { invokeTool, tools, type McpDeps } from './tools/index.js'
 import { issueAgentGrantToken, resolveMcpActor } from './auth.js'
 import { isLoopbackRedirectUri, oauthScopes } from './clients.js'
 
@@ -24,16 +24,12 @@ export function authorizationServerMetadata(origin: string) {
   }
 }
 
-export async function handleMcp(request: Request, actor: McpActorContext) {
+export async function handleMcp(request: Request, actor: McpActorContext, deps?: McpDeps) {
   // Stateless transport, fresh actor per HTTP request, no persisted MCP sessions.
   const server = new Server({ name: 'glim', version: '0.1.0' }, { capabilities: { tools: {} } })
-  server.setRequestHandler('tools/list', () => ({ tools: [] }))
-  server.setRequestHandler('tools/call', ({ params }) => {
-    const tool = McpToolNameSchema.safeParse(params.name)
-    const decision = tool.success ? policyService.canInvokeMcpTool(actor, tool.data) : null
-    const text = decision && !decision.allowed ? decision.code : 'NOT_FOUND'
-    return { isError: true, content: [{ type: 'text', text }] }
-  })
+  // Without service dependencies only protocol probes are available.
+  server.setRequestHandler('tools/list', () => ({ tools: deps ? tools : [] }))
+  server.setRequestHandler('tools/call', ({ params }) => invokeTool(actor, params, deps))
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
   await server.connect(transport)
   try {
@@ -52,9 +48,17 @@ export function registerMcpRoutes(app: ApiApp, deps: ApiDeps) {
   app.get('/.well-known/oauth-authorization-server', c => c.json(authorizationServerMetadata(origin)))
 
   app.all('/mcp', async c => {
-    const actor = await resolveMcpActor(c.req.raw, db, config)
+    const actor = await resolveMcpActor(c.req.raw, db, config).catch(async error => {
+      // Tool clients must reauthorize a revoked bearer. Preserve the existing
+      // GRANT_REVOKED response for non-tool protocol requests.
+      if (error instanceof AuthError && error.code === 'GRANT_REVOKED' && c.req.method === 'POST') {
+        const body = await c.req.json<{ method?: unknown }>().catch(() => null)
+        if (body?.method === 'tools/call') throw new AuthError('GRANT_REVOKED', 401)
+      }
+      throw error
+    })
     if (c.req.method !== 'POST') return c.body(null, 405, { Allow: 'POST' })
-    return handleMcp(c.req.raw, actor)
+    return handleMcp(c.req.raw, actor, { db, config, requestId: c.get('requestId') })
   })
 
   // Dispatch only exact endpoints. Generic account mutation, DCR and alternate

@@ -33,5 +33,5 @@ export function Workspace() {
   const user = session.data
   if (user.status !== 'ACTIVE') return <Navigate to="/login" replace />
   if (adminPage && user.role !== 'ADMIN') return <Navigate to="/discover" replace />
-  return <AppShell user={user}><Outlet /></AppShell>
+  return <AppShell key={user.id} user={user}><Outlet /></AppShell>
 }

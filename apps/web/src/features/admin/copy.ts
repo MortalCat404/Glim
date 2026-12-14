@@ -1,0 +1,41 @@
+import { useLocale } from '../../i18n/locale.js'
+
+const zh = {
+  members: '成员', grants: '智能体授权', audit: '审计日志', ai: 'AI 引擎',
+  invite: '邀请成员', create: '生成邀请链接', optional: '选填', pending: '待接受的邀请', team: '团队成员',
+  role: '角色', recipient: '受邀人', any: '未指定', expires: '过期时间', inviteUrl: '一次性邀请链接',
+  reset: '生成重置链接', resetUrl: '一次性密码重置链接（30 分钟）', you: '你',
+  warning: '请立即复制并私下发送给本人。此链接只显示一次，关闭后无法再次查看。',
+  noMail: '系统不会发送邮件。创建后，请将链接分享给受邀人。', disable: '停用', enable: '启用',
+  confirm: '停用后，该成员的所有网页会话和 MCP 授权将立即撤销。重新启用也不会恢复这些授权。确认停用',
+  demote: '更改自己的角色后，你将无法访问管理后台。确认继续？',
+  disabled: '已停用', anyAction: '全部操作', anyOutcome: '全部结果', more: '加载更多',
+  settings: '可选 AI 引擎', mode: '运行模式', DISABLED: '纯净无 AI 模式',
+  CLOUD_API: '云端 OpenAI 兼容 API', SELF_HOSTED: '自托管本地模型',
+  native: '无需 API 密钥。采集、检索、标注和预览均由 Glim 原生提供。',
+  endpoint: '接口地址', model: '模型名称', key: 'API 密钥', configured: '已配置密钥', retain: '留空保留原密钥',
+  clear: '清除已保存的密钥', frames: '最多帧数', confidence: '最低置信度', save: '保存设置', saved: '设置已保存',
+  confidential: '保密与隐私', policy: '系统在四处检查素材权限。保密素材、封存期内的项目空间素材与个人草稿均不会发送到云端 AI。',
+  backfill: '补全历史素材', queued: '已加入队列', skipped: '已跳过保密素材',
+  baseUrl: '请填写不含账号、密码、查询参数和片段的接口地址。', saveFirst: '请先保存设置，再补全历史素材。',
+}
+const copy = { 'zh-CN': zh, en: {
+  members: 'Members', grants: 'Agent grants', audit: 'Audit log', ai: 'AI engine',
+  invite: 'Invite a member', create: 'Create invite link', optional: 'optional', pending: 'Pending invites', team: 'Team members',
+  role: 'Role', recipient: 'Recipient', any: 'Unspecified', expires: 'Expires', inviteUrl: 'One-time invite link',
+  reset: 'Generate reset link', resetUrl: 'One-time password reset link (30 min)', you: 'You',
+  warning: 'Copy this link now and share it privately with the recipient. It will never be shown again.',
+  noMail: 'No email will be sent. Share the link directly with the recipient.', disable: 'Disable', enable: 'Enable',
+  confirm: 'Disabling immediately revokes all web sessions and MCP grants. Re-enabling will not restore them. Disable',
+  demote: 'Changing your own role will remove your access to the admin console. Continue?',
+  disabled: 'Disabled', anyAction: 'All actions', anyOutcome: 'All outcomes', more: 'Load more',
+  settings: 'Optional AI engine', mode: 'Mode', DISABLED: 'Disabled — Zero AI',
+  CLOUD_API: 'Cloud API · OpenAI compatible', SELF_HOSTED: 'Self-hosted',
+  native: 'No API key needed. Capture, search, annotation and preview run natively in Glim.',
+  endpoint: 'Endpoint URL', model: 'Model name', key: 'API key', configured: 'Key configured', retain: 'Leave blank to keep the saved key',
+  clear: 'Clear saved key', frames: 'Max frames', confidence: 'Minimum confidence', save: 'Save settings', saved: 'Settings saved',
+  confidential: 'Confidentiality', policy: 'Four checkpoints keep confidential assets, embargoed project spaces and personal drafts out of cloud AI requests.',
+  backfill: 'Run backfill', queued: 'Queued', skipped: 'Confidential skipped',
+  baseUrl: 'Enter a base URL without credentials, query parameters or a fragment.', saveFirst: 'Save settings before running backfill.',
+} satisfies typeof zh }
+export const useAdminCopy = () => copy[useLocale().locale]

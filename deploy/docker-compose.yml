@@ -58,6 +58,7 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/start.sh:/etc/nginx/start.sh:ro
+      - ../apps/web/dist:/var/www/glim-web:ro
       - ../apps/sandbox/dist:/var/www/glim-sandbox:ro
       - type: volume
         source: glim_local_storage
@@ -87,7 +88,9 @@ services:
     environment:
       <<: *runtime
       APP_ORIGIN: "${APP_ORIGIN:-http://glim.localhost:${HTTP_PORT:-8080}}"
+      SANDBOX_ORIGIN: "${SANDBOX_ORIGIN-http://glim-sandbox.localhost:${HTTP_PORT:-8080}}"
       AUTH_SECRET: "${AUTH_SECRET:-}"
+      MASTER_ENCRYPTION_KEY: "${MASTER_ENCRYPTION_KEY:-}"
       TRUST_PROXY: "true"
       MEDIA_ACCEL_MODE: nginx
     command: ["sh", "-ec", "node packages/db/dist/migrate.js && exec node apps/api/dist/server.js"]
@@ -111,6 +114,7 @@ services:
         condition: service_healthy
     environment:
       <<: *runtime
+      MASTER_ENCRYPTION_KEY: "${MASTER_ENCRYPTION_KEY:-}"
     cpus: 2.0
     mem_limit: 4g
     pids_limit: 128

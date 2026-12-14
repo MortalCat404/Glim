@@ -12,6 +12,7 @@ import {
 import { and, eq, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { fromDrizzle, type PgBoss } from 'pg-boss'
+import { enqueueReadyAsset } from './ai.js'
 import { detectShotBoundaries, generateClipPreview, processImageFile, processVideoBasicFile } from './ffmpeg.js'
 
 export { MEDIA_BASIC_QUEUE, MEDIA_ENHANCE_QUEUE, PROC_VERSION, type MediaJobPayload } from '@glim/storage'
@@ -67,6 +68,7 @@ async function processJob({ db, storage, boss }: JobDeps, job: MediaJobPayload, 
         ...state, ...dimensions, derivativesManifest: { ...latest, ...patch },
       }).where(revision)
       if (result && row.media !== 'IMAGE') await enqueueMediaJob(tx, job, boss, MEDIA_ENHANCE_QUEUE)
+      if (result && !enhance && !failed) await enqueueReadyAsset(tx, { assetId, version }, boss)
     })
 
   let dir: string | undefined

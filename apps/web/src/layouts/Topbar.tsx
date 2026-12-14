@@ -8,6 +8,7 @@ import { Button } from '../components/ui/Button.js'
 import { Menu, MenuItem } from '../components/ui/Menu.js'
 import { useToast } from '../components/ui/Toast.js'
 import { Tooltip } from '../components/ui/Tooltip.js'
+import { useCopy as useSearchCopy } from '../features/search/copy.js'
 import { useLocale } from '../i18n/locale.js'
 import { ApiClientError, authApi } from '../lib/api-client.js'
 import { Preferences } from './Preferences.js'
@@ -57,6 +58,7 @@ export function Topbar({ user, mobile, open }: {
   open: (panel: Panel) => void
 }) {
   const { t } = useLocale()
+  const { copy } = useSearchCopy()
   return (
     <header className="topbar">
       {mobile && <>
@@ -67,7 +69,7 @@ export function Topbar({ user, mobile, open }: {
       </>}
       <button type="button" className="search-box" aria-label={t('search')} aria-keyshortcuts="Meta+k Control+k"
         onClick={() => open('search')}>
-        <Search /><span>{t('search_hint')}</span><kbd>⌘K</kbd>
+        <Search /><span>{copy.search}</span><kbd>⌘K</kbd>
       </button>
       <div className="topbar-actions">
         <Tooltip label={<>{t('capture')} <kbd>⌘V</kbd></>}>

@@ -1,5 +1,6 @@
 import {
-  DomainSlugSchema, MediaTypeSchema, type DomainSlug, type MediaType, type UserRole,
+  DomainSlugSchema, MediaTypeSchema, SharePickQuerySchema, TechniqueDtoSchema,
+  type DomainSlug, type MediaType, type UserRole,
 } from '@glim/contracts'
 import {
   Bookmark, Bot, Camera, Compass, Folder, Frame, Image, Inbox, LayoutGrid, Lightbulb,
@@ -12,6 +13,9 @@ export interface Filters {
   media?: MediaType
   domain?: DomainSlug
   view?: 'favorites'
+  q?: string
+  technique?: string
+  pick?: string
 }
 export interface Destination {
   label: MessageKey
@@ -21,11 +25,19 @@ export interface Destination {
 }
 
 export function validateFilters(input: Record<string, unknown>): Filters {
+  const filters: Filters = {}
   const domain = DomainSlugSchema.safeParse(input.domain)
-  if (domain.success) return { domain: domain.data }
   const media = MediaTypeSchema.safeParse(input.media)
-  if (media.success) return { media: media.data }
-  return input.view === 'favorites' ? { view: 'favorites' } : {}
+  const technique = TechniqueDtoSchema.shape.id.safeParse(input.technique)
+  const pick = SharePickQuerySchema.safeParse({ pick: input.pick })
+  const term = typeof input.q === 'string' ? input.q.trim() : ''
+  if (domain.success) filters.domain = domain.data
+  if (media.success) filters.media = media.data
+  if (input.view === 'favorites') filters.view = 'favorites'
+  if (term && term.length <= 256 && !term.includes('\0')) filters.q = term
+  if (technique.success) filters.technique = technique.data
+  if (pick.success) filters.pick = pick.data.pick
+  return filters
 }
 
 const domainIcons: Record<DomainSlug, LucideIcon> = {

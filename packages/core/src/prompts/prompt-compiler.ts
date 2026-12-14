@@ -1,0 +1,177 @@
+import {
+  CompilePromptRequestSchema, CompilePromptResponseSchema,
+  type ActorContext, type AssetDto, type CompilePromptRequest, type CompilePromptResponse,
+  type DomainSlug, type ErrorCode, type PromptSkeleton, type PromptTarget,
+} from '@glim/contracts'
+import { annotations, assets, domains, spaces, techniques, type GlimDbOrTx } from '@glim/db'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { auditService } from '../audit/index.js'
+import { policyService } from '../policy/index.js'
+import { detectBasketConflicts } from './conflict-detector.js'
+import { exportText, guardrail, specUrl, type AnnotationWithTechnique } from './markdown-spec.js'
+
+export class ReferenceServiceError extends Error {
+  constructor(readonly code: ErrorCode) { super(code) }
+}
+
+export async function confirmedTechniques(db: GlimDbOrTx, ids: string[]): Promise<AnnotationWithTechnique[]> {
+  const rows = await db.select({
+    annotation: annotations, domainSlug: domains.slug,
+    technique: {
+      id: techniques.id, code: techniques.code, nameZh: techniques.nameZh, nameEn: techniques.nameEn,
+      promptSnippetZh: techniques.promptSnippetZh, promptSnippetEn: techniques.promptSnippetEn,
+      rhythmTags: techniques.rhythmTags,
+    },
+  }).from(annotations)
+    .innerJoin(techniques, eq(techniques.id, annotations.techniqueId))
+    .innerJoin(domains, eq(domains.id, techniques.domainId))
+    .where(and(inArray(annotations.assetId, ids), eq(annotations.state, 'CONFIRMED'), isNull(annotations.rejectedAt)))
+    .orderBy(annotations.startMs, annotations.createdAt, annotations.id)
+  return rows.map(({ annotation: a, technique, domainSlug }) => ({
+    technique, domainSlug, annotation: {
+      id: a.id, techniqueId: a.techniqueId, assetId: a.assetId, scopeType: a.scopeType, state: a.state,
+      startMs: a.startMs, endMs: a.endMs, region: a.region, confidence: a.confidence, note: a.note,
+      motionParams: a.motionParams, createdAt: a.createdAt.toISOString(), updatedAt: a.updatedAt.toISOString(),
+    },
+  }))
+}
+
+type ReferenceAsset = Pick<AssetDto, 'id' | 'code' | 'title' | 'whySaved' | 'licenseType' | 'styleTags'
+  | 'motionParams' | 'motionIdea' | 'dominantColors'>
+
+const guidance: Record<PromptTarget, [string, string]> = {
+  VIDEO_GEN: ['按时间段写出镜头和节奏，用英文描述 motion, camera movement, lighting, pacing。',
+    'Write a timed shot list with English motion, camera movement, lighting and pacing keywords.'],
+  IMAGE_GEN: ['描述构图、光线和色彩，并单列负面约束。',
+    'Specify composition, lighting and color, followed by a negative prompt for excluded details.'],
+  CODE_AGENT: ['实现交互动效，明确 timing、easing 和 spring 参数，支持减少动态效果，保留以下代码注释。',
+    'Implement timing, easing and spring parameters with reduced-motion support. Include these code comments.'],
+  GENERAL_CHAT: ['整理为视觉简报，按目标、可借鉴技法和待讨论问题分节。',
+    'Draft a visual brief organized by objective, techniques and open questions for discussion.'],
+  COLLEAGUE: ['用三句话对齐方向、取舍和下一步。', 'Align the team in three sentences on direction, trade-offs and next steps.'],
+}
+const zhDomains: Record<DomainSlug, string> = {
+  camera_movement: '运镜', lighting: '光线', composition: '构图', color: '色彩', motion: '动效',
+  editing: '剪辑', typography: '排版',
+}
+
+function seconds(ms: number) {
+  return (ms / 1000).toFixed(3).replace(/0{1,2}$/, '') + 's'
+}
+
+// Pure assembly is internal. Its caller must authorize the entire batch before joining annotations.
+export function assemblePrompt(input: CompilePromptRequest, references: ReferenceAsset[],
+  annotationsWithTechniques: AnnotationWithTechnique[], appOrigin: string): CompilePromptResponse {
+  const { target, locale = 'zh-CN' } = input
+  const english = locale === 'en'
+  const code = target === 'CODE_AGENT'
+  const sources: string[] = []
+  const borrow: string[] = []
+  const exclusions: string[] = []
+  const conflicts = references.map((asset, index) => {
+    const item = input.items[index]!
+    const annotationIds = item.annotationIds && new Set(item.annotationIds.map(id => id.toLowerCase()))
+    const relevant = annotationsWithTechniques.filter(({ annotation }) => annotation.assetId === asset.id
+      && annotation.state === 'CONFIRMED' && (!annotationIds || annotationIds.has(annotation.id)))
+    const dimensions = [...new Set(item.borrow ?? relevant.map(row => row.domainSlug))]
+    const selected = relevant.filter(row => dimensions.includes(row.domainSlug))
+    const label = '#' + asset.code
+    sources.push([label, asset.title, asset.licenseType, code && specUrl(appOrigin, asset.id)].filter(Boolean).join(' · '))
+    const details = dimensions.map(slug => english ? slug.replaceAll('_', ' ') : zhDomains[slug])
+    for (const { annotation: a, technique: t } of selected) {
+      const en = english || target === 'VIDEO_GEN'
+      const time = a.startMs != null && a.endMs != null ? `${seconds(a.startMs)}–${seconds(a.endMs)}` : ''
+      if (target === 'COLLEAGUE') {
+        details.push([time, en ? t.nameEn : t.nameZh].filter(Boolean).join(' '))
+        continue
+      }
+      details.push([
+        target !== 'IMAGE_GEN' && time, a.region && JSON.stringify(a.region), t.code, en ? t.nameEn : t.nameZh,
+        (en ? t.promptSnippetEn : t.promptSnippetZh) || t.promptSnippetEn || t.promptSnippetZh,
+        target === 'VIDEO_GEN' && t.rhythmTags.join(', '), a.note,
+        target !== 'IMAGE_GEN' && a.motionParams && JSON.stringify(a.motionParams),
+      ].filter(Boolean).join(' '))
+    }
+    if (target !== 'COLLEAGUE' && (dimensions.includes('motion') || (code && !item.borrow && !item.annotationIds))) {
+      if (asset.motionParams) details.push(JSON.stringify(asset.motionParams))
+      if (asset.motionIdea) details.push(JSON.stringify(asset.motionIdea))
+    }
+    if (dimensions.includes('color') && asset.dominantColors.length) details.push(asset.dominantColors.join(', '))
+    if (!details.length) {
+      details.push(item.borrow || item.annotationIds ? (english ? 'Context only' : '仅作背景')
+        : asset.whySaved || (english ? 'Overall visual direction' : '整体视觉方向'))
+    }
+    borrow.push(`${label} · ${details.join(' / ')}`)
+    if (item.doNotBorrow?.length) exclusions.push(`${label} · ${item.doNotBorrow.join(', ')}`)
+    return {
+      assetId: asset.id, licenseType: asset.licenseType, styleTags: asset.styleTags,
+      rhythmTags: selected.flatMap(row => row.technique.rhythmTags),
+    }
+  })
+  const warnings = detectBasketConflicts(conflicts, locale)
+  if (warnings.some(w => w.code === 'INSPIRATION_GUARDRAIL')) exclusions.push(guardrail(locale))
+  const instructions = [guidance[target][english ? 1 : 0]]
+  if (code) instructions.push(...references.map(asset => `// ref: glim #${asset.code}`))
+  const skeleton: PromptSkeleton = {
+    source: exportText(sources.join('\n')),
+    borrow: exportText(borrow.join('\n')),
+    doNotBorrow: exportText(exclusions.join('\n') || (english ? 'No additional exclusions' : '无额外限制')),
+    purpose: exportText([input.purpose, input.taskDescription].filter(Boolean).join('\n')),
+    outputGuidance: instructions.join('\n'),
+  }
+  const labels = english ? ['Source', 'Borrow', 'Do not borrow', 'Purpose', 'Output guidance']
+    : ['参考来源', '借鉴', '不借鉴', '用途', '输出要求']
+  const prompt = Object.values(skeleton).map((part, i) => `## ${labels[i]}\n${part}`).join('\n\n')
+  return CompilePromptResponseSchema.parse({ prompt, skeleton, warnings })
+}
+
+export async function compileReferencePrompt(db: GlimDbOrTx, actor: ActorContext, rawInput: unknown,
+  options: { appOrigin: string; requestId: string }): Promise<CompilePromptResponse> {
+  const input = CompilePromptRequestSchema.parse(rawInput)
+  const ids = input.items.map(item => item.assetId.toLowerCase())
+  if (actor.type === 'mcp') {
+    const check = policyService.canInvokeMcpTool(actor, 'compose_reference_prompt')
+    if (!check.allowed) throw new ReferenceServiceError(check.code)
+  }
+  return db.transaction(async tx => {
+    const rows = await tx.select({
+      id: assets.id, code: assets.code, title: assets.title, whySaved: assets.whySaved,
+      ownerId: assets.ownerId, spaceType: assets.spaceType, spaceId: assets.spaceId,
+      status: assets.status, embargo: spaces.embargoUntil, licenseType: assets.licenseType,
+      motionParams: assets.motionParams, motionIdea: assets.motionIdea,
+      styleTags: assets.styleTags, dominantColors: assets.dominantColors,
+    }).from(assets).leftJoin(spaces, eq(assets.spaceId, spaces.id))
+      .where(inArray(assets.id, ids)).orderBy(assets.id).for('share', { of: assets })
+    const decisions = rows.map(row => policyService.evaluateAsset(actor, {
+      ...row, spaceEmbargoUntil: row.embargo?.toISOString() ?? null,
+    }))
+    if (rows.length !== new Set(ids).size) {
+      throw new ReferenceServiceError('NOT_FOUND')
+    }
+    // Enforce space visibility before checking CONFIDENTIAL so callers cannot
+    // probe existence or classification of inaccessible drafts or embargoed spaces.
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!
+      const decision = decisions[i]!
+      const visibleSpace = actor.type === 'web'
+        ? decision.capabilities.canView
+        : decision.effectiveSpaceType === 'TEAM_PUBLIC' && row.status === 'ACTIVE'
+      if (!visibleSpace) throw new ReferenceServiceError('NOT_FOUND')
+    }
+    if (rows.some(row => row.licenseType === 'CONFIDENTIAL')) {
+      throw new ReferenceServiceError('CONFIDENTIAL_BLOCKED')
+    }
+    if (decisions.some(d => !d.capabilities.canExportPrompt)) {
+      throw new ReferenceServiceError('NOT_FOUND')
+    }
+    const byId = new Map(rows.map(row => [row.id, row]))
+    const annotations = await confirmedTechniques(tx, ids)
+    const result = assemblePrompt(input, ids.map(id => byId.get(id)!), annotations, options.appOrigin)
+    await auditService.record(tx, {
+      requestId: options.requestId, actorType: actor.type, actorUserId: actor.userId,
+      grantId: actor.type === 'mcp' ? actor.grantId : null, action: 'PROMPT_COMPILE', outcome: 'SUCCESS',
+      details: { target: input.target, itemCount: ids.length },
+    })
+    return result
+  })
+}

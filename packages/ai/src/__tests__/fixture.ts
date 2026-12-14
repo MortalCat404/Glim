@@ -1,0 +1,80 @@
+import { randomUUID } from 'node:crypto'
+import {
+  annotations, assets, assetVersions, auditLogs, domainEvents, systemSettings, techniques, type GlimTx,
+} from '@glim/db'
+import type { EligibleAsset } from '../redline.js'
+
+// Only emulate persistence. Run the production policy, key handling, SDK adapter,
+// output validators, audit service and orchestration against mutable snapshots.
+interface Fixture {
+  db: GlimTx
+  asset: EligibleAsset
+  mode: (value: string) => void
+  settings: Map<string, { value: unknown; secret?: string | null | undefined }>
+  logs: (typeof auditLogs.$inferInsert)[]
+  events: (typeof domainEvents.$inferInsert)[]
+  notes: (typeof annotations.$inferInsert)[]
+  versions: Partial<typeof assetVersions.$inferSelect>[]
+  catalog: { id: string; nameZh: string; nameEn: string }[]
+  locks: string[]
+  data: { asset: EligibleAsset; embargo: Date | null }
+}
+
+export function taggingFixture(): Fixture {
+  const asset: EligibleAsset = {
+    id: randomUUID(), ownerId: 'creator', licenseType: 'INTERNAL_ORIGINAL', status: 'ACTIVE',
+    currentVersion: 1, mediaType: 'IMAGE', durationMs: null, motionKind: null, spaceType: 'TEAM_PUBLIC', spaceId: null,
+  }
+  const catalog = Array.from({ length: 3 }, () => ({ id: randomUUID(), nameZh: '光线', nameEn: 'Light' }))
+  const settings = new Map<string, { value: unknown; secret?: string | null | undefined }>()
+  const mode = (value: string) => settings.set('AI_ENGINE_MODE', { value })
+  mode('SELF_HOSTED')
+  settings.set('AI_ENGINE_MODEL', { value: 'vision' })
+  settings.set('AI_ENGINE_ENDPOINT', { value: 'http://localhost:11434/v1' })
+  const logs: (typeof auditLogs.$inferInsert)[] = []
+  const events: (typeof domainEvents.$inferInsert)[] = []
+  const notes: (typeof annotations.$inferInsert)[] = []
+  const versions: Partial<typeof assetVersions.$inferSelect>[] = []
+  const data = { asset, embargo: null as Date | null }
+  const locks: string[] = []
+  const db = {
+    transaction: (fn: (tx: GlimTx) => unknown) => fn(db as unknown as GlimTx),
+    execute: async () => undefined,
+    select: (fields?: { spaceId?: unknown }) => ({
+      from(table: unknown) {
+        let rows: unknown[]
+        if (table === assets) rows = fields?.spaceId ? [{ spaceId: asset.spaceId }] :
+          [{ ...data, asset: { ...asset }, mode: settings.get('AI_ENGINE_MODE')?.value }]
+        else if (table === systemSettings) rows = Array.from(settings, ([key, row]) => ({ key, ...row }))
+        else if (table === techniques) rows = catalog.slice()
+        else if (table === annotations) rows = notes.filter(n => !n.rejectedAt)
+        else if (table === assetVersions) rows = versions
+        else rows = []
+        return {
+          leftJoin() { return this }, innerJoin() { return this }, where() { return this }, orderBy() { return this },
+          for(lock: string) { locks.push(lock); return rows },
+          then(resolve: (rows: unknown[]) => unknown) { return resolve(rows) },
+        }
+      },
+    }),
+    insert: (table: unknown) => ({
+      values(value: unknown) {
+        if (table === systemSettings) return {
+          onConflictDoUpdate() {
+            for (const row of value as (typeof systemSettings.$inferInsert)[]) {
+              settings.set(row.key, { value: row.value, secret: row.encryptedSecret })
+            }
+          },
+        }
+        if (table === domainEvents) events.push(value as typeof domainEvents.$inferInsert)
+        if (table === annotations) notes.push(...value as typeof notes)
+        if (table === auditLogs) {
+          const row = value as typeof auditLogs.$inferInsert
+          logs.push(row)
+          return { returning: () => [{ ...row, id: randomUUID(), createdAt: new Date() }] }
+        }
+      },
+    }),
+  }
+  return { db: db as unknown as GlimTx, asset, mode, settings, logs, events, notes, versions, catalog, locks, data }
+}

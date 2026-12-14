@@ -9,9 +9,9 @@
 - **Runtime**: Node.js 24 LTS (`>=24.0.0`), TypeScript 5.9 (strict), `pnpm@11.22.0`, Turborepo v2.
 - **Package scope**: `@glim/*`. All workspace packages are ESM (`"type": "module"`) with `.js` relative import extensions (`moduleResolution: "NodeNext"`).
 - **4-Container Topology** (`deploy/docker-compose.yml`, 4 vCPU / 16 GB RAM target, **zero Redis**, **zero separate IAM**, **zero GPU required**):
-  1. `nginx` (`nginx:1.27-alpine`) — Main origin (`APP_ORIGIN`), optional isolated sandbox origin (`SANDBOX_ORIGIN` serving `apps/sandbox/dist/runner.html`), and authenticated media gateway (`X-Accel-Redirect`, `proxy_cache_lock`, header stripping).
-  2. `api` (`deploy/Dockerfile.api`, non-root UID `10001`) — Hono 5 modular monolith: REST API, Better Auth (`emailAndPassword` + `@better-auth/mcp`), Remote MCP (`/mcp`, `@modelcontextprotocol/server` v2), atomic upload routes, and media gateway auth. **Sole runtime enforcement point for authorization and audit.**
-  3. `worker` (`deploy/Dockerfile.worker`, non-root UID `10001`, `read_only: true`, `cap_drop: [ALL]`, isolated `/tmp`) — `pg-boss` v12 consumer running `execa` -> `ffmpeg`/`ffprobe` (`-protocol_whitelist file`, locked demuxer), `sharp` v0.35, ThumbHash, 64-bit pHash, `scdet` adaptive shot detection, short-GOP clip previews, and OWASP SSRF-pinned URL fetching.
+  1. `nginx` (`nginx:1.27-alpine`) — Main origin (`APP_ORIGIN`, serving built `apps/web/dist` SPA + API/MCP proxy), optional isolated sandbox origin (`SANDBOX_ORIGIN` serving `apps/sandbox/dist/runner.html`), and authenticated media gateway (`X-Accel-Redirect`, `proxy_cache_lock`, header stripping).
+  2. `api` (`deploy/Dockerfile.api`, non-root UID `10001`) — Hono 5 modular monolith: REST API (ingest, annotations, taxonomy, bilingual search, SSE, prompts, collections, citations, admin/AI settings), Better Auth (`emailAndPassword` + `@better-auth/mcp`), Remote MCP (`/mcp`, `@modelcontextprotocol/server` v2 with all 10 MVP tools), atomic upload routes, and media gateway auth. **Sole runtime enforcement point for authorization and audit.**
+  3. `worker` (`deploy/Dockerfile.worker`, non-root UID `10001`, `read_only: true`, `cap_drop: [ALL]`, isolated `/tmp`) — `pg-boss` v12 consumer (`media-basic`, `media-enhance`, `ai-tag`) running `execa` -> `ffmpeg`/`ffprobe` (`-protocol_whitelist file`, locked demuxer), `sharp` v0.35, ThumbHash, 64-bit pHash, `scdet` adaptive shot detection, short-GOP clip previews, OWASP SSRF-pinned URL fetching, and optional VLM 9-frame grid tagging gated by the 4-checkpoint confidential redline.
   4. `postgres` (`postgres:17-alpine`) — 30 tables, 25 enums, full-text + `pg_trgm` search, native `bit(64)` pHash, `pg-boss` v12 job queue, and Better Auth tables.
 
 ## 2. Workspace Package Graph & Key Exports
@@ -20,23 +20,27 @@
 packages/contracts (@glim/contracts)   ← Frozen Zod v4.6.7 DTOs, enums, errors, policy/MCP/prompt/audit contracts
         │
         ├──► packages/db      (@glim/db)      ← Drizzle PG17 schema (30 tables, 25 enums), migrations + .down.sql rollback
-        ├──► packages/storage (@glim/storage) ← StorageDriver (local | s3 | aliyun-oss), key builders, shared pg-boss media queue
+        ├──► packages/storage (@glim/storage) ← StorageDriver (local | s3 | aliyun-oss), key builders, shared pg-boss media/AI queues
+        ├──► packages/skill   (@glim/skill)   ← Official Glim Agent Skill (SKILL.md + references/mcp-tools.md)
         │
         ▼
-packages/core      (@glim/core)        ← Single source of truth: @glim/core/policy (+ PG17 SQL filters) & @glim/core/audit
+packages/core      (@glim/core)        ← Single source of truth: policy (+ PG17 SQL filters), audit, ingest, taxonomy, search, prompts, collections
         │
-        ├──► apps/api      (@glim/api)     ← Hono REST + Better Auth + MCP OAuth 2.1 + Upload/Media routes + bootstrap:admin CLI
-        ├──► apps/worker   (@glim/worker)  ← pg-boss v12 consumer + FFmpeg/sharp two-stage pipeline + SSRF fetcher
+        ├──► packages/ai   (@glim/ai)      ← Optional Vercel AI SDK v7 engine, AES-256-GCM key storage, 4-checkpoint confidential redline
+        ├──► apps/api      (@glim/api)     ← Hono REST + Better Auth + 10-tool Remote MCP + Admin/AI + Upload/Media + bootstrap:admin CLI
+        ├──► apps/worker   (@glim/worker)  ← pg-boss v12 consumer + FFmpeg/sharp two-stage pipeline + SSRF fetcher + optional AI tagger
         ├──► apps/sandbox  (@glim/sandbox) ← Self-contained single-file dist/runner.html (zero CDN, Sucrase whitelist, MessageChannel)
-        └──► apps/web      (@glim/web)     ← React 19 + Vite 7.3.6 + Tailwind v4 + Base UI + Paraglide v2 + 0Hz PlaybackCoordinator
+        └──► apps/web      (@glim/web)     ← React 19 + Vite 7.3.6 + Tailwind v4 + Base UI + Paraglide v2 + CodeMirror 6 (lazy) + 0Hz PlaybackCoordinator
 ```
 
 ### Important Integration Entrypoints
-- **API composition (`apps/api/src/app.ts`)**: `createApp({ db, config, registerRoutes })` registers auth + MCP + error handling + CSRF `Origin` checks + `Cache-Control: no-store`. Feature tracks plug routes in via `registerRoutes` (see `apps/api/src/routes/index.ts`).
+- **API composition (`apps/api/src/app.ts` & `apps/api/src/routes/index.ts`)**: `createApp({ db, config, registerRoutes })` registers auth + 10-tool `/mcp` + error handling + CSRF `Origin` checks + `Cache-Control: no-store`. `apiRoutes(services)` wires uploads, media, ingest, annotations, taxonomy, bilingual search, SSE events, prompts, collections, citations, and admin/settings routes.
 - **Actor resolution**: Always use `resolveWebActor(c, deps)` (`apps/api/src/auth/middleware.ts`) or `resolveMcpActor(req, db, config)` (`apps/api/src/mcp/auth.ts`). Never trust cached session/grant claims.
-- **Transactional job enqueue (`@glim/storage`)**: Always enqueue `pg-boss` v12 jobs inside the same PostgreSQL transaction using `enqueueMediaJob(fromDrizzle(tx, sql), payload, boss)`.
+- **Transactional job enqueue (`@glim/storage`)**: Always enqueue `pg-boss` v12 jobs (`media-basic`, `media-enhance`, `ai-tag`) inside the same PostgreSQL transaction using `enqueueMediaJob` / `enqueueAiTagJob` with `fromDrizzle(tx, sql)`.
+- **Remote MCP (`apps/api/src/mcp/tools/index.ts`)**: All 10 frozen MVP tools invoke `@glim/core` services directly in-process (zero HTTP token forwarding), validate against `MCP_TOOL_SCHEMAS`, enforce `MCP_TOOL_SCOPES`, and audit `MCP_TOOL_CALL` on both success and denial.
+- **Optional AI Engine (`@glim/ai` & `apps/worker/src/ai.ts`)**: Defaults to `DISABLED` (clean zero-AI mode, zero API key required). API keys are encrypted at rest with HKDF-SHA256 + AES-256-GCM (`MASTER_ENCRYPTION_KEY`) and NEVER returned in read DTOs or logs. Every AI job enforces the **4-checkpoint confidential redline** (`enqueue` -> `claim` -> `pre-egress DNS-pinned socket` -> `pre-commit FOR UPDATE`), aborting and discarding mid-flight if an asset becomes `CONFIDENTIAL`, `ARCHIVED`, or embargoed.
 - **Playback & Sandbox coordination (`apps/web`)**: Use `playbackCoordinator` (`apps/web/src/lib/playback/coordinator.ts`) and `MotionSandbox` / `singleActiveSandbox` (`apps/web/src/components/sandbox/`). Detail modals MUST call `enterDetailMutex(id)` / `exitDetailMutex(id)`.
-- **i18n (`apps/web`)**: Add bilingual UI strings to BOTH `apps/web/messages/zh-CN.json` and `apps/web/messages/en.json` (key parity is enforced by tests; Paraglide compiles to `apps/web/src/i18n/paraglide/`).
+- **i18n (`apps/web`)**: Core shell strings live in BOTH `apps/web/messages/zh-CN.json` and `apps/web/messages/en.json` (key parity enforced by tests; Paraglide compiles to `apps/web/src/i18n/paraglide/`); Wave 2 feature modules also use typed local bilingual `copy.ts` helpers keyed off `useLocale().locale`.
 
 ## 3. Non-Negotiable Security & Engineering Redlines
 
@@ -87,7 +91,7 @@ Every workspace package (`packages/*`, `apps/*`) MUST support `pnpm run clean &&
 
 ### Verification Commands (Node 24 LTS)
 ```sh
-pnpm run check:licenses                      # Apache-2.0 dependency license compliance gate (414 packages)
+pnpm run check:licenses                      # Apache-2.0 dependency license compliance gate (481 packages)
 node --test scripts/check-licenses.test.mjs  # License scanner regression tests
 pnpm run clean && pnpm -r typecheck && pnpm -r build
 pnpm run db:generate                         # Must report 0 drift when schema is frozen
@@ -125,14 +129,12 @@ Default local origins: `http://glim.localhost:8080` and `http://glim-sandbox.loc
 ## 5. Wave Status & File Ownership Matrix
 
 - **Wave 0 (Frozen, Commit `5162763`)**: OSS hygiene, monorepo, `@glim/contracts`, `@glim/db` (base 20 tables), `@glim/core` (`PolicyService`, `AuditService`), `tests/authz`. Gate G0 passed.
-- **Wave 1 (Implemented, Gate G1 Verification)**:
-  - **Track 1A**: `packages/db` (`0001_wave1_auth` + 10 Better Auth/OAuth tables -> 30 tables total), `apps/api/src/{auth,mcp,cli,app.ts,config.ts,server.ts}`.
-  - **Track 1B**: `packages/storage/*`, `apps/worker/*`, `apps/api/src/routes/{uploads,media,index}.ts`, `deploy/{nginx/*,docker-compose.yml,Dockerfile.api,Dockerfile.worker}`.
-  - **Track 1C**: `apps/sandbox/*` (single-file `dist/runner.html`), `apps/web/src/components/sandbox/*`.
-  - **Track 1D**: `apps/web/src/{styles,components/ui,layouts,i18n,lib/playback,routes}/*`, `apps/web/messages/*`.
-- **Wave 2 (Upcoming — Business Loop, 4 Disjoint Tracks)**:
-  - **Track 2A (Capture, Dedupe, Inbox & Annotations)**: `packages/core/src/ingest/*`, `apps/api/src/routes/assets*`, `apps/api/src/routes/annotations*`, `apps/web/src/features/capture/*`, `apps/web/src/features/inbox/*`.
-  - **Track 2B (Discover, Unified Library, Inline Smart Tag Bar & Bilingual Search)**: `packages/core/src/taxonomy/*`, `packages/core/src/search/*`, `apps/api/src/routes/{taxonomy,search,events}*`, `apps/web/src/features/{discover,library,search}/*`.
-  - **Track 2C (Prompt Compiler, `.md` Spec, Basket, Collections & Tombstones)**: `packages/core/src/{prompts,collections}/*`, `apps/api/src/routes/{prompts,collections}*`, `apps/web/src/features/{detail,basket,collections}/*`.
-  - **Track 2D (MCP 10 Tools, Official Skill, Motion 3-Start, Optional AI & Admin)**: `apps/api/src/mcp/tools/*`, `packages/ai/*`, `packages/skill/*`, `apps/api/src/routes/admin*`, `apps/web/src/features/{motion-studio,agents,admin}/*`.
+- **Wave 1 (Frozen, Commit `2306534`)**: Auth/OAuth + PG17 `0001_wave1_auth` (30 tables), 3-driver `@glim/storage` + Nginx media gateway + non-root `@glim/worker`, cross-site `@glim/sandbox`, Studio Gallery shell + 0Hz `PlaybackCoordinator`. Gate G1 passed.
+- **Wave 2 (Implemented, Gate G2 Passed)**:
+  - **Track 2A (Capture, Dedupe, Inbox & Annotations)**: `packages/core/src/ingest/*`, `apps/api/src/routes/{assets,annotations}.ts`, `apps/web/src/features/{capture,inbox}/*`.
+  - **Track 2B (Discover, Unified Library, Inline Smart Tag Bar & Bilingual Search/SSE)**: `packages/core/src/{taxonomy,search}/*`, `apps/api/src/routes/{taxonomy,search,events}.ts`, `apps/web/src/features/{discover,library,search}/*`.
+  - **Track 2C (Prompt Compiler, `.md` Spec, Basket, `?pick=`, Collections & Tombstones)**: `packages/core/src/{prompts,collections}/*`, `apps/api/src/routes/{prompts,collections}.ts`, `apps/web/src/features/{detail,basket,collections}/*`.
+  - **Track 2D (MCP 10 Tools, Official Skill, Motion 3-Start, Optional AI 4-Checkpoint Redline, Admin & Full SPA Wiring)**: `packages/ai/*`, `packages/skill/*`, `apps/worker/src/ai.ts`, `apps/api/src/mcp/tools/*`, `apps/api/src/routes/admin.ts`, `apps/web/src/features/{motion-studio,agents,admin}/*`, `apps/web/src/{layouts,routes}/*`.
+- **Wave 3 (Upcoming — Seeds, 50k SLO, Red-Team Security & Release Ops)**:
+  - Clean OSS seed catalog (`packages/db/seed/public`, 60–80 original bilingual techniques + confusable pairs), 50k high-entropy search/CDP scroll benchmark, `tests/security` red-team suite, cross-model security review, and production Docker/PITR/Webhook ops scripts.
 - **Rule for parallel agents**: Edit ONLY files inside your assigned track boundary. Do not run `git commit` unless explicitly instructed. Always clean up any temporary verification directories before finishing.

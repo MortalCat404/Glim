@@ -1,2 +1,7 @@
 export * from './policy/index.js'
 export * from './audit/index.js'
+export * from './ingest/index.js'
+export * from './taxonomy/index.js'
+export * from './search/index.js'
+export * from './prompts/index.js'
+export * from './collections/index.js'

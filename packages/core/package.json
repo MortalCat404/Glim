@@ -19,12 +19,37 @@
       "@glim/source": "./src/audit/index.ts",
       "types": "./dist/audit/index.d.ts",
       "default": "./dist/audit/index.js"
+    },
+    "./ingest": {
+      "@glim/source": "./src/ingest/index.ts",
+      "types": "./dist/ingest/index.d.ts",
+      "default": "./dist/ingest/index.js"
+    },
+    "./taxonomy": {
+      "@glim/source": "./src/taxonomy/index.ts",
+      "types": "./dist/taxonomy/index.d.ts",
+      "default": "./dist/taxonomy/index.js"
+    },
+    "./search": {
+      "@glim/source": "./src/search/index.ts",
+      "types": "./dist/search/index.d.ts",
+      "default": "./dist/search/index.js"
+    },
+    "./prompts": {
+      "@glim/source": "./src/prompts/index.ts",
+      "types": "./dist/prompts/index.d.ts",
+      "default": "./dist/prompts/index.js"
+    },
+    "./collections": {
+      "@glim/source": "./src/collections/index.ts",
+      "types": "./dist/collections/index.d.ts",
+      "default": "./dist/collections/index.js"
     }
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.typecheck.json",
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run --root ../.. tests/authz",
+    "test": "vitest run --root ../.. tests/authz packages/core/src",
     "clean": "rm -rf dist tsconfig.tsbuildinfo"
   },
   "dependencies": {

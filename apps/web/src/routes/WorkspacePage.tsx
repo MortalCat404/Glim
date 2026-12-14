@@ -1,45 +1,40 @@
-import { Link, useLocation } from '@tanstack/react-router'
-import { ArrowRight, Bookmark, Bot, ChevronRight, Folder, Images, Inbox, Shield, Sparkles } from 'lucide-react'
-import { useLocale } from '../i18n/locale.js'
-import { domains, mediaLabels, validateFilters, type Page } from '../layouts/navigation.js'
-import { DomainArtwork } from './DomainArtwork.js'
+import { useLocation } from '@tanstack/react-router'
+import { AdminPage } from '../features/admin/index.js'
+import { AgentsPage } from '../features/agents/index.js'
+import { CollectionsPage } from '../features/collections/index.js'
+import { useReferenceActions } from '../features/detail/index.js'
+import { DiscoverPage } from '../features/discover/index.js'
+import { InboxPage } from '../features/inbox/index.js'
+import { LibraryPage } from '../features/library/index.js'
+import { useAppShell } from '../layouts/AppShell.js'
+import { validateFilters, type Filters, type Page } from '../layouts/navigation.js'
 
-const icons = { discover: Sparkles, library: Images, inbox: Inbox, favorites: Bookmark, collections: Folder,
-  agents: Bot, admin: Shield }
+function Gallery({ page, filters }: { page: 'discover' | 'library'; filters: Filters }) {
+  const { user, onSelectTechnique, onSearch, openCapture } = useAppShell()
+  const { actions, overlays } = useReferenceActions(user.id)
+  const { media, domain, technique, q } = filters
+  // Library controls are initialized from the route. Reset them on a new
+  // search or sidebar destination even when the pathname stays /library.
+  return <>
+    {page === 'discover'
+      ? <DiscoverPage {...actions} onSelectTechnique={onSelectTechnique} onSearch={onSearch}
+          onCapture={() => openCapture('media')} />
+      : <LibraryPage key={JSON.stringify([media, domain, technique, q])} {...actions}
+          {...(media && { initialMedia: media })} {...(domain && { initialDomain: domain })}
+          {...(technique && { initialTechniqueId: technique })} {...(q && { initialQuery: q })} />}
+    {overlays}
+  </>
+}
 
 export function WorkspacePage({ page }: { page: Page }) {
-  const { t } = useLocale()
-  const { media, domain, view } = validateFilters(useLocation().search)
-  const section = page === 'collections' && view === 'favorites' ? view : page
-  const filter = page === 'library' && (domain ?? (media && mediaLabels[media]))
-  const Icon = icons[section]
-  const discover = page === 'discover'
-  return (
-    <div className={discover ? 'page discover' : 'page'}>
-      <h1>{t(section)}{filter && <><ChevronRight />{t(filter)}</>}</h1>
-      <section className="empty-state">
-        <div className="empty-symbol"><Icon /></div>
-        <h2>{t(`${section}_title`)}</h2>
-        <p>{t(`${section}_copy`)}</p>
-        {(discover || filter || section === 'favorites' || section === 'collections' || page === 'inbox') && (
-          <Link className={`btn ${discover ? 'primary' : 'secondary'}`} to="/library" search={{}}>
-            {t('browse_library')}<ArrowRight />
-          </Link>
-        )}
-      </section>
-      {discover && (
-        <section className="domain-section">
-          <h2>{t('explore_domains')}</h2>
-          <div className="domain-grid">
-            {domains.map(item => (
-              <Link className="domain-card" key={item.label} to={item.to} search={item.search}>
-                <DomainArtwork domain={item.label} />
-                <span>{t(item.label)}<ChevronRight /></span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-    </div>
-  )
+  const { user } = useAppShell()
+  const filters = validateFilters(useLocation().search)
+  switch (page) {
+    case 'discover':
+    case 'library': return <Gallery page={page} filters={filters} />
+    case 'inbox': return <InboxPage />
+    case 'collections': return <CollectionsPage userId={user.id} view={filters.view} />
+    case 'agents': return <AgentsPage />
+    case 'admin': return <AdminPage currentUserId={user.id} />
+  }
 }

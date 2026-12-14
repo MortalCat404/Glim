@@ -1,0 +1,9 @@
+.gl-query { display:flex; align-items:center; gap:9px; background:var(--bg-2); border:1px solid var(--line-2); padding:0 12px; border-radius:var(--r-md); color:var(--text-2); }
+.gl-query:focus-within { border-color:var(--brand-fg); }
+.gl-query input { min-width:0; flex:1; color:var(--text); height:42px; outline:none; }
+.gl-command [cmdk-list] { max-height:min(54dvh,520px); overflow:auto; padding-top:6px; }
+.gl-command [cmdk-item] { display:flex; gap:10px; padding:9px 12px; border-radius:var(--r-sm); cursor:pointer; align-items:center; overflow-wrap:anywhere; }
+.gl-command [cmdk-item][data-selected="true"] { background:var(--brand-soft); color:var(--brand-fg); }
+.gl-command small { margin-left:auto; text-align:end; color:var(--text-2); }
+.gl-command :is([cmdk-group-heading],p,[cmdk-loading]) { color:var(--text-2); font-size:12px; padding:12px 10px 6px; }
+.dialog:has(.gl-command) { width:min(620px,100% - 32px); transition:none; }
