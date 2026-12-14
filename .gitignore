@@ -23,6 +23,7 @@ test-results/
 /deploy/data/
 /deploy/storage/
 /deploy/backups/
+.glim-local/
 
 # Editors and operating systems
 .DS_Store

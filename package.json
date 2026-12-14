@@ -9,6 +9,7 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
+    "dev:local": "node scripts/dev-local.mjs",
     "typecheck": "turbo run typecheck",
     "build": "turbo run build",
     "test": "turbo run test",
