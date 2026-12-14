@@ -38,7 +38,7 @@ packages/core      (@glim/core)        ← Single source of truth: policy (+ PG1
 - **Actor resolution**: Always use `resolveWebActor(c, deps)` (`apps/api/src/auth/middleware.ts`) or `resolveMcpActor(req, db, config)` (`apps/api/src/mcp/auth.ts`). Never trust cached session/grant claims.
 - **Transactional job enqueue (`@glim/storage`)**: Always enqueue `pg-boss` v12 jobs (`media-basic`, `media-enhance`, `ai-tag`) inside the same PostgreSQL transaction using `enqueueMediaJob` / `enqueueAiTagJob` with `fromDrizzle(tx, sql)`.
 - **Remote MCP (`apps/api/src/mcp/tools/index.ts`)**: All 10 frozen MVP tools invoke `@glim/core` services directly in-process (zero HTTP token forwarding), validate against `MCP_TOOL_SCHEMAS`, enforce `MCP_TOOL_SCOPES`, and audit `MCP_TOOL_CALL` on both success and denial.
-- **Optional AI Engine (`@glim/ai` & `apps/worker/src/ai.ts`)**: Defaults to `DISABLED` (clean zero-AI mode, zero API key required). API keys are encrypted at rest with HKDF-SHA256 + AES-256-GCM (`MASTER_ENCRYPTION_KEY`) and NEVER returned in read DTOs or logs. Every AI job enforces the **4-checkpoint confidential redline** (`enqueue` -> `claim` -> `pre-egress DNS-pinned socket` -> `pre-commit FOR UPDATE`), aborting and discarding mid-flight if an asset becomes `CONFIDENTIAL`, `ARCHIVED`, or embargoed.
+- **Optional AI Engine (`@glim/ai` & `apps/worker/src/ai.ts`)**: Defaults to `DISABLED` (clean zero-AI mode, zero API key required). API keys are encrypted at rest with HKDF-SHA256 + AES-256-GCM bound via AAD to the canonical provider endpoint using a dedicated `MASTER_ENCRYPTION_KEY` (zero fallback to `AUTH_SECRET`, automatically cleared on endpoint changes, NEVER returned in read DTOs or logs). `CLOUD_API`, S3, and Aliyun OSS require HTTPS. Every AI job enforces the **4-checkpoint confidential redline** (`enqueue` -> `claim` -> `pre-egress FOR SHARE lock + DNS-pinned HTTPS socket` -> `pre-commit FOR UPDATE`), aborting and discarding mid-flight if an asset becomes `CONFIDENTIAL`, `ARCHIVED`, or embargoed.
 - **Playback & Sandbox coordination (`apps/web`)**: Use `playbackCoordinator` (`apps/web/src/lib/playback/coordinator.ts`) and `MotionSandbox` / `singleActiveSandbox` (`apps/web/src/components/sandbox/`). Detail modals MUST call `enterDetailMutex(id)` / `exitDetailMutex(id)`.
 - **i18n (`apps/web`)**: Core shell strings live in BOTH `apps/web/messages/zh-CN.json` and `apps/web/messages/en.json` (key parity enforced by tests; Paraglide compiles to `apps/web/src/i18n/paraglide/`); Wave 2 feature modules also use typed local bilingual `copy.ts` helpers keyed off `useLocale().locale`.
 
@@ -74,7 +74,7 @@ Every agent MUST obey these invariants without exception:
 6. **Cross-Site UI Motion Sandbox (`apps/sandbox` & `apps/web/src/components/sandbox`)**:
    - Enabled ONLY when `validateSandboxOrigin(appOrigin, sandboxOrigin)` approves a distinct site. **NEVER** fall back to same-host port swapping or same eTLD+1 subdomains. When unconfigured/unsafe, degrade gracefully via `<SandboxFallback />`.
    - `apps/sandbox` builds a single self-contained `dist/runner.html` with all whitelisted libraries locally pre-bundled (zero CDN URLs) and excluded from the host `apps/web` bundle.
-   - Embed strictly with `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" />` (never `allow-same-origin`, `allow-top-navigation`, `allow-popups`, `allow-forms`), dual-confirmed one-shot `MessageChannel` handshake with 256-bit nonce, fresh iframe realm per snippet change, and strict anti-exfiltration CSP (`connect-src 'none'`, `worker-src 'none'`, `frame-src 'none'`, `object-src 'none'`, `form-action 'none'`, `base-uri 'none'`).
+   - Embed strictly with `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" />` (never `allow-same-origin`, `allow-top-navigation`, `allow-popups`, `allow-forms`), dual-confirmed one-shot `MessageChannel` handshake with 256-bit nonce, fresh iframe realm per snippet change, parent application `Content-Security-Policy: frame-src <SANDBOX_ORIGIN>` outbound navigation containment, strict sandbox host routing (`/runner.html` & `/healthz` only), and strict runner anti-exfiltration CSP (`connect-src 'none'`, `worker-src 'none'`, `frame-src 'none'`, `object-src 'none'`, `form-action 'none'`, `base-uri 'none'`).
 7. **Frontend Rendering Performance Iron Laws (`apps/web`)**:
    - Event-driven **0Hz idle `PlaybackCoordinator`**: zero active `requestAnimationFrame` loops when idle; 150ms hover single-active; detail modal mutex pauses gallery & sandbox; honor `prefers-reduced-motion`.
    - Animate compositor properties (`transform`, `opacity`) only — never animate layout properties.
@@ -97,20 +97,24 @@ pnpm run clean && pnpm -r typecheck && pnpm -r build
 pnpm run db:generate                         # Must report 0 drift when schema is frozen
 pnpm run db:migrate                          # Apply PG17 migrations against DATABASE_URL
 pnpm run db:rollback-check                   # PG17 UP -> verify 30 tables / bit(64) / CHECKs -> DOWN -> UP
+pnpm run db:seed                             # Seed 72 bilingual techniques, 92 relations, 24 MIT motion demos (+ --with-media for 21 local FFmpeg demos)
 pnpm run test                                # Run all workspace tests (set DATABASE_URL for live PG17 tests)
 pnpm run test:authz                          # Run 10,720-cell policy matrix + 420 PG17 SQL parity + audit tests
-node apps/sandbox/scripts/check-browser.mjs  # Real Playwright Chromium cross-site sandbox security test
+pnpm run test:security                       # Run 137 Wave 3 security red-team, zero-oracle & instant revocation tests
+pnpm run test:ops                            # Run 48 backup/restore/PITR/Webhook/Compose/Nginx ops tests
+pnpm run bench:50k                           # Run 50k high-entropy PG17 search & Hamming <= 10 SLO benchmark
+node apps/sandbox/scripts/check-browser.mjs  # Real Playwright Chromium cross-site sandbox & parent frame-src CSP test
 pnpm --filter @glim/api bootstrap:admin --email admin@example.org --name Admin
 ```
 
 ### Local Infrastructure (Docker Compose)
 ```sh
-# Lightweight Wave 0/dev infra (PG17 + dual-origin Nginx):
+# Lightweight dev infra (PG17 + dual-origin Nginx using dev override):
 cp -n deploy/.env.example deploy/.env
-docker compose -f deploy/docker-compose.yml up -d --wait
+POSTGRES_PASSWORD=local docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml up -d --wait
 
-# Full 4-container stack (PG17 + Nginx + non-root API + non-root Worker):
-API_UPSTREAM=api:3000 AUTH_SECRET="<32+ char local secret>" \
+# Full 4-container stack (PG17 + Nginx + non-root API + non-root Worker; explicit POSTGRES_PASSWORD required):
+POSTGRES_PASSWORD="<strong-secret>" API_UPSTREAM=api:3000 AUTH_SECRET="<32+ char secret>" \
   docker compose -f deploy/docker-compose.yml --profile full up -d --build --wait
 ```
 Default local origins: `http://glim.localhost:8080` and `http://glim-sandbox.localhost:8080`.
@@ -130,11 +134,11 @@ Default local origins: `http://glim.localhost:8080` and `http://glim-sandbox.loc
 
 - **Wave 0 (Frozen, Commit `5162763`)**: OSS hygiene, monorepo, `@glim/contracts`, `@glim/db` (base 20 tables), `@glim/core` (`PolicyService`, `AuditService`), `tests/authz`. Gate G0 passed.
 - **Wave 1 (Frozen, Commit `2306534`)**: Auth/OAuth + PG17 `0001_wave1_auth` (30 tables), 3-driver `@glim/storage` + Nginx media gateway + non-root `@glim/worker`, cross-site `@glim/sandbox`, Studio Gallery shell + 0Hz `PlaybackCoordinator`. Gate G1 passed.
-- **Wave 2 (Implemented, Gate G2 Passed)**:
-  - **Track 2A (Capture, Dedupe, Inbox & Annotations)**: `packages/core/src/ingest/*`, `apps/api/src/routes/{assets,annotations}.ts`, `apps/web/src/features/{capture,inbox}/*`.
-  - **Track 2B (Discover, Unified Library, Inline Smart Tag Bar & Bilingual Search/SSE)**: `packages/core/src/{taxonomy,search}/*`, `apps/api/src/routes/{taxonomy,search,events}.ts`, `apps/web/src/features/{discover,library,search}/*`.
-  - **Track 2C (Prompt Compiler, `.md` Spec, Basket, `?pick=`, Collections & Tombstones)**: `packages/core/src/{prompts,collections}/*`, `apps/api/src/routes/{prompts,collections}.ts`, `apps/web/src/features/{detail,basket,collections}/*`.
-  - **Track 2D (MCP 10 Tools, Official Skill, Motion 3-Start, Optional AI 4-Checkpoint Redline, Admin & Full SPA Wiring)**: `packages/ai/*`, `packages/skill/*`, `apps/worker/src/ai.ts`, `apps/api/src/mcp/tools/*`, `apps/api/src/routes/admin.ts`, `apps/web/src/features/{motion-studio,agents,admin}/*`, `apps/web/src/{layouts,routes}/*`.
-- **Wave 3 (Upcoming — Seeds, 50k SLO, Red-Team Security & Release Ops)**:
-  - Clean OSS seed catalog (`packages/db/seed/public`, 60–80 original bilingual techniques + confusable pairs), 50k high-entropy search/CDP scroll benchmark, `tests/security` red-team suite, cross-model security review, and production Docker/PITR/Webhook ops scripts.
+- **Wave 2 (Frozen, Commit `4480a73`)**: Full 4-track business loop (Capture/Inbox/Annotations, Discover/Library/Search/SSE, Prompt Compiler/`.md`/Basket/Collections/Tombstones, MCP 10 Tools + Official Skill + Motion 3-Start + Optional AI + Admin). Gate G2 passed.
+- **Wave 3 (Completed, Gate G3 Passed)**:
+  - **Track 3A (Clean OSS Bilingual Seed Pack)**: `packages/db/seed/public/*` (7 domains, 72 bilingual techniques `T-1..T-72`, 28 confusable + 18 related bidirectional pairs, 24 runnable MIT/Apache React+Canvas `UI_MOTION/CODE` demos inspired by `showheyohtaki/motion-prompt` with verbatim MIT notice in `NOTICE`, and 21 procedural FFmpeg WebP/MP4 media demos with 192×108 filmstrips).
+  - **Track 3B (Security Red-Team & Instant Revocation Suite)**: `tests/security/*` (137 live PG17 zero-leak, zero-oracle, fail-closed CSRF, instant revocation, SSRF, and AI boundary tests).
+  - **Track 3C (50k High-Entropy, CDP & 4-vCPU Concurrency Benchmarks)**: `scripts/bench-{50k,cdp,concurrency}.mjs` + indexed `BitmapOr` PG17 search optimization (`packages/core/src/search/search-service.ts`).
+  - **Track 3D (Production Ops, Multi-Storage & Bilingual Docs)**: `deploy/{docker-compose.dev.yml,docker-compose.s3.yml,docker-compose.aliyun-oss.yml,nginx/nginx.prod.conf,ops/*}`, `docs/{deployment.md,deployment.zh-CN.md,backup-restore.md,security-model.md,mcp-guide.md}`.
+  - **Cross-Model Security CR Remediation (2 P0 + 13 P1 + 6 P2 Resolved)**: endpoint-bound AI credential AAD, outward `publicSource()` sanitization, last-active-admin disable guard + transactional admin locks, centralized fail-closed CSRF, uniform zero-oracle `NOT_FOUND`, backend confidential `.md` block, full SSE suppression of unauthorized events, safe `PERSONAL_DRAFT` upload defaults, `FOR SHARE` pre-egress AI lock, mandatory cloud HTTPS, Node 24 separate IPv4/IPv6 SSRF blocklists, unified `MASTER_ENCRYPTION_KEY`, parent Nginx `frame-src` CSP, mandatory production `POSTGRES_PASSWORD`, tar-member & symlink-canonical backup/restore hardening, and webhook/dev-local log redaction.
 - **Rule for parallel agents**: Edit ONLY files inside your assigned track boundary. Do not run `git commit` unless explicitly instructed. Always clean up any temporary verification directories before finishing.

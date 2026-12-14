@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export LC_ALL=C
 
 # Only substitute validated origins into the read-only, standalone local config.
 origin_host() {
@@ -22,9 +23,18 @@ if [ -n "$API_UPSTREAM" ]; then
 fi
 SANDBOX_ORIGIN=${SANDBOX_ORIGIN:-}
 sandbox_host=
-if [ -n "$SANDBOX_ORIGIN" ]; then
-  sandbox_host=$(origin_host "$SANDBOX_ORIGIN") || { echo 'Invalid SANDBOX_ORIGIN' >&2; exit 1; }
-fi
+PARENT_FRAME_SRC="'none'"
+# Reject newlines before the line-oriented check. Never substitute raw input.
+case "$SANDBOX_ORIGIN" in
+  ''|*[!A-Za-z0-9:./-]*) ;;
+  *)
+    if printf '%s\n' "$SANDBOX_ORIGIN" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$'; then
+      PARENT_FRAME_SRC="${SANDBOX_ORIGIN}"
+      authority=${SANDBOX_ORIGIN#*://}
+      sandbox_host=$(printf '%s' "${authority%%:*}" | tr '[:upper:]' '[:lower:]')
+    fi ;;
+esac
+export PARENT_FRAME_SRC
 
 ancestors=$APP_ORIGIN
 if [ "$APP_ORIGIN" = 'http://glim.localhost:8080' ]; then
@@ -40,8 +50,8 @@ sed -e "$filter" \
     -e 's|set \$api_upstream "";|set $api_upstream "'"$API_UPSTREAM"'";|' \
     -e "s|server_name glim\.localhost;|server_name $app_host;|" \
     -e "s|server_name glim-sandbox\.localhost;|server_name $sandbox_host;|" \
-    -e "s|frame-ancestors [^;]*;|frame-ancestors $ancestors;|" \
-    /etc/nginx/nginx.conf > /tmp/glim-nginx.conf
+    -e "/# BEGIN SANDBOX/,/# END SANDBOX/s|frame-ancestors [^;]*;|frame-ancestors $ancestors;|" \
+    /etc/nginx/nginx.conf | envsubst '${PARENT_FRAME_SRC}' > /tmp/glim-nginx.conf
 
 nginx -t -c /tmp/glim-nginx.conf
 exec nginx -c /tmp/glim-nginx.conf -g 'daemon off;'

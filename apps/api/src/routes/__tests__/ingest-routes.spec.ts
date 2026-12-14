@@ -254,6 +254,28 @@ describe.skipIf(!process.env.DATABASE_URL)('ingest with live PostgreSQL 17 and B
     expect(logs.map(log => log.action)).toContain('ANNOTATION_CONFIRM')
   })
 
+  it('retains signed query data for dedupe only, including create, inbox, publish and merge', async () => {
+    const sourceUrl = 'https://cdn.example.org/clips/sample.mp4?X-Amz-Signature=deadbeef&token=secret123#frag'
+    const clean = 'https://cdn.example.org/clips/sample.mp4'
+    const created = await request(owner, root, 'POST', { sourceUrl }, 201)
+    const { asset } = CompleteUploadResponseSchema.parse(created)
+    const again = await request(owner, root, 'POST', { sourceUrl }, 201)
+    expect(again).toMatchObject({ duplicates: [{ assetId: asset.id, matchType: 'SOURCE_URL' }] })
+    const different = await request(owner, root, 'POST', { sourceUrl: sourceUrl.replace('secret123', 'other') }, 201)
+    expect(different).toMatchObject({ duplicates: [] })
+    const page = await request(owner, inbox)
+    expect(page).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ id: asset.id, sourceUrl: clean })]) })
+    const path = one(asset.id)
+    const updated = await request(owner, path, 'PATCH', { title: 'Study' })
+    const published = await request(owner, path + '/publish', 'POST')
+    const merged = await request(member, path + '/merge-contribution', 'POST', { appendWhySaved: 'Note' })
+    for (const result of [asset, updated, published, merged]) expect(result).toMatchObject({ sourceUrl: clean })
+    expect(JSON.stringify([created, again, different, page, updated, published, merged]))
+      .not.toMatch(/deadbeef|secret123|X-Amz-Signature|#frag/)
+    const [stored] = await db.select().from(assets).where(eq(assets.id, asset.id))
+    expect(stored?.sourceUrl).toBe(sourceUrl.split('#')[0])
+  })
+
   it('limits MCP to own non-confidential drafts and projects only shot times to web inbox pages', async () => {
     const { asset } = await createAsset(db, mcp, {
       motionCode: 'run()', spaceType: 'TEAM_PUBLIC', annotations: [{ ...whole(), confidence: 0.6 }],

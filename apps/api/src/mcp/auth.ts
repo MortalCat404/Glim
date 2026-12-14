@@ -9,7 +9,7 @@ import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { tokenIssuer } from '../auth/better-auth.js'
 import {
-  AuthError, hashToken, lockActiveUser, projectSpaces, record, requireOwnerOrAdmin,
+  AuthError, hashToken, lockActiveUser, lockAndRequireAdmin, projectSpaces, record, requireOwnerOrAdmin,
 } from '../auth/common.js'
 import type { AuthConfig } from '../config.js'
 import { isLoopbackRedirectUri } from './clients.js'
@@ -38,6 +38,9 @@ export async function revokeGrantsTx(tx: GlimTx, actor: WebActorContext | null,
 export async function revokeAgentGrant(db: GlimDb, actor: WebActorContext, grantId: string,
   reason?: string, requestId?: string) {
   await db.transaction(async tx => {
+    // Match the user-before-grant order used by account disable and refresh.
+    if (actor.role === 'ADMIN') await lockAndRequireAdmin(tx, actor.userId)
+    else await lockActiveUser(tx, actor.userId)
     const [grant] = await tx.select().from(agentGrants).where(eq(agentGrants.id, grantId)).for('update')
     if (!grant) throw new AuthError('NOT_FOUND', 404)
     requireOwnerOrAdmin(actor, grant.userId)

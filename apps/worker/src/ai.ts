@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import {
-  assertAssetAiEligible, lockAiEngineEnabled, runAssetAiTagging, type CloudPost, type EligibleAsset, type TaggingOptions,
+  assertAssetAiEligible, dispatchAiPost, lockAiEngineEnabled, runAssetAiTagging,
+  type CloudPost, type EligibleAsset, type TaggingOptions,
 } from '@glim/ai'
 import { UPLOAD_LIMITS_BYTES } from '@glim/contracts'
 import { assetVersions, type GlimDbOrTx, type GlimTx } from '@glim/db'
@@ -24,24 +24,19 @@ export async function enqueueReadyAsset(tx: GlimTx, payload: AiTagJobPayload, bo
 
 // Reuse the worker's address checks, pinning and response cap. Never redirect
 // provider credentials or image bytes, even to another public endpoint.
-const cloudPost: CloudPost = async (request, beforeSend) => {
+export const cloudPost: CloudPost = async (request, dispatchWithLock) => {
+  if (request.method !== 'POST' || new URL(request.url).protocol !== 'https:') throw new Error('SSRF_BLOCKED')
   const body = Buffer.from(await request.arrayBuffer())
   const bytes = await fetchExternalUrl(request.url, { timeoutMs: 60_000, maxBytes: 2 * 1024 * 1024 },
     undefined, async (url, pinned, timeout) => {
-      if (request.method !== 'POST' || url.href !== request.url) throw new Error('SSRF_BLOCKED')
-      const send = url.protocol === 'https:' ? httpsRequest : httpRequest
-      const signal = AbortSignal.any([timeout, request.signal])
-      await beforeSend()
-      signal.throwIfAborted()
-      return new Promise<IncomingMessage>((resolve, reject) => {
-        send(url, {
+      if (url.href !== request.url) throw new Error('SSRF_BLOCKED')
+      return dispatchAiPost(dispatchWithLock, body, lockSignal => {
+        const signal = AbortSignal.any([timeout, request.signal, lockSignal])
+        signal.throwIfAborted()
+        return httpsRequest(url, {
           method: 'POST', agent: false, signal, headers: Object.fromEntries(request.headers),
           family: pinned.family, lookup: (_host, _options, callback) => callback(null, pinned.address, pinned.family),
-        }, response => {
-          if (response.statusCode === 200) return resolve(response)
-          response.destroy()
-          reject(new Error('AI_PROVIDER_ERROR'))
-        }).on('error', reject).end(body)
+        })
       })
     })
   return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'application/json' } })

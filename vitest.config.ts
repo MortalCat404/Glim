@@ -12,7 +12,12 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['tests/authz/**/*.spec.ts', 'packages/*/**/*.{test,spec}.ts'],
+    include: [
+      'tests/authz/**/*.spec.ts',
+      'tests/security/**/*.spec.ts',
+      'deploy/ops/__tests__/**/*.spec.ts',
+      'packages/*/**/*.{test,spec}.ts',
+    ],
     exclude: ['**/node_modules/**', '**/dist/**', '**/build/**'],
   },
 })

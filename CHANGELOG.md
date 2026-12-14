@@ -47,3 +47,23 @@ All notable changes to Glim are recorded here following
     Curves / 3-part Idea Note), `/agents` self-service & `/admin` console, and optional `@glim/ai`
     engine (Vercel AI SDK v7, AES-256-GCM key storage, 4-checkpoint confidential anti-TOCTOU redline,
     clean `DISABLED` zero-AI mode).
+- Zero-Docker local development launcher (`pnpm run dev:local`, `scripts/dev-local.mjs`) with Vite
+  dev proxy and local PG/FFmpeg workflow.
+- Wave 3 release readiness, clean OSS seed catalog, performance SLOs, red-team security & production ops (Gate G3 passed):
+  - Clean OSS bilingual seed pack (`packages/db/seed/public`): 7 domains, 72 controlled bilingual
+    techniques (`T-1`..`T-72`), 28 bidirectional confusable pairs, 18 bidirectional related pairs,
+    24 live runnable MIT/Apache React+Canvas `UI_MOTION/CODE` demos (with MIT attribution in `NOTICE`),
+    and 21 procedural FFmpeg WebP/MP4 media demos (`pnpm run db:seed [--with-media]`).
+  - Security red-team & instant revocation chaos suite (`tests/security`, 137 live PG17 tests) and
+    remediation of all 2 P0 + 13 P1 independent security Code Review findings: endpoint-bound AI key
+    AAD, outward `publicSource()` URL sanitization across all DTOs, last-active-admin disable protection
+    and transactional admin re-verification, centralized fail-closed CSRF, uniform zero-oracle `NOT_FOUND`,
+    server-side confidential `.md` export blocking, full unauthorized SSE event suppression, safe
+    `PERSONAL_DRAFT` upload defaults, `FOR SHARE` pre-egress AI lock, mandatory cloud HTTPS for AI/S3/OSS,
+    Node 24 family-separated IPv4/IPv6 SSRF blocklists, dedicated `MASTER_ENCRYPTION_KEY`, parent Nginx
+    `frame-src` CSP (Chromium-verified), and mandatory production `POSTGRES_PASSWORD`.
+  - 50k high-entropy PG17 search (`BitmapOr` + `LIKE` + gated `ts_rank_cd`), Playwright CDP gallery/sandbox,
+    and 4-container Docker concurrency benchmarks (`scripts/bench-{50k,cdp,concurrency}.mjs`).
+  - Production multi-storage Compose overlays (`docker-compose.{dev,s3,aliyun-oss}.yml`), production Nginx
+    config, hardened PITR backup/restore scripts (`deploy/ops/pg-{backup,restore}.sh`), sanitized SSRF-pinned
+    webhook alerts (`deploy/ops/webhook-alert.mjs`), and bilingual operator/security/MCP guides (`docs/*`).

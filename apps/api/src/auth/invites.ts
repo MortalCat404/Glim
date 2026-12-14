@@ -12,7 +12,10 @@ import type { Auth } from 'better-auth'
 import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { revokeGrantsTx } from '../mcp/auth.js'
-import { AuthError, hashToken, lockActiveUser, newToken, normalizeEmail, record, requireAdmin } from './common.js'
+import {
+  AuthError, hashToken, lockActiveUser, lockAndRequireAdmin, newToken, normalizeEmail, record, requireAdmin,
+  requireRemainingAdmin,
+} from './common.js'
 import { signInTx } from './sessions.js'
 
 const now = sql`now()`
@@ -24,7 +27,8 @@ async function guardBootstrap(tx: GlimTx, requestId?: string) {
     isNull(userInvites.createdBy), eq(userInvites.role, 'ADMIN'), isNull(userInvites.usedAt),
     isNull(userInvites.revokedAt), gt(userInvites.expiresAt, now),
   )).returning({ id: userInvites.id })
-  const [existing] = await tx.select({ id: users.id }).from(users).where(eq(users.role, 'ADMIN')).limit(1)
+  const [existing] = await tx.select({ id: users.id }).from(users)
+    .where(and(eq(users.role, 'ADMIN'), eq(users.status, 'ACTIVE'))).limit(1)
   if (existing) throw new AuthError('CONFLICT', 409)
   for (const row of replaced) await record(tx, 'INVITE_REVOKE', null, 'INVITE', row.id, requestId)
 }
@@ -35,7 +39,8 @@ export async function createInvite(db: GlimDb, actor: WebActorContext | null, in
   else if (data.role !== 'ADMIN' || !data.email) throw new AuthError('FORBIDDEN', 403)
   const token = newToken()
   return db.transaction(async tx => {
-    if (!actor) await guardBootstrap(tx, requestId)
+    if (actor) await lockAndRequireAdmin(tx, actor.userId)
+    else await guardBootstrap(tx, requestId)
     const [row] = await tx.insert(userInvites).values({
       tokenHash: hashToken(token), createdBy: actor?.userId ?? null, role: data.role,
       invitedEmail: data.email ? normalizeEmail(data.email) : null, invitedName: data.name ?? null,
@@ -51,6 +56,7 @@ export async function createInvite(db: GlimDb, actor: WebActorContext | null, in
 export async function revokeInvite(db: GlimDb, actor: WebActorContext, id: string, requestId?: string) {
   requireAdmin(actor)
   await db.transaction(async tx => {
+    await lockAndRequireAdmin(tx, actor.userId)
     const [row] = await tx.update(userInvites).set({ revokedAt: now, revokedBy: actor.userId })
       .where(and(eq(userInvites.id, id), isNull(userInvites.usedAt), isNull(userInvites.revokedAt)))
       .returning({ id: userInvites.id })
@@ -101,7 +107,9 @@ export async function createPasswordReset(db: GlimDb, actor: WebActorContext, us
   requireAdmin(actor)
   const token = newToken()
   return db.transaction(async tx => {
-    await lockActiveUser(tx, userId)
+    const target = (await lockAndRequireAdmin(tx, actor.userId, [userId])).get(userId)
+    if (!target) throw new AuthError('NOT_FOUND', 404)
+    if (target.status !== 'ACTIVE') throw new AuthError('ACCOUNT_DISABLED', 403)
     const [row] = await tx.insert(passwordResets).values({
       userId, createdBy: actor.userId, tokenHash: hashToken(token),
       expiresAt: sql`now() + ${PASSWORD_RESET_DEFAULT_TTL_MINUTES} * interval '1 minute'`,
@@ -142,10 +150,13 @@ export async function setUserStatus(db: GlimDb, actor: WebActorContext, userId: 
   requireAdmin(actor)
   UserStatusSchema.parse(status)
   await db.transaction(async tx => {
-    const [user] = await tx.update(users).set({
+    const locked = await lockAndRequireAdmin(tx, actor.userId, [userId], status === 'DISABLED')
+    const target = locked.get(userId)
+    if (!target) throw new AuthError('NOT_FOUND', 404)
+    if (status === 'DISABLED') requireRemainingAdmin(locked, target)
+    await tx.update(users).set({
       status, disabledAt: status === 'DISABLED' ? now : null, updatedAt: now,
-    }).where(eq(users.id, userId)).returning({ id: users.id })
-    if (!user) throw new AuthError('NOT_FOUND', 404)
+    }).where(eq(users.id, userId))
     // Wave 0 allows opaque text user IDs, while event resource IDs must be UUIDs.
     const resourceId = z.uuid().safeParse(userId).data ?? null
     await tx.insert(domainEvents).values({ type: 'USER_CHANGED', resourceId })

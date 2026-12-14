@@ -6,8 +6,7 @@ import { annotations, assets, domainEvents, spaces, type GlimDbOrTx } from '@gli
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { auditService } from '../audit/index.js'
 import { buildReadableAssetsWhere, policyService } from '../policy/index.js'
-import { ReferenceServiceError, renderAssetMarkdownSpec, type AnnotationWithTechnique } from '../prompts/index.js'
-import { publicSource } from '../prompts/markdown-spec.js'
+import { publicSource, ReferenceServiceError, renderAssetMarkdownSpec, type AnnotationWithTechnique } from '../prompts/index.js'
 import { confirmedTechniques } from '../prompts/prompt-compiler.js'
 import { listAssetCitations } from './citations-service.js'
 
@@ -18,7 +17,7 @@ export type SameTechniqueClip = Pick<AssetDto, 'id' | 'code' | 'title' | 'mediaT
 export type AssetDetailResult =
   | { kind: 'not_found' }
   | { kind: 'tombstone'; tombstone: AssetTombstoneDto }
-  | { kind: 'asset'; asset: AssetDto; markdownSpec: string; annotationsWithTechniques: AnnotationWithTechnique[]
+  | { kind: 'asset'; asset: AssetDto; markdownSpec: string | null; annotationsWithTechniques: AnnotationWithTechnique[]
       sameTechniqueClips: SameTechniqueClip[]; citations: CitationDto[]; capabilities: PolicyCapabilities }
 
 function tombstone(asset: Asset): AssetTombstoneDto {
@@ -48,7 +47,7 @@ export async function getAssetDetailOrTombstone(db: GlimDbOrTx, actor: ActorCont
     if (!row) return { kind: 'not_found' }
     const a = row.asset
     const decision = policyService.evaluateAsset(actor, { ...a, spaceEmbargoUntil: row.embargo?.toISOString() ?? null })
-    if (a.status === 'ARCHIVED' && decision.canViewTombstone) {
+    if (actor.type === 'web' && a.status === 'ARCHIVED' && decision.canViewTombstone) {
       return { kind: 'tombstone', tombstone: tombstone(a) }
     }
     if (!decision.capabilities.canView) return { kind: 'not_found' }
@@ -57,16 +56,16 @@ export async function getAssetDetailOrTombstone(db: GlimDbOrTx, actor: ActorCont
     const joined = await confirmedTechniques(tx, [a.id])
     const asset = AssetDtoSchema.strip().parse({
       ...a, spaceType: actor.type === 'mcp' ? decision.effectiveSpaceType : a.spaceType,
-      sourceUrl: a.sourceUrl ? publicSource(a.sourceUrl) : null,
+      sourceUrl: publicSource(a.sourceUrl),
       createdAt: a.createdAt.toISOString(), updatedAt: a.updatedAt.toISOString(),
       annotations: joined.map(row => row.annotation),
     })
     return {
       kind: 'asset', asset, annotationsWithTechniques: joined, capabilities: decision.capabilities,
-      markdownSpec: renderAssetMarkdownSpec({
+      markdownSpec: decision.capabilities.canExportPrompt ? renderAssetMarkdownSpec({
         asset: { ...asset, spaceType: decision.effectiveSpaceType },
         annotationsWithTechniques: joined, appOrigin: options.appOrigin ?? '',
-      }),
+      }) : null,
       sameTechniqueClips: await similar(tx, actor, a.id, joined.map(row => row.technique.id)),
       citations: await listAssetCitations(tx, actor, a.id),
     }

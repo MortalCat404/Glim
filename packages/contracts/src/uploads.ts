@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AssetDtoSchema, DuplicateMatchDtoSchema } from './assets.js'
+import { AssetDtoSchema, CreateAssetRequestSchema, DuplicateMatchDtoSchema } from './assets.js'
 import {
   MediaTypeSchema, StorageDriverSchema, UPLOAD_LIMITS_BYTES, UploadSessionStatusSchema,
 } from './enums.js'
@@ -29,8 +29,15 @@ export const InitUploadResponseSchema = z.strictObject({
   expiresAt: timestamp,
 })
 
+const metadata = CreateAssetRequestSchema.shape
 export const CompleteUploadRequestSchema = z.strictObject({
   sessionId: id,
+  title: metadata.title,
+  whySaved: metadata.whySaved,
+  sourceUrl: metadata.sourceUrl,
+  spaceType: metadata.spaceType,
+  spaceId: metadata.spaceId,
+  licenseType: metadata.licenseType,
   etag: text.optional(),
   parts: z.array(z.strictObject({
     partNumber: z.int().positive(),

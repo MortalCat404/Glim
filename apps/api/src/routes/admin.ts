@@ -7,12 +7,12 @@ import {
 import { auditService } from '@glim/core/audit'
 import { agentGrants, annotations, assets, auditLogs, domainEvents, users } from '@glim/db'
 import { enqueueAiTagJob } from '@glim/storage'
-import { and, count, desc, eq, inArray, isNull, notExists, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, notExists, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { fromDrizzle, type PgBoss } from 'pg-boss'
 import { z } from 'zod'
 import type { ApiApp, ApiDeps } from '../app.js'
-import { AuthError, requireAdmin } from '../auth/common.js'
+import { AuthError, lockAndRequireAdmin, requireAdmin, requireRemainingAdmin } from '../auth/common.js'
 import { resolveWebActor, userDto, type ApiEnv } from '../auth/middleware.js'
 
 const auditQuery = z.strictObject({
@@ -47,9 +47,9 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
   const { db, config } = deps
   async function web(c: Context<ApiEnv>) {
     c.header('Cache-Control', 'private, no-store')
-    const origin = c.req.header('Origin')
-    if ((origin && origin !== config.appOrigin) || c.req.header('Sec-Fetch-Site') === 'cross-site' ||
-      c.req.raw.headers.has('authorization')) throw new AuthError('FORBIDDEN', 403)
+    if (c.req.header('Sec-Fetch-Site') === 'cross-site' || c.req.raw.headers.has('authorization')) {
+      throw new AuthError('FORBIDDEN', 403)
+    }
     return resolveWebActor(c, deps)
   }
   async function admin(c: Context<ApiEnv>) {
@@ -69,20 +69,10 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
     const target = UserDtoSchema.shape.id.parse(c.req.param('id'))
     const { role } = roleInput.parse(await body(c))
     const user = await db.transaction(async tx => {
-      // Lock all active admins in the same order before counting. Two simultaneous
-      // demotions of different targets must not both see a second admin.
-      const active = and(eq(users.status, 'ACTIVE'), eq(users.role, 'ADMIN'))
-      const locked = await tx.select({ id: users.id, status: users.status, role: users.role }).from(users)
-        .where(or(active, inArray(users.id, [target, actor.userId]))).orderBy(users.id).for('update')
-      const caller = locked.find(row => row.id === actor.userId)
-      if (!caller) throw new AuthError('UNAUTHORIZED', 401)
-      requireAdmin({ ...actor, role: caller.role, status: caller.status })
-      const current = locked.find(row => row.id === target)
+      const locked = await lockAndRequireAdmin(tx, actor.userId, [target], true)
+      const current = locked.get(target)
       if (!current) throw new AuthError('NOT_FOUND', 404)
-      if (current.status === 'ACTIVE' && current.role === 'ADMIN' && role !== 'ADMIN') {
-        const [result] = await tx.select({ total: count() }).from(users).where(active)
-        if (!result || result.total <= 1) throw new AuthError('CONFLICT', 409)
-      }
+      if (role !== 'ADMIN') requireRemainingAdmin(locked, current)
       const [updated] = await tx.update(users).set({ role, updatedAt: sql`now()` })
         .where(eq(users.id, target)).returning()
       // Auth user IDs are opaque while domain event resource IDs are UUIDs.
@@ -132,11 +122,15 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
   app.put('/api/v1/admin/ai', async c => {
     const actor = await admin(c)
     try {
-      return c.json(await updateAiEngineSettings(db, actor, await body(c), {
-        masterKey: config.masterEncryptionKey ?? config.authSecret, requestId: c.get('requestId'),
+      const input = await body(c)
+      return c.json(await db.transaction(async tx => {
+        await lockAndRequireAdmin(tx, actor.userId)
+        return updateAiEngineSettings(tx, actor, input, {
+          masterKey: config.masterEncryptionKey ?? '', requestId: c.get('requestId'),
+        })
       }))
     } catch (error) {
-      if (error instanceof AiSettingsError) throw new AuthError(error.code, error.code === 'SSRF_BLOCKED' ? 400 : 403)
+      if (error instanceof AiSettingsError) throw new AuthError(error.code, error.code === 'INSUFFICIENT_ROLE' ? 403 : 400)
       throw error
     }
   })
@@ -146,6 +140,7 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
     const { limit } = backfillInput.parse(await body(c, true))
     const requestId = c.get('requestId')
     return c.json(await db.transaction(async tx => {
+      await lockAndRequireAdmin(tx, actor.userId)
       if (!await lockAiEngineEnabled(tx)) throw new AuthError('AI_ENGINE_DISABLED')
       // Team assets take priority in the bounded scan. Project rows can only
       // contribute to the anonymous blocked count, never to the queue.
@@ -192,6 +187,14 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
     const rows = await db.select().from(auditLogs).where(and(eq(auditLogs.actorUserId, actor.userId),
       inArray(auditLogs.action, ['MCP_TOOL_CALL', 'GRANT_CREATE', 'GRANT_REVOKE', 'CITATION_RECORD'])))
       .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(limit)
-    return c.json({ items: rows.map(auditDto) })
+    // Self-service activity must not reveal the internal reason for an invisible reference.
+    return c.json({ items: rows.map(row => {
+      const dto = auditDto(row)
+      if (dto.action === 'MCP_TOOL_CALL' && dto.outcome === 'DENIED' && dto.details?.publicCode === 'NOT_FOUND') {
+        dto.errorCode = 'NOT_FOUND'
+        delete dto.details
+      }
+      return dto
+    }) })
   })
 }

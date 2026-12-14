@@ -1,52 +1,74 @@
 # 拾灵（Glim）
 
-[English](README.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
+[English](README.md) · [部署指南](docs/deployment.zh-CN.md) · [参与贡献](CONTRIBUTING.md) · [报告安全问题](SECURITY.md)
 
-拾灵是一款可自托管的团队视觉记忆库。团队成员可以从一段动效或一张图片出发，找到相关参考，理解其中的技法，再把想借鉴的细节整理成可追溯来源的提示词。
+拾灵是可自托管的团队视觉参考库。收藏一段视频，标出值得借鉴的两秒镜头，日后就能用中英文技法名找回来。选好参考后，可以生成附带来源和使用限制的提示词或 Markdown 说明。
 
-**Wave 0** 已提供工程骨架、依赖许可检查、PostgreSQL 和两个 Nginx 健康检查入口。应用界面、身份认证、媒体处理和交互动效沙箱将在后续阶段实现。当前访问根路径 `/` 会返回 404。
+- **采集**图片、视频和网址，也可以用代码、录屏或文字想法创建 UI 动效。在个人收件箱中检查重复项、预览和标注建议。
+- **标注与检索**整份素材、局部区域或时间片段。通过双语受控词表、组合筛选和实时更新找到需要的参考。
+- **复用**合集和参考篮，明确要借鉴与避开的细节，登记引用，查阅已归档素材的记录。
+- **管理权限**，按角色、空间和许可控制访问。十个 Remote MCP 工具按 OAuth 授权，随时可撤销。AI 标签建议可选，检索和提示词编译无需模型。
 
-## 30 秒本地启动
+## 本地启动
 
-在仓库根目录执行以下命令。需要 Docker Compose v2 或更高版本，首次下载镜像可能需要更长时间。默认使用本地存储，无需云账号或 AI 密钥。
+准备 Node.js 24 和 pnpm 11.22.0，在仓库根目录选择一种方式。将示例管理员邮箱换成自己的邮箱，在 30 分钟内私下打开一次性链接。无需 SMTP、GPU 或云账号。
+
+### 不用 Docker
+
+先启动允许本机连接的 PostgreSQL 17，安装 FFmpeg 和 ffprobe。已有数据库时跳过 `createdb`。
 
 ```sh
-cp -n deploy/.env.example deploy/.env
-STORAGE_DRIVER=local docker compose -f deploy/docker-compose.yml up -d --wait
-curl -fsS -H 'Host: glim.localhost' http://127.0.0.1:8080/healthz
-curl -fsS -H 'Host: glim-sandbox.localhost' http://127.0.0.1:8080/healthz
+pnpm install --frozen-lockfile
+createdb -h 127.0.0.1 glim
+export DATABASE_URL=postgresql://127.0.0.1:5432/glim
+export APP_ORIGIN=http://glim.localhost:5173
+export NODE_OPTIONS=--conditions=@glim/source
+pnpm run dev:local
 ```
 
-两次请求都应输出 `ok`。命令中指定了 Host，即使本机无法解析这两个域名也能验证。执行 `docker compose -f deploy/docker-compose.yml down` 可停止服务并保留数据卷。
+迁移结束后，在另一个终端使用相同的数据库地址和主站地址。
 
-在 `deploy/.env` 中设置实例名 `APP_NAME`（默认 `Glim`）、主站地址 `APP_ORIGIN`、沙箱地址 `SANDBOX_ORIGIN` 和可选的 `WEBHOOK_*`。修改 `HTTP_PORT` 时请同步更新两个地址，修改数据库配置时请同步更新 `DATABASE_URL`。当前服务只使用站点地址、端口和数据库配置。端口仅绑定本机回环地址，示例账号和密码仅供本地开发。
+```sh
+DATABASE_URL=postgresql://127.0.0.1:5432/glim APP_ORIGIN=http://glim.localhost:5173 \
+  NODE_OPTIONS=--conditions=@glim/source pnpm --filter @glim/api bootstrap:admin --email admin@example.org
+```
 
-## 产品设计
+打开 [5173 端口的拾灵](http://glim.localhost:5173)。如需加载 Wave 3 双语技法库，在该终端导出指向已迁移数据库的 `DATABASE_URL`，运行 `(cd packages/db && pnpm run db:seed)`。
 
-- **无需 AI 即可使用。** 受控的中英双语视觉词表将日常说法映射到具体技法。提示词编译器根据所选参考、节奏和使用限制组装提示词，整个过程无需调用模型。
-- **AI 引擎可选。** 默认 `AI_ENGINE_MODE=DISABLED`。保密素材严禁发往云端模型。即使任务已经排队，素材改为保密后也必须中止处理。
-- **邀请制与远程访问。** 管理员通过一次性链接邀请成员或重置密码，无需 SMTP。Remote MCP 使用 OAuth 2.1，分别授权读取、引用和收件箱写入。撤权后下一次请求立即失效。
-- **双源动效沙箱。** 实时运行代码需要独立站点。单域部署时将 `SANDBOX_ORIGIN` 留空，后续界面将降级为录屏、缓动曲线和源码查看，停用代码执行。
+### 四容器与本地媒体存储
 
-## 四容器架构
+使用 Docker Compose v2，在新终端运行。示例数据库和临时生成的会话密钥仅用于本地体验。
 
-| 服务 | 职责 | 当前状态 |
-| --- | --- | --- |
-| Nginx | 主站和沙箱双源入口，后续承载媒体网关 | Wave 0 已提供 |
-| PostgreSQL 17 | 持久化数据，后续承载检索和任务队列，无需 Redis | Wave 0 已提供 |
-| `glim-api` | Web API、权限判定、提示词编译和 Remote MCP | 规划中 |
-| `glim-worker` | 媒体处理和可选的后台分析 | 规划中 |
+```sh
+pnpm install --frozen-lockfile
+cp -n deploy/.env.example deploy/.env
+pnpm --filter @glim/sandbox build
+VITE_SANDBOX_ORIGIN=http://glim-sandbox.localhost:8080 pnpm --filter @glim/web build
+export POSTGRES_PASSWORD="$(openssl rand -hex 24)" AUTH_SECRET="$(openssl rand -hex 32)" API_UPSTREAM=api:3000 STORAGE_DRIVER=local
+docker compose -f deploy/docker-compose.yml --profile full up -d --build --wait
+docker compose -f deploy/docker-compose.yml --profile full exec api \
+  node apps/api/dist/cli/bootstrap-admin.js --email admin@example.org
+```
 
-Nginx 只读挂载 `glim_local_storage`，没有直接公开文件的路由。PostgreSQL 数据保存在 `glim_pg_data`。
+打开 [8080 端口的拾灵](http://glim.localhost:8080)。持久密钥、HTTPS、跨站沙箱、S3、R2 和阿里云 OSS 配置见[部署指南](docs/deployment.zh-CN.md)。
 
-## 仓库结构
+## 架构
 
-| 路径 | 内容 |
-| --- | --- |
-| `apps/*` | 后续提供 Web、沙箱、API 和 Worker 应用 |
-| `packages/*` | 后续提供 `@glim/*` 共享契约、数据库和业务逻辑 |
-| `deploy/*` | Compose、Nginx 和环境变量示例 |
-| `tests/*` | 后续提供权限矩阵和集成测试 |
-| `scripts/*` | 依赖许可检查及其回归测试 |
+```mermaid
+flowchart LR
+  Web[React SPA] --> N[Nginx]
+  MCP[MCP] --> N
+  N --> API[Hono API]
+  API --> PG[(PostgreSQL 17 + pg-boss)]
+  W[Worker] --> PG
+  API --> S[(Local / S3 / OSS)]
+  W --> S
+  N -->|X-Accel-Redirect| S
+  W -.-> AI[AI]
+```
 
-拾灵采用 [Apache License 2.0](LICENSE)。第三方署名和 Worker 镜像许可说明见 [NOTICE](NOTICE)。如发现漏洞，请按[安全说明](SECURITY.md)私下报告。
+Nginx 提供 Web 静态资源和可选的跨站沙箱。每次读取媒体前，API 都会校验权限。PostgreSQL 负责检索、审计记录和后台任务队列。
+
+[备份、时间点恢复与告警](docs/backup-restore.md) · [安全模型](docs/security-model.md) · [MCP 与 Agent Skill](docs/mcp-guide.md) · [英文部署指南](docs/deployment.md)
+
+[Apache-2.0 许可](LICENSE) · [第三方声明及 Worker 镜像许可](NOTICE)

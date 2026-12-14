@@ -4,7 +4,7 @@ import type { GlimDb } from '@glim/db'
 import { auditService } from '../../audit/index.js'
 import { policyService } from '../../policy/index.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { compileReferencePrompt, detectBasketConflicts, renderAssetMarkdownSpec, type AnnotationWithTechnique, type SpecAsset } from '../index.js'
+import { compileReferencePrompt, detectBasketConflicts, publicSource, renderAssetMarkdownSpec, type AnnotationWithTechnique, type SpecAsset } from '../index.js'
 import { assemblePrompt } from '../prompt-compiler.js'
 
 const appOrigin = 'https://glim.example.org'
@@ -57,6 +57,12 @@ describe('batch authorization', () => {
     expect(select).toHaveBeenCalledOnce()
     expect(audit).not.toHaveBeenCalled()
   })
+  it('masks an invisible target before any visible confidential restriction', async () => {
+    const { db, select } = setup([{ ...first, licenseType: 'CONFIDENTIAL' }, { ...second, spaceType: 'PERSONAL_DRAFT' }])
+    await expect(compileReferencePrompt(db, actor, request, options)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(select).toHaveBeenCalledOnce()
+  })
+
   it('orders sources by input, reads in two batches and audits without prompt content', async () => {
     const { db, select, audit } = setup([first, second])
     const response = await compileReferencePrompt(db, actor, request, options)
@@ -70,6 +76,15 @@ describe('batch authorization', () => {
 })
 
 describe('shared specification', () => {
+  it('projects only HTTP origins and paths, never credentials or temporary object paths', () => {
+    expect(publicSource(asset.sourceUrl)).toBe('https://example.org/card')
+    expect(publicSource('http://cdn.example.org:8080/a%20b?q=private#frag')).toBe('http://cdn.example.org:8080/a%20b')
+    for (const raw of [undefined, null, '', ' ', 'bad', 'file:///test', 'ftp://example.org/abc',
+      'https://example.org/tmp-uploads/key', 'https://example.org/%69nvite/private']) {
+      expect(publicSource(raw)).toBeNull()
+    }
+  })
+
   it('renders only confirmed annotations and safe source links, including motion and region information', () => {
     const md = renderAssetMarkdownSpec({ asset, appOrigin, annotationsWithTechniques: [
       row, { ...row, annotation: { ...row.annotation, state: 'AI', note: 'hidden suggestion' } },

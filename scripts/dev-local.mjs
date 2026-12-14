@@ -64,8 +64,15 @@ if (sandboxOrigin && !existsSync(runnerPath)) {
   if (buildRes.status !== 0) process.exit(buildRes.status ?? 1)
 }
 
-// 2. Apply database migrations
-console.log(`[dev:local] Applying migrations to ${databaseUrl.replace(/\/\/[^@]+@/, '//***@')}...`)
+// 2. Apply database migrations. URL parse errors can include the original input.
+let url
+try {
+  url = new URL(databaseUrl)
+} catch {
+  console.error('[dev:local] Invalid DATABASE_URL')
+  process.exit(1)
+}
+console.log(`[dev:local] Applying migrations to ${url.hostname}${url.port ? ':' + url.port : ''}${url.pathname}...`)
 const migrateRes = spawnSync(pnpmBin, ['run', 'db:migrate'], { cwd: root, stdio: 'inherit', env: sharedEnv })
 if (migrateRes.status !== 0) {
   console.error('\n[dev:local] Migration failed. Ensure PostgreSQL 17+ is running and the target database exists (e.g. `createdb glim`).')

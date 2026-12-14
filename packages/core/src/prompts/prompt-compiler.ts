@@ -1,6 +1,6 @@
 import {
   CompilePromptRequestSchema, CompilePromptResponseSchema,
-  type ActorContext, type AssetDto, type CompilePromptRequest, type CompilePromptResponse,
+  type ActorContext, type AssetDto, type AssetPolicyTarget, type CompilePromptRequest, type CompilePromptResponse,
   type DomainSlug, type ErrorCode, type PromptSkeleton, type PromptTarget,
 } from '@glim/contracts'
 import { annotations, assets, domains, spaces, techniques, type GlimDbOrTx } from '@glim/db'
@@ -11,7 +11,19 @@ import { detectBasketConflicts } from './conflict-detector.js'
 import { exportText, guardrail, specUrl, type AnnotationWithTechnique } from './markdown-spec.js'
 
 export class ReferenceServiceError extends Error {
-  constructor(readonly code: ErrorCode) { super(code) }
+  constructor(readonly code: ErrorCode, readonly auditCode: ErrorCode = code) { super(code) }
+}
+
+// Inbox permission on an owned draft does not make it a catalog reference.
+// Keep the policy denial for the audit log only, never in the public error.
+export function requireVisibleReference(actor: ActorContext, asset: AssetPolicyTarget) {
+  const decision = policyService.evaluateAsset(actor, asset)
+  if (!decision.capabilities.canView || (actor.type === 'mcp' &&
+    (decision.effectiveSpaceType !== 'TEAM_PUBLIC' || asset.licenseType === 'CONFIDENTIAL'))) {
+    const reason = decision.denyReasons.find(r => r.capability === 'canView')?.code ?? 'FORBIDDEN'
+    throw new ReferenceServiceError('NOT_FOUND', reason)
+  }
+  return decision
 }
 
 export async function confirmedTechniques(db: GlimDbOrTx, ids: string[]): Promise<AnnotationWithTechnique[]> {
@@ -142,27 +154,13 @@ export async function compileReferencePrompt(db: GlimDbOrTx, actor: ActorContext
       styleTags: assets.styleTags, dominantColors: assets.dominantColors,
     }).from(assets).leftJoin(spaces, eq(assets.spaceId, spaces.id))
       .where(inArray(assets.id, ids)).orderBy(assets.id).for('share', { of: assets })
-    const decisions = rows.map(row => policyService.evaluateAsset(actor, {
+    // Check the entire batch for invisible targets before revealing any export restrictions.
+    const decisions = rows.map(row => requireVisibleReference(actor, {
       ...row, spaceEmbargoUntil: row.embargo?.toISOString() ?? null,
     }))
-    if (rows.length !== new Set(ids).size) {
-      throw new ReferenceServiceError('NOT_FOUND')
-    }
-    // Enforce space visibility before checking CONFIDENTIAL so callers cannot
-    // probe existence or classification of inaccessible drafts or embargoed spaces.
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i]!
-      const decision = decisions[i]!
-      const visibleSpace = actor.type === 'web'
-        ? decision.capabilities.canView
-        : decision.effectiveSpaceType === 'TEAM_PUBLIC' && row.status === 'ACTIVE'
-      if (!visibleSpace) throw new ReferenceServiceError('NOT_FOUND')
-    }
-    if (rows.some(row => row.licenseType === 'CONFIDENTIAL')) {
-      throw new ReferenceServiceError('CONFIDENTIAL_BLOCKED')
-    }
+    if (rows.length !== new Set(ids).size) throw new ReferenceServiceError('NOT_FOUND')
     if (decisions.some(d => !d.capabilities.canExportPrompt)) {
-      throw new ReferenceServiceError('NOT_FOUND')
+      throw new ReferenceServiceError('CONFIDENTIAL_BLOCKED')
     }
     const byId = new Map(rows.map(row => [row.id, row]))
     const annotations = await confirmedTechniques(tx, ids)

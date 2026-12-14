@@ -91,11 +91,36 @@ describe('private local object store', () => {
 
 const config = { bucket: 'glim-test', accessKeyId: randomUUID(), endpoint: 'https://public.example.org',
   internalEndpoint: 'https://internal.example.org' }
+it.each(['s3', 'aliyun-oss'])('requires HTTPS for both %s endpoints except opted-in local hosts', driver => {
+  function create(overrides: { endpoint?: string; internalEndpoint?: string; allowInsecureHttp?: boolean }) {
+    const options = { ...config, ...overrides }
+    return driver === 's3'
+      ? new S3StorageDriver({ ...options, secretAccessKey: randomUUID(), region: 'us-east-1' })
+      : new AliyunOssStorageDriver({ ...options, accessKeySecret: randomUUID(), region: 'oss-cn-hangzhou' })
+  }
+  expect(() => create({ endpoint: 'https://s3.example.com' })).not.toThrow()
+  for (const endpoint of ['http://s3.example.com', 'http://localhost.example.com', 'http://1.1.1.1',
+    'http://169.254.169.254', 'http://[::ffff:127.0.0.1]']) {
+    expect(() => create({ endpoint })).toThrow('Invalid storage endpoint')
+    expect(() => create({ endpoint, allowInsecureHttp: true })).toThrow('Invalid storage endpoint')
+    expect(() => create({ internalEndpoint: endpoint, allowInsecureHttp: true })).toThrow('Invalid storage endpoint')
+  }
+  const hosts = ['localhost', '127.0.0.1', '10.0.0.1', '172.16.0.1', '192.168.1.1']
+  // The OSS SDK itself rejects bracketed IPv6 endpoints.
+  if (driver === 's3') hosts.push('[::1]', '[fd00::1]')
+  for (const host of hosts) {
+    const internalEndpoint = 'http://' + host + ':9000'
+    expect(() => create({ internalEndpoint })).toThrow('Invalid storage endpoint')
+    expect(() => create({ internalEndpoint, allowInsecureHttp: true })).not.toThrow()
+  }
+})
+
 it.each([
   new S3StorageDriver({ ...config, secretAccessKey: randomUUID(), region: 'us-east-1', forcePathStyle: true }),
   new AliyunOssStorageDriver({ ...config, accessKeySecret: randomUUID(), region: 'oss-cn-hangzhou' }),
 ])('signs browser PUT and internal GET separately with $driver', async driver => {
   const upload = new URL((await driver.createTempUploadTarget(target())).uploadUrl)
+  expect(upload.protocol).toBe('https:')
   expect(upload.hostname.endsWith('public.example.org')).toBe(true)
   expect(upload.pathname.endsWith(key)).toBe(true)
   expect(upload.search).toMatch(/signature=/i)

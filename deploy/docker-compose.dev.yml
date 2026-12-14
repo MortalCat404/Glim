@@ -1,0 +1,13 @@
+# Disposable local development only. Compose expands the base file before merging.
+# POSTGRES_PASSWORD=local docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml up -d
+x-dev-db: &dev-db
+  DATABASE_URL: "postgresql://${POSTGRES_USER:-glim}:local@postgres:5432/${POSTGRES_DB:-glim}"
+
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: local
+  api:
+    environment: *dev-db
+  worker:
+    environment: *dev-db

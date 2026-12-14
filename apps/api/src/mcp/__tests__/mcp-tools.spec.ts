@@ -1,21 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import {
-  AssetTombstoneDtoSchema, MCP_TOOL_SCHEMAS, MCP_TOOL_SCOPES, McpToolNameSchema, UserDtoSchema,
+  MCP_TOOL_SCHEMAS, MCP_TOOL_SCOPES, McpToolNameSchema, UserDtoSchema,
   type McpActorContext, type McpToolName, type McpToolOutput,
 } from '@glim/contracts'
 import {
-  agentGrants, annotations, assets, auditLogs, citations, createDb, domains, techniques, users, type GlimDb,
+  agentGrants, annotations, assets, auditLogs, citations, createDb, domains, spaces, techniques, users, type GlimDb,
 } from '@glim/db'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { createApp, type ApiApp } from '../../app.js'
+import { createApp, type ApiApp, type ApiDeps } from '../../app.js'
 import { newToken } from '../../auth/common.js'
 import { bootstrapAdmin } from '../../cli/bootstrap-admin.js'
 import { registerMcpClient } from '../clients.js'
 import { handleMcp } from '../routes.js'
+import { invokeTool } from '../tools/index.js'
 
 const origin = 'https://glim.example.org'
 const config = { appOrigin: origin, authSecret: newToken() }
@@ -94,26 +95,79 @@ it('negotiates all schemas with the v2 client, enforces scopes before input and 
   } finally { await client.close() }
 })
 
-it('challenges a revoked bearer before tool dispatch and preserves the ping error contract', async () => {
-  const db = {
-    select: () => ({ from: () => ({
-      innerJoin() { return this },
-      where: () => [{
-        user: { status: 'ACTIVE' }, grant: { revokedAt: new Date() },
-        access: { issuer: origin, resources: [resource] },
-      }],
-    }) }),
-  } as unknown as GlimDb
-  const app = createApp({ db, config })
-  const token = newToken()
-  for (const method of ['tools/call', 'ping']) {
-    const response = await app.request(resource, {
-      method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { name: 'list_taxonomy' } }),
-    })
-    expect(response.status).toBe(method === 'tools/call' ? 401 : 403)
-    expect(await response.json()).toMatchObject({ code: 'GRANT_REVOKED' })
-    expect(response.headers.get('www-authenticate')).toContain('resource_metadata')
+it.each(['GRANT_REVOKED', 'GRANT_EXPIRED', 'ACCOUNT_DISABLED'])(
+  'audits one bounded tools/call denial for %s and preserves the ping contract', async code => {
+    const logs: (typeof auditLogs.$inferInsert)[] = []
+    const db = {
+      insert: () => ({ values: (row: typeof auditLogs.$inferInsert) => {
+        logs.push(row)
+        return { returning: () => [{ ...row, createdAt: new Date(), id: randomUUID() }] }
+      } }),
+      select: () => ({ from: () => ({
+        innerJoin() { return this },
+        where: () => [{
+          user: { status: code === 'ACCOUNT_DISABLED' ? 'DISABLED' : 'ACTIVE' },
+          grant: { revokedAt: code === 'GRANT_REVOKED' ? new Date() : null }, expired: code === 'GRANT_EXPIRED',
+          access: { issuer: origin, resources: [resource] },
+        }],
+      }) }),
+    } as unknown as GlimDb
+    const app = createApp({ db, config, auth: {} as ApiDeps['auth'] })
+    const token = newToken()
+    for (const [method, name] of [['tools/call', 'list_taxonomy'], ['tools/call', token], ['ping', 'ignored']]) {
+      const response = await app.request(resource, {
+        method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { name, arguments: { secret: token } } }),
+      })
+      expect(response.status).toBe(method === 'tools/call' ? 401 : 403)
+      expect(await response.json()).toMatchObject({ code })
+      if (method === 'tools/call') {
+        expect(logs.at(-1)).toMatchObject({
+          requestId: response.headers.get('X-Request-Id'), action: 'MCP_TOOL_CALL', actorType: 'mcp',
+          errorCode: code, outcome: 'DENIED',
+        })
+      }
+      expect(response.headers.get('www-authenticate')).toContain('resource_metadata')
+    }
+    expect(logs.map(log => log.tool)).toEqual(['list_taxonomy', undefined])
+    expect(JSON.stringify(logs)).not.toContain(token)
+  })
+
+it('returns the same missing response for hidden references and audits the specific reason offline', async () => {
+  const actor: McpActorContext = {
+    userId: 'owner', type: 'mcp', role: 'MEMBER', status: 'ACTIVE', projectSpaceIds: [],
+    scopes: ['glim:read', 'glim:cite', 'glim:inbox:write'], grantId: randomUUID(), grantExpiresAt: null,
+    grantRevoked: false, allowConfidentialRead: false,
+  }
+  const assetId = randomUUID()
+  const logs: (typeof auditLogs.$inferInsert)[] = []
+  for (const [change, auditCode] of [
+    [{ licenseType: 'CONFIDENTIAL' }, 'CONFIDENTIAL_BLOCKED'],
+    [{ status: 'ARCHIVED' }, 'ASSET_ARCHIVED'],
+    [{ spaceType: 'PERSONAL_DRAFT' }, 'FORBIDDEN'],
+    [{ spaceType: 'PROJECT_SPACE', spaceId: randomUUID(), embargo: new Date(Date.now() + 60_000) }, 'FORBIDDEN'],
+    [null, 'NOT_FOUND'],
+  ] as const) {
+    const asset = { id: assetId, ownerId: actor.userId, spaceType: 'TEAM_PUBLIC', spaceId: null,
+      status: 'ACTIVE', licenseType: 'COMMERCIAL', embargo: null }
+    const rows = change ? [{ ...asset, ...change }] : []
+    const q = { from: () => q, leftJoin: () => q, where: () => q, orderBy: () => q, for: () => rows }
+    const db = {
+      transaction: (run: (tx: GlimDb) => unknown) => run(db), select: () => q,
+      insert: () => ({ values: (row: typeof auditLogs.$inferInsert) => {
+        logs.push(row)
+        return { returning: () => [{ ...row, createdAt: new Date(), id: randomUUID() }] }
+      } }),
+    } as unknown as GlimDb
+    for (const [name, args] of [
+      ['compose_reference_prompt', { items: [{ assetId }], purpose: 'Study', target: 'IMAGE_GEN' }],
+      ['record_citation', { assetId, idempotencyKey: randomUUID() }],
+    ] as const) {
+      const requestId = randomUUID()
+      const result = await invokeTool(actor, { name, arguments: args }, { db, config, requestId })
+      expect(result).toEqual({ isError: true, content: [{ type: 'text', text: 'NOT_FOUND' }] })
+      expect(logs.at(-1)).toMatchObject({ requestId, tool: name, outcome: 'DENIED', errorCode: auditCode })
+    }
   }
 })
 
@@ -209,7 +263,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Remote MCP v2 with real PG17, signed
   const draft = { motionCode: 'element.animate([{opacity:0},{opacity:1}], 300)', title: 'My draft' }
   const suggestions = [{ techniqueId, scopeType: 'WHOLE', confidence: 0.8 }]
 
-  it('executes six reads, rejects all four other tools on a read-only grant, and returns a strict tombstone', async () => {
+  it('executes six reads, rejects all four other tools on a read-only grant, and hides archived targets', async () => {
     await list(reader)
     expect((await success(reader, 'list_taxonomy')).techniques[0]?.id).toBe(techniqueId)
     expect((await success(reader, 'search_techniques', { query: 'Rim light' })).items[0]?.id).toBe(techniqueId)
@@ -221,11 +275,9 @@ describe.skipIf(!process.env.DATABASE_URL)('Remote MCP v2 with real PG17, signed
     await failure(reader, 'submit_draft', draft, 'INSUFFICIENT_SCOPE')
     await failure(reader, 'list_inbox', {}, 'INSUFFICIENT_SCOPE')
     await failure(reader, 'suggest_annotations', { assetId: draftId, annotations: suggestions }, 'INSUFFICIENT_SCOPE')
-    const result = await failure(reader, 'get_asset', { assetId: archivedId }, 'ASSET_ARCHIVED')
-    const stone = z.strictObject({ code: z.literal('ASSET_ARCHIVED'), tombstone: AssetTombstoneDtoSchema }).parse(result.structuredContent).tombstone
-    expect(Object.keys(stone)).toHaveLength(5)
-    expect(stone.id).toBe(archivedId)
-    expect(JSON.stringify(result)).not.toContain('Hidden archive')
+    const result = await failure(reader, 'get_asset', { assetId: archivedId }, 'NOT_FOUND')
+    expect(result.structuredContent).toBeUndefined()
+    expect(result.content).toEqual([{ type: 'text', text: 'NOT_FOUND' }])
   })
 
   it('binds idempotent citations to the grant and restricts draft suggestions to the caller', async () => {
@@ -235,18 +287,22 @@ describe.skipIf(!process.env.DATABASE_URL)('Remote MCP v2 with real PG17, signed
     expect(await success(full, 'record_citation', citation)).toEqual(result)
     const saved = await db.select().from(citations).where(eq(citations.assetId, publicId))
     expect(saved).toMatchObject([{ id: result.id, userId, grantId: result.grantId, source: 'MCP_AGENT' }])
-    const own = await success(full, 'submit_draft', { ...draft, annotations: suggestions })
+    const sourceUrl = 'https://cdn.example.org/clips/sample.mp4?X-Amz-Signature=deadbeef&token=secret123#frag'
+    const own = await success(full, 'submit_draft', { ...draft, sourceUrl, annotations: suggestions })
     expect(own.annotations[0]?.state).toBe('AI')
-    expect((await success(full, 'list_inbox')).items.map(item => item.id)).toEqual([own.assetId])
+    const inbox = await success(full, 'list_inbox')
+    expect(inbox.items).toMatchObject([{ id: own.assetId, sourceUrl: 'https://cdn.example.org/clips/sample.mp4' }])
+    expect(JSON.stringify([own, inbox])).not.toMatch(/deadbeef|secret123|X-Amz-Signature|#frag/)
     const suggested = await success(full, 'suggest_annotations', { assetId: own.assetId, annotations: suggestions })
     expect(suggested.annotations[0]?.state).toBe('AI')
     await failure(full, 'submit_draft', { ...draft, licenseType: 'CONFIDENTIAL' }, 'CONFIDENTIAL_BLOCKED')
     await failure(full, 'suggest_annotations', { assetId: draftId, annotations: suggestions })
     expect(await db.select().from(annotations).where(eq(annotations.assetId, draftId))).toHaveLength(0)
     expect((await success(full, 'search_assets')).items.map(a => a.id)).toEqual([publicId])
-    for (const assetId of [draftId, confidentialId, own.assetId]) {
-      const detail = await failure(full, 'get_asset', { assetId })
-      const compiled = await failure(full, 'compose_reference_prompt', prompt(assetId))
+    for (const assetId of [draftId, confidentialId, own.assetId, archivedId, randomUUID()]) {
+      const detail = await failure(full, 'get_asset', { assetId }, 'NOT_FOUND')
+      const compiled = await failure(full, 'compose_reference_prompt', prompt(assetId), 'NOT_FOUND')
+      await failure(full, 'record_citation', { assetId, idempotencyKey: randomUUID() }, 'NOT_FOUND')
       const serialized = JSON.stringify([detail, compiled])
       expect(serialized).not.toMatch(/Hidden|My draft|element\.animate/)
       expect(serialized).not.toContain(assetId)
@@ -257,6 +313,16 @@ describe.skipIf(!process.env.DATABASE_URL)('Remote MCP v2 with real PG17, signed
       expect.objectContaining({ outcome: 'SUCCESS', grantId: result.grantId, tool: 'record_citation' }),
       expect.objectContaining({ outcome: 'DENIED', errorCode: 'CONFIDENTIAL_BLOCKED' }),
     ]))
+  })
+
+  it('projects released project search hits and technique demos into the team catalog', async () => {
+    const spaceId = randomUUID()
+    await db.insert(spaces).values({ id: spaceId, name: 'Released', slug: 'released', type: 'PROJECT_SPACE',
+      embargoUntil: new Date(Date.now() - 60_000) })
+    await db.update(assets).set({ spaceId, spaceType: 'PROJECT_SPACE' }).where(eq(assets.id, publicId))
+    const projected = { id: publicId, spaceType: 'TEAM_PUBLIC' }
+    expect((await success(reader, 'search_assets')).items).toMatchObject([projected])
+    expect((await success(reader, 'get_technique', { techniqueId })).demoAsset).toMatchObject(projected)
   })
 
   it('rejects the very next tool request upon grant revocation', async () => {

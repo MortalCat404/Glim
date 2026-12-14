@@ -21,7 +21,7 @@ for (const [queue, handler] of [[MEDIA_BASIC_QUEUE, handleMediaBasicJob],
     for (const job of jobs) await handler(deps, job.data)
   })
 }
-const masterKey = process.env.MASTER_ENCRYPTION_KEY ?? process.env.AUTH_SECRET ?? ''
+const masterKey = process.env.MASTER_ENCRYPTION_KEY?.trim() ?? ''
 await boss.work<AiTagJobPayload>(AI_TAG_QUEUE, { localConcurrency: 1, batchSize: 1 }, async jobs => {
   for (const job of jobs) await handleAiTagJob({ db, storage, masterKey }, job.data)
 })

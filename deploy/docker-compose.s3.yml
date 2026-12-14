@@ -1,0 +1,37 @@
+# Compose >= 2.24.4. Use after docker-compose.yml with --profile full.
+# Add S3_INTERNAL_ENDPOINT to deploy/.env if a separate private route exists.
+x-s3: &s3
+  STORAGE_DRIVER: s3
+  S3_ENDPOINT: "${S3_ENDPOINT:?Set the public HTTPS endpoint for signed PUTs}"
+  S3_INTERNAL_ENDPOINT: "${S3_INTERNAL_ENDPOINT:-}"
+  S3_REGION: "${S3_REGION:?Set the signing region}"
+  S3_BUCKET: "${S3_BUCKET:?Set the private media bucket}"
+  S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?Supply a scoped access key ID}"
+  S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?Supply its secret}"
+  S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-false}"
+
+services:
+  api:
+    environment:
+      <<: *s3
+      AUTH_SECRET: "${AUTH_SECRET:?Supply a persistent random auth secret}"
+  worker:
+    environment: *s3
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set a strong database password before initialization}"
+    # PITR is opt-in. Mount the archiver and a durable archive outside PGDATA,
+    # then enable wal_level=replica, archive_mode and archive_command per docs/backup-restore.md.
+  nginx:
+    environment:
+      API_UPSTREAM: api:3000
+    # Replace the inherited volume list so no local media or storage keys reach nginx.
+    # For TLS, replace nginx.conf below with ./nginx/nginx.prod.conf,
+    # add the certificate mount and publish 443 (see docs/deployment.md).
+    # ports: ["443:443"]
+    volumes: !override
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # - "${GLIM_SITE_DIR:?Set the site directory}/tls:/etc/nginx/tls:ro"
+      - ./nginx/start.sh:/etc/nginx/start.sh:ro
+      - ../apps/web/dist:/var/www/glim-web:ro
+      - ../apps/sandbox/dist:/var/www/glim-sandbox:ro

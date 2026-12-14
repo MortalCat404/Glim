@@ -182,7 +182,7 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
       expect(audit.map(row => row.action)).toEqual(['TECHNIQUE_PROPOSE', 'TECHNIQUE_PROPOSE', 'TECHNIQUE_MERGE'])
     }))
 
-  it('authenticates SSE, sanitizes invalidations and rejects disabled sessions', () =>
+  it('authenticates SSE, suppresses private frames and rejects disabled sessions', () =>
     fixture(async (tx, app, login) => {
       const url = '/api/v1/events'
       expect((await app.request(url)).status).toBe(401)
@@ -194,14 +194,14 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
       const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
       try {
         expect((await reader.read()).value).toBe(': connected\n\n')
-        for (const resourceId of [team, draft]) {
-          const [event] = await tx.insert(domainEvents).values({ type: 'ASSET_CHANGED', resourceId,
-            occurredAt: sql`clock_timestamp()` }).returning()
-          const frame = (await reader.read()).value!
-          expect(frame).toMatch(/^id: [\da-f-]+\ndata: \{.+\}\n\n$/)
-          expect(DomainEventSchema.parse(JSON.parse(frame.split('data: ')[1]!)))
-            .toMatchObject({ id: event!.id, type: 'ASSET_CHANGED', resourceId: resourceId === team ? team : null })
+        for (const type of ['ASSET_CHANGED', 'CITATION_RECORDED'] as const) {
+          await tx.insert(domainEvents).values({ type, resourceId: draft, occurredAt: sql`clock_timestamp()` })
         }
+        const [event] = await tx.insert(domainEvents).values({ type: 'ASSET_CHANGED', resourceId: team,
+          occurredAt: sql`clock_timestamp()` }).returning()
+        const frame = (await reader.read()).value!
+        expect(DomainEventSchema.parse(JSON.parse(frame.split('data: ')[1]!)))
+          .toMatchObject({ id: event!.id, type: 'ASSET_CHANGED', resourceId: team })
       } finally { await reader.cancel() }
       await tx.update(users).set({ status: 'DISABLED', disabledAt: new Date() }).where(eq(users.id, web.userId))
       expect((await app.request(url, { headers })).status).toBe(403)
@@ -209,18 +209,23 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
 })
 
 describe('discovery boundaries without PostgreSQL', () => {
-  it('frames SSE hints without private IDs and checks identity again before delivery', async () => {
+  it('skips private SSE activity and checks identity again before delivery', async () => {
     const offline = createDb('postgresql://localhost/test')
     const resolve = vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue(web)
     const time = '2026-01-01T00:00:00.000Z'
-    const ids = [randomUUID(), randomUUID()]
+    const own = randomUUID()
     const frames = [
-      [ids[0], 'ASSET_CHANGED', draft, time, time],
-      [ids[1], 'TAXONOMY_CHANGED', push, time, time],
-    ]
+      ['ASSET_CHANGED', draft], ['CITATION_RECORDED', draft], ['SETTINGS_CHANGED', null],
+      ['USER_CHANGED', randomUUID()], ['GRANT_REVOKED', randomUUID()], ['TAXONOMY_CHANGED', zoom],
+      ['ASSET_CHANGED', team], ['TAXONOMY_CHANGED', push], ['TAXONOMY_CHANGED', own], ['CITATION_RECORDED', team],
+    ].map(([type, id]) => [randomUUID(), type, id, time, time])
     offline.$client.query = (async ({ text }: { text: string }) => {
       if (text.includes('clock_timestamp()')) return { rows: [[time]] }
       if (text.includes('from "domain_events"')) return { rows: frames }
+      if (text.includes('from "assets"')) return { rows: [[team]] }
+      if (text.includes('from "techniques"')) return { rows: [
+        [push, 'ACTIVE', null], [own, 'PROPOSED', web.userId], [zoom, 'PROPOSED', 'other'],
+      ] }
       return { rows: [] }
     }) as unknown as typeof offline.$client.query
     try {
@@ -232,11 +237,11 @@ describe('discovery boundaries without PostgreSQL', () => {
       const read = async () => new TextDecoder().decode((await reader.read()).value)
       try {
         expect(await read()).toBe(': connected\n\n')
-        for (const [index, resourceId] of [null, push].entries()) {
+        for (const [id, type, resourceId] of frames.slice(-4)) {
           const frame = await read()
           expect(frame).toMatch(/^id: [\da-f-]+\ndata: \{.+\}\n\n$/)
           expect(DomainEventSchema.parse(JSON.parse(frame.split('data: ')[1]!)))
-            .toMatchObject({ id: ids[index], resourceId, occurredAt: time })
+            .toMatchObject({ id, type, resourceId, occurredAt: time })
         }
         expect(resolve).toHaveBeenCalledTimes(2)
       } finally { await reader.cancel() }
@@ -258,7 +263,7 @@ describe('discovery boundaries without PostgreSQL', () => {
         'techniques/propose', 'techniques/merge', 'techniques/' + push + '/approve']) {
         const method = /propose|merge|approve/.test(route) ? 'POST' : 'GET'
         const path = '/api/v1/' + route
-        const response = await app.request(path, { method })
+        const response = await app.request(path, { method, headers: { origin: config.appOrigin } })
         expect(response.status, path).toBe(401)
         expect(response.headers.get('cache-control')).toBe('private, no-store')
         const denied = await app.request(path, { method, headers: { Origin: 'https://other.example.org' } })
@@ -290,7 +295,11 @@ describe('discovery boundaries without PostgreSQL', () => {
       }
       expect(queries[0]).toContain('"annotations"."asset_id" = "assets"."id"')
       expect(queries[0]).toContain("to_tsquery('simple', $")
+      expect(queries[0]).toContain('case when "assets"."search_vector" @@')
       expect(queries[0]).toContain('ts_rank_cd')
+      expect(queries[0]).toContain('"assets"."search_tokens" like')
+      expect(queries[0]).toContain('= any(array(select u.id from assets u')
+      expect(queries[0]).not.toMatch(/\bunion\b/i)
     } finally { await offline.$client.end() }
   })
 })

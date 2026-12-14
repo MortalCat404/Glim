@@ -20,7 +20,7 @@ export function loadConfig(env = process.env) {
   return {
     appOrigin: appOriginSchema.parse(env.APP_ORIGIN),
     authSecret: z.string().min(32).parse(env.AUTH_SECRET),
-    masterEncryptionKey: z.string().min(32).optional().parse(env.MASTER_ENCRYPTION_KEY || undefined),
+    masterEncryptionKey: z.string().min(32).optional().parse(env.MASTER_ENCRYPTION_KEY?.trim() || undefined),
     sandboxOrigin: appOriginSchema.optional().parse(env.SANDBOX_ORIGIN || undefined),
     storageDriver: StorageDriverSchema.default('local').parse(env.STORAGE_DRIVER),
     port: z.coerce.number().int().min(1).max(65535).default(3000).parse(env.PORT),

@@ -1,7 +1,7 @@
 name: glim
 
 x-runtime: &runtime
-  DATABASE_URL: "postgresql://${POSTGRES_USER:-glim}:${POSTGRES_PASSWORD:-local}@postgres:5432/${POSTGRES_DB:-glim}"
+  DATABASE_URL: "postgresql://${POSTGRES_USER:-glim}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/${POSTGRES_DB:-glim}"
   STORAGE_DRIVER: "${STORAGE_DRIVER:-local}"
   LOCAL_STORAGE_ROOT: /var/lib/glim/storage
   S3_ENDPOINT: "${S3_ENDPOINT:-}"
@@ -24,7 +24,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-glim}
       POSTGRES_USER: ${POSTGRES_USER:-glim}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}"
       POSTGRES_INITDB_ARGS: --encoding=UTF8 --auth-host=scram-sha-256
     command:
       - postgres

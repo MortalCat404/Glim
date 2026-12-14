@@ -66,14 +66,8 @@ export function registerMedia(app: ApiApp, deps: ApiDeps, { storage, accelMode }
     const now = new Date()
     const target = { ...row.asset, spaceEmbargoUntil: row.embargo?.toISOString() ?? null }
     const decision = policyService.evaluateAsset(actor, target, now)
-    if (!decision.capabilities.canReadMedia) {
-      const reason = decision.denyReasons.find(r => r.capability === 'canReadMedia')?.code
-      if (reason === 'CONFIDENTIAL_BLOCKED' && decision.effectiveSpaceType === 'TEAM_PUBLIC') {
-        return deny(new AuthError(reason, 403))
-      }
-      if (decision.canViewTombstone) return deny(new AuthError('ASSET_ARCHIVED', 404))
-      return missing()
-    }
+    if (!decision.capabilities.canView || !decision.capabilities.canReadMedia ||
+      (actor.type === 'mcp' && decision.effectiveSpaceType !== 'TEAM_PUBLIC')) return missing()
     const { revision } = row
     const original = variant === 'original'
     const object = original ? revision : readManifest(revision.derivativesManifest)[variant]

@@ -1,4 +1,5 @@
-import { McpScopeSchema, type McpActorContext } from '@glim/contracts'
+import { McpScopeSchema, McpToolNameSchema, type McpActorContext } from '@glim/contracts'
+import { auditService } from '@glim/core/audit'
 import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
 import type { ApiApp, ApiDeps } from '../app.js'
 import { AuthError } from '../auth/common.js'
@@ -51,9 +52,17 @@ export function registerMcpRoutes(app: ApiApp, deps: ApiDeps) {
     const actor = await resolveMcpActor(c.req.raw, db, config).catch(async error => {
       // Tool clients must reauthorize a revoked bearer. Preserve the existing
       // GRANT_REVOKED response for non-tool protocol requests.
-      if (error instanceof AuthError && error.code === 'GRANT_REVOKED' && c.req.method === 'POST') {
-        const body = await c.req.json<{ method?: unknown }>().catch(() => null)
-        if (body?.method === 'tools/call') throw new AuthError('GRANT_REVOKED', 401)
+      if (error instanceof AuthError && ['GRANT_REVOKED', 'ACCOUNT_DISABLED', 'GRANT_EXPIRED'].includes(error.code)
+        && c.req.method === 'POST') {
+        const body = await c.req.json<{ method?: unknown; params?: { name?: unknown } }>().catch(() => null)
+        if (body?.method === 'tools/call') {
+          const tool = McpToolNameSchema.safeParse(body.params?.name)
+          await auditService.record(db, {
+            action: 'MCP_TOOL_CALL', outcome: 'DENIED', actorType: 'mcp', requestId: c.get('requestId'),
+            errorCode: error.code, ...(tool.success && { tool: tool.data }),
+          })
+          throw new AuthError(error.code, 401)
+        }
       }
       throw error
     })

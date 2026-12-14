@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import {
-  annotations, assets, assetVersions, auditLogs, domainEvents, systemSettings, techniques, type GlimTx,
+  annotations, assets, assetVersions, auditLogs, domainEvents, systemSettings, techniques, users, type GlimTx,
 } from '@glim/db'
+import type { SQL } from 'drizzle-orm'
+import { PgDialect } from 'drizzle-orm/pg-core'
 import type { EligibleAsset } from '../redline.js'
 
 // Only emulate persistence. Run the production policy, key handling, SDK adapter,
@@ -17,7 +19,12 @@ interface Fixture {
   versions: Partial<typeof assetVersions.$inferSelect>[]
   catalog: { id: string; nameZh: string; nameEn: string }[]
   locks: string[]
-  data: { asset: EligibleAsset; embargo: Date | null }
+  data: {
+    asset: EligibleAsset
+    embargo: Date | null
+    caller: Pick<typeof users.$inferSelect, 'role' | 'status'> | null
+    inTransaction: boolean
+  }
 }
 
 export function taggingFixture(): Fixture {
@@ -35,17 +42,26 @@ export function taggingFixture(): Fixture {
   const events: (typeof domainEvents.$inferInsert)[] = []
   const notes: (typeof annotations.$inferInsert)[] = []
   const versions: Partial<typeof assetVersions.$inferSelect>[] = []
-  const data = { asset, embargo: null as Date | null }
+  const data: Fixture['data'] = {
+    asset, embargo: null, caller: { role: 'ADMIN', status: 'ACTIVE' }, inTransaction: false,
+  }
   const locks: string[] = []
   const db = {
-    transaction: (fn: (tx: GlimTx) => unknown) => fn(db as unknown as GlimTx),
-    execute: async () => undefined,
+    async transaction(fn: (tx: GlimTx) => unknown) {
+      data.inTransaction = true
+      try { return await fn(db as unknown as GlimTx) } finally { data.inTransaction = false }
+    },
+    async execute(query: SQL) {
+      const statement = new PgDialect().sqlToQuery(query).sql
+      if (statement.includes('pg_advisory_xact_lock')) locks.push(statement)
+    },
     select: (fields?: { spaceId?: unknown }) => ({
       from(table: unknown) {
         let rows: unknown[]
         if (table === assets) rows = fields?.spaceId ? [{ spaceId: asset.spaceId }] :
           [{ ...data, asset: { ...asset }, mode: settings.get('AI_ENGINE_MODE')?.value }]
         else if (table === systemSettings) rows = Array.from(settings, ([key, row]) => ({ key, ...row }))
+        else if (table === users) rows = data.caller ? [data.caller] : []
         else if (table === techniques) rows = catalog.slice()
         else if (table === annotations) rows = notes.filter(n => !n.rejectedAt)
         else if (table === assetVersions) rows = versions

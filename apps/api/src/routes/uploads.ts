@@ -2,10 +2,12 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
 import { Readable } from 'node:stream'
 import {
-  AssetDtoSchema, CompleteUploadRequestSchema, CompleteUploadResponseSchema, CreateAssetRequestSchema,
+  AssetDtoSchema, CompleteUploadRequestSchema, CompleteUploadResponseSchema,
   InitUploadRequestSchema, InitUploadResponseSchema, UPLOAD_LIMITS_BYTES, type MediaType,
 } from '@glim/contracts'
+import { computeCompleteness, extractBasicSearchTokens, inferDefaultLicense, normalizeSourceUrl } from '@glim/core/ingest'
 import { buildReadableAssetsWhere, policyService } from '@glim/core/policy'
+import { publicSource } from '@glim/core/prompts'
 import { assets, assetVersions, spaces, uploadSessions, type GlimDb } from '@glim/db'
 import { enqueueMediaJob, LocalStorageDriver, mediaExtensions, originalAssetKey, readManifest, tempUploadKey,
   type StorageDriver } from '@glim/storage'
@@ -26,11 +28,8 @@ const signatureError = () => new AuthError('INVALID_FILE_SIGNATURE')
 const tooLarge = () => new AuthError('FILE_TOO_LARGE', 413)
 const smallBody = bodyLimit({ maxSize: 64 * 1024, onError: () => { throw tooLarge() } })
 
-const fields = CreateAssetRequestSchema.shape
-const completeBody = CompleteUploadRequestSchema.extend({
-  sessionId: z.uuid().optional(), title: fields.title, whySaved: fields.whySaved,
-  sourceUrl: fields.sourceUrl, spaceType: fields.spaceType, spaceId: fields.spaceId, licenseType: fields.licenseType,
-}).refine(p => (p.spaceType === 'PROJECT_SPACE') === Boolean(p.spaceId))
+const completeBody = CompleteUploadRequestSchema.partial({ sessionId: true })
+  .refine(p => (p.spaceType === 'PROJECT_SPACE') === Boolean(p.spaceId))
   .refine(p => {
     if (!p.sourceUrl) return true
     const url = URL.parse(p.sourceUrl)
@@ -114,8 +113,6 @@ export function registerUploads(app: ApiApp, deps: ApiDeps, { storage, boss }: M
   const { db } = deps
   const protect: MiddlewareHandler<ApiEnv> = async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
-    const origin = c.req.header('Origin')
-    if (origin && origin !== deps.config.appOrigin) throw new AuthError('FORBIDDEN', 403)
     await next()
   }
   app.use('/api/v1/uploads/*', protect)
@@ -187,8 +184,8 @@ export function registerUploads(app: ApiApp, deps: ApiDeps, { storage, boss }: M
     const { sizeBytes, mimeType, sha256, ext } = await inspect(storage, row).catch(tempReadError)
     const assetId = randomUUID()
     const key = originalAssetKey(assetId, 1, sha256, ext)
-    const spaceType = meta.spaceType ?? 'TEAM_PUBLIC'
-    const licenseType = meta.licenseType ?? 'INTERNAL_ORIGINAL'
+    const spaceType = meta.spaceType ?? 'PERSONAL_DRAFT'
+    const licenseType = meta.licenseType ?? inferDefaultLicense({ spaceType, sourceUrl: meta.sourceUrl })
     const requestId = c.get('requestId')
     let committing = false
     await storage.copyObject(row.tmpStorageKey, key).catch(tempReadError)
@@ -216,11 +213,15 @@ export function registerUploads(app: ApiApp, deps: ApiDeps, { storage, boss }: M
           if (row.expiresAt.getTime() <= Date.now()) throw new AuthError('UPLOAD_SESSION_EXPIRED')
           throw invalid()
         }
+        const sourceUrl = meta.sourceUrl ? normalizeSourceUrl(meta.sourceUrl) : null
+        const sourceDomain = sourceUrl ? new URL(sourceUrl).hostname : null
+        const searchTokens = extractBasicSearchTokens({ title: meta.title ?? null, whySaved: meta.whySaved ?? null, sourceDomain })
+        const completeness = computeCompleteness({ title: meta.title ?? null, whySaved: meta.whySaved ?? null, processState: 'PENDING' }, [])
         const [asset] = await tx.insert(assets).values({
           id: assetId, code: `A-${randomBytes(8).readBigUInt64BE()}`, ownerId: owner.id,
           mediaType: row.mediaType, motionKind: row.mediaType === 'UI_MOTION' ? 'RECORDING' : null,
-          title: meta.title ?? null, whySaved: meta.whySaved ?? null, sourceUrl: meta.sourceUrl ?? null,
-          sourceDomain: meta.sourceUrl ? new URL(meta.sourceUrl).hostname : null,
+          title: meta.title ?? null, whySaved: meta.whySaved ?? null, sourceUrl,
+          sourceDomain, searchTokens, searchVector: sql`to_tsvector('simple', ${searchTokens})`, completeness,
           spaceType, spaceId: target.spaceId, licenseType, originalStorageKey: key, sha256, sizeBytes,
           mimeType, currentVersion: 1, processState: 'PENDING',
         }).returning()
@@ -234,7 +235,7 @@ export function registerUploads(app: ApiApp, deps: ApiDeps, { storage, boss }: M
         await record(tx, 'UPLOAD_COMPLETE', owner.id, 'UPLOAD_SESSION', id, requestId)
         await record(tx, 'ASSET_CREATE', owner.id, 'ASSET', assetId, requestId)
         const output = CompleteUploadResponseSchema.parse({
-          asset: AssetDtoSchema.strip().parse({ ...asset, annotations: [],
+          asset: AssetDtoSchema.strip().parse({ ...asset, sourceUrl: publicSource(asset.sourceUrl), annotations: [],
             createdAt: asset.createdAt.toISOString(), updatedAt: asset.updatedAt.toISOString() }),
           duplicates: matches.map(match => ({ ...match, matchType: 'SHA256', hammingDistance: null })),
         })

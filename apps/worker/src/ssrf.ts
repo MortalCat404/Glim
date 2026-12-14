@@ -1,27 +1,11 @@
 import { lookup } from 'node:dns/promises'
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { BlockList, isIP } from 'node:net'
+import { isIP } from 'node:net'
 import { domainToASCII } from 'node:url'
+import { isPrivateOrReservedIp } from '@glim/ai'
 
-const ipv4 = new BlockList()
-const ipv6 = new BlockList()
-for (const cidr of [
-  '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
-  '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.88.99.0/24', '192.168.0.0/16',
-  '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
-  '::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', '100::/64', '2001::/23',
-  '2001:db8::/32', '2002::/16', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8',
-]) {
-  const [ip, bits] = cidr.split('/')
-  if (ip!.includes(':')) ipv6.addSubnet(ip!, Number(bits), 'ipv6')
-  else ipv4.addSubnet(ip!, Number(bits))
-}
-
-export function isBlockedAddress(ip: string) {
-  const family = isIP(ip)
-  return !family || ip.includes('%') || (family === 6 ? ipv6.check(ip, 'ipv6') : ipv4.check(ip))
-}
+export { isPrivateOrReservedIp as isBlockedAddress }
 
 type Address = { address: string; family: number }
 type Resolve = (host: string) => Promise<Address[]>
@@ -31,10 +15,10 @@ export async function validateExternalUrl(input: string | URL, resolve: Resolve 
   const url = new URL(input)
   const host = url.hostname.replace(/^\[|\]$/g, '')
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-    !host || /(^|\.)localhost\.?$/i.test(host)) throw new Error('SSRF_BLOCKED')
+    !host || /(^|\.)(localhost|internal|local|home\.arpa)\.?$/i.test(host)) throw new Error('SSRF_BLOCKED')
   const family = isIP(host)
   const addresses = family ? [{ address: host, family }] : await resolve(domainToASCII(host))
-  if (!addresses.length || addresses.some(a => a.family !== isIP(a.address) || isBlockedAddress(a.address))) {
+  if (!addresses.length || addresses.some(a => a.family !== isIP(a.address) || isPrivateOrReservedIp(a.address))) {
     throw new Error('SSRF_BLOCKED')
   }
   return { url, pinned: addresses[0]! }

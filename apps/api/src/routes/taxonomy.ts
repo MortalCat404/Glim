@@ -16,9 +16,9 @@ export async function discoveryRequest(c: Context<ApiEnv>, deps: ApiDeps,
   run: (actor: WebActorContext) => Promise<Response>) {
   c.header('Cache-Control', 'private, no-store')
   c.header('X-Content-Type-Options', 'nosniff')
-  const origin = c.req.header('Origin')
-  if ((origin && origin !== deps.config.appOrigin) || c.req.header('Sec-Fetch-Site') === 'cross-site'
-    || c.req.raw.headers.has('authorization')) throw new AuthError('FORBIDDEN', 403)
+  if (c.req.header('Sec-Fetch-Site') === 'cross-site' || c.req.raw.headers.has('authorization')) {
+    throw new AuthError('FORBIDDEN', 403)
+  }
   const actor = await resolveWebActor(c, deps)
   if (c.req.method === 'POST' && c.req.raw.body &&
     c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {

@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { DomainEventSchema } from '@glim/contracts'
-import { buildReadableAssetsWhere } from '@glim/core/policy'
-import { assets, domainEvents as events } from '@glim/db'
+import { buildReadableAssetsWhere, policyService } from '@glim/core/policy'
+import { assets, domainEvents as events, techniques } from '@glim/db'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { stream } from 'hono/streaming'
 import { z } from 'zod'
@@ -9,7 +9,7 @@ import type { ApiApp, ApiDeps } from '../app.js'
 import { resolveWebActor } from '../auth/middleware.js'
 import { discoveryRequest } from './taxonomy.js'
 
-const assetTypes = new Set(['ASSET_CHANGED', 'ASSET_ARCHIVED', 'ANNOTATIONS_CHANGED'])
+const assetTypes = new Set(['ASSET_CHANGED', 'ASSET_ARCHIVED', 'ANNOTATIONS_CHANGED', 'CITATION_RECORDED'])
 const heartbeat = 25_000
 const batch = 100
 
@@ -44,15 +44,29 @@ export function registerEventRoutes(app: ApiApp, deps: ApiDeps) {
             const ids = rows.flatMap(row => assetTypes.has(row.type) && row.resourceId ? [row.resourceId] : [])
             const readable = new Set(ids.length ? (await db.select({ id: assets.id }).from(assets)
               .where(and(buildReadableAssetsWhere(actor), inArray(assets.id, ids)))).map(row => row.id) : [])
+            const techniqueIds = rows.flatMap(row =>
+              row.type === 'TAXONOMY_CHANGED' && row.resourceId ? [row.resourceId] : [])
+            const changed = techniqueIds.length ? await db.select({
+              id: techniques.id, status: techniques.status, proposedBy: techniques.proposedBy,
+            }).from(techniques).where(inArray(techniques.id, techniqueIds)) : []
+            const curator = policyService.canManageTaxonomy(actor)
+            const visibleTechniques = new Set(changed.filter(t =>
+              t.status === 'ACTIVE' || curator || t.proposedBy === actor.userId).map(t => t.id))
+            const admin = policyService.canManageAdmin(actor)
             for (const { id, time, type, resourceId, occurredAt } of rows) {
               if (stop.signal.aborted) return
+              // Suppressed changes advance the poll cursor without writing even an empty frame.
+              cursor = { time, id }
+              if (assetTypes.has(type) && (!resourceId || !readable.has(resourceId))) continue
+              if (type === 'TAXONOMY_CHANGED' && (!resourceId || !visibleTechniques.has(resourceId))) continue
+              if (type === 'SETTINGS_CHANGED' && !admin) continue
+              if ((type === 'USER_CHANGED' || type === 'GRANT_REVOKED' || type === 'SESSION_REVOKED') &&
+                !admin && resourceId !== actor.userId) continue
               const hint = DomainEventSchema.parse({
                 id, type, occurredAt: occurredAt.toISOString(),
-                resourceId: type === 'TAXONOMY_CHANGED' || (assetTypes.has(type) && resourceId && readable.has(resourceId))
-                  ? resourceId : null,
+                resourceId: type === 'TAXONOMY_CHANGED' || assetTypes.has(type) ? resourceId : null,
               })
               await output.write(`id: ${id}\ndata: ${JSON.stringify(hint)}\n\n`)
-              cursor = { time, id }
             }
             if (Date.now() >= nextPing) {
               await output.write(': ping\n\n')

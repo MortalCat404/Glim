@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { Readable } from 'node:stream'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { DOMAIN_MEDIA_APPLICABILITY, type MediaType } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
 import {
-  annotations, assets, domainEvents, domains, spaces, techniques, type GlimDbOrTx,
+  annotations, assets, domainEvents, domains, spaces, techniques, type GlimDbOrTx, type GlimTx,
 } from '@glim/db'
 import { generateText, Output } from 'ai'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
@@ -35,8 +39,52 @@ function suggestionSchema(ids: string[]) {
     : value.startMs !== null && value.endMs !== null && value.endMs > value.startMs)
 }
 
+type DispatchWithLock = (send: (signal: AbortSignal) => Promise<void>) => Promise<void>
 // Cloud traffic must use the worker's DNS-pinned transport. No generic fetch fallback.
-export type CloudPost = (request: Request, beforeSend: () => Promise<void>) => Promise<Response>
+export type CloudPost = (request: Request, dispatchWithLock: DispatchWithLock) => Promise<Response>
+
+// Wait for the complete upload to reach the socket under the lock. The independent
+// response promise can settle before or after finish, including an early rejection.
+export async function dispatchAiPost(dispatchWithLock: DispatchWithLock, body: Buffer,
+  open: (signal: AbortSignal) => ClientRequest) {
+  let dispatched!: Promise<void>
+  const response = new Promise<IncomingMessage>((resolve, reject) => {
+    dispatched = dispatchWithLock(async signal => {
+      const req = open(signal)
+      req.once('response', resolve).on('error', reject)
+      const flushed = once(req, 'finish')
+      req.end(body)
+      await flushed
+    })
+  })
+  const [, message] = await Promise.all([dispatched, response])
+  if (message.statusCode !== 200) {
+    message.destroy()
+    throw new Error('AI_PROVIDER_ERROR')
+  }
+  return message
+}
+
+const selfHostedPost: CloudPost = async (request, dispatchWithLock) => {
+  const url = new URL(request.url)
+  const send = url.protocol === 'https:' ? httpsRequest : httpRequest
+  const body = Buffer.from(await request.arrayBuffer())
+  const response = await dispatchAiPost(dispatchWithLock, body, lockSignal => {
+    const signal = AbortSignal.any([request.signal, lockSignal])
+    signal.throwIfAborted()
+    return send(url, { method: 'POST', agent: false, signal, headers: Object.fromEntries(request.headers) })
+  })
+  return new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>,
+    { headers: { 'content-type': 'application/json' } })
+}
+
+async function lockAiInputs(tx: GlimTx, assetId: string, mode: 'share' | 'update') {
+  const [locked] = await tx.select({ spaceId: assets.spaceId }).from(assets)
+    .where(eq(assets.id, assetId)).for(mode)
+  if (locked?.spaceId) await tx.select({ id: spaces.id }).from(spaces).where(eq(spaces.id, locked.spaceId)).for('share')
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext('glim.ai.settings'))`)
+}
+
 interface Generation {
   catalog: Catalog
   image: Buffer
@@ -51,7 +99,7 @@ export interface TaggingOptions {
   cloudPost?: CloudPost
 }
 
-async function generate(input: Generation, config: Runtime, beforeSend: () => Promise<void>,
+async function generate(input: Generation, config: Runtime, dispatchWithLock: DispatchWithLock,
   cloudPost?: CloudPost) {
   if (!config.endpoint || !config.model) throw new Error('AI_PROVIDER_ERROR')
   const provider = createOpenAICompatible({
@@ -59,10 +107,9 @@ async function generate(input: Generation, config: Runtime, beforeSend: () => Pr
     ...(config.apiKey ? { apiKey: config.apiKey } : {}),
     fetch: async (url, init) => {
       const request = new Request(url, { ...init, redirect: 'error' })
-      if (config.mode === 'CLOUD_API' && cloudPost) return cloudPost(request, beforeSend)
-      if (config.mode !== 'SELF_HOSTED') throw new Error('AI_PROVIDER_ERROR')
-      await beforeSend()
-      return fetch(request)
+      if (config.mode === 'CLOUD_API' && cloudPost) return cloudPost(request, dispatchWithLock)
+      if (config.mode === 'SELF_HOSTED') return selfHostedPost(request, dispatchWithLock)
+      throw new Error('AI_PROVIDER_ERROR')
     },
   })
   const result = await generateText({
@@ -111,19 +158,35 @@ export async function runAssetAiTagging(db: GlimDbOrTx, assetId: string, version
 
     // 3. Check before handing off bytes and again at socket dispatch after SDK
     // serialization and DNS. Remember denials even if the SDK wraps our error.
-    const beforeSend = async () => {
-      const current = await getAiRuntimeConfig(db, options.masterKey)
-      const decision = await assertAssetAiEligible(db, assetId, version)
+    const beforeSend = async (reader: GlimDbOrTx) => {
+      const current = await getAiRuntimeConfig(reader, options.masterKey)
+      const decision = await assertAssetAiEligible(reader, assetId, version)
       if (!decision.eligible) denied = decision.reason
       else if (current.mode !== config.mode || current.endpoint !== config.endpoint ||
         current.apiKey !== config.apiKey || current.model !== config.model ||
         current.maxFrames < config.maxFrames) denied = 'ASSET_NOT_ELIGIBLE'
       if (denied) throw new Error(denied)
     }
-    await beforeSend()
+    await beforeSend(db)
+    const dispatchWithLock: DispatchWithLock = send => db.transaction(async tx => {
+      await tx.execute(sql`set local statement_timeout = '5s'`)
+      await lockAiInputs(tx, assetId, 'share')
+      await beforeSend(tx)
+      // Abort a stalled connection/upload before releasing locks. Do not time
+      // out a slow inference once the socket has accepted the whole request.
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 5_000)
+      try {
+        const { signal } = controller
+        const aborted = once(signal, 'abort').then(() => signal.throwIfAborted())
+        await Promise.race([send(signal), aborted])
+      } finally {
+        clearTimeout(timer)
+      }
+    })
     const input = { image, catalog, schema, durationMs: claim.asset.durationMs }
     output = options.generateFn ? await options.generateFn(input) :
-      await generate(input, config, beforeSend, options.cloudPost)
+      await generate(input, config, dispatchWithLock, options.cloudPost)
   } catch {
     if (denied) return skip(db, denied)
     // SDK errors can contain request bodies and credentials. Never propagate them to pg-boss.
@@ -133,10 +196,7 @@ export async function runAssetAiTagging(db: GlimDbOrTx, assetId: string, version
 
   // 4. Serialize against actor edits, embargo changes and settings updates.
   return db.transaction(async tx => {
-    const [locked] = await tx.select({ spaceId: assets.spaceId }).from(assets)
-      .where(eq(assets.id, assetId)).for('update')
-    if (locked?.spaceId) await tx.select({ id: spaces.id }).from(spaces).where(eq(spaces.id, locked.spaceId)).for('share')
-    await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext('glim.ai.settings'))`)
+    await lockAiInputs(tx, assetId, 'update')
     const decision = await assertAssetAiEligible(tx, assetId, version)
     if (!decision.eligible) return skip(tx, decision.reason)
     const { minConfidence } = await getAiEngineSettings(tx)

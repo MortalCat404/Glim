@@ -142,6 +142,19 @@ describe('outbound fetch', () => {
     }) as unknown as IncomingMessage
   }
 
+  it('accepts public addresses without letting mapped IPv6 through the IPv4 allow path', async () => {
+    for (const ip of ['93.184.216.34', '1.1.1.1', '8.8.8.8', '2606:4700:4700::1111']) {
+      expect(isBlockedAddress(ip), ip).toBe(false)
+      const pinned = { address: ip, family: ip.includes(':') ? 6 : 4 }
+      await expect(validateExternalUrl('https://example.org', async () => [pinned])).resolves.toMatchObject({ pinned })
+    }
+    for (const ip of ['127.0.0.1', '10.0.0.1', '169.254.169.254', '172.16.0.1', '192.168.1.1',
+      '::1', '::ffff:127.0.0.1', '::ffff:169.254.169.254', '::ffff:93.184.216.34', 'fc00::1', 'fe80::1',
+      '192.0.2.1', '198.51.100.1', '203.0.113.1', '100::1', '2001:db8::1', 'not-an-ip']) {
+      expect(isBlockedAddress(ip), ip).toBe(true)
+    }
+  })
+
   it('blocks every local range, IPv4 aliases, mixed DNS replies, credentials and non-HTTP schemes', async () => {
     for (const ip of ['127.0.0.1', '10.0.0.3', '172.31.0.1', '192.168.1.2', '0.1.2.3', '169.254.169.254',
       '100.64.0.1', '224.0.0.1', '::1', '::', 'fd00::1', 'fe80::1', 'ff02::1', '::ffff:8.8.8.8', '::ffff:7f00:1']) {

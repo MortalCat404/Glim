@@ -4,7 +4,7 @@ import {
   and, arrayOverlaps, count, countDistinct, desc, eq, exists, inArray, isNull, ne, not, or, sql, type SQL,
 } from 'drizzle-orm'
 import {
-  catalogWhere, galleryFields, pageBounds, publicTechnique, searchTechniques, searchTerm, techniqueMatch,
+  catalogWhere, galleryFields, pageBounds, publicTechnique, searchTechniques, searchTerm,
 } from '../taxonomy/taxonomy-service.js'
 
 export type SearchAssetsParams = McpSearchAssetsInput & {
@@ -21,40 +21,53 @@ const cards = {
 }
 const newest = [desc(assets.createdAt), assets.id]
 const featured = [desc(assets.isFeatured), sql`${assets.featuredRank} asc nulls last`]
+const escapeLike = (term: string) => term.replace(/[\\%_]/g, '\\$&')
 
-function annotated(db: GlimDbOrTx, condition?: SQL) {
-  return exists(db.select({ id: annotations.id }).from(annotations)
+function annotated(db: GlimDbOrTx, condition?: SQL, joinDomains = false) {
+  const base = db.select({ id: annotations.id }).from(annotations)
     .innerJoin(techniques, eq(annotations.techniqueId, techniques.id))
-    .innerJoin(domains, eq(techniques.domainId, domains.id))
-    .where(and(eq(annotations.assetId, assets.id), isNull(annotations.rejectedAt),
-      eq(techniques.status, 'ACTIVE'), condition)))
+  const query = joinDomains ? base.innerJoin(domains, eq(techniques.domainId, domains.id)) : base
+  return exists(query.where(and(eq(annotations.assetId, assets.id), isNull(annotations.rejectedAt),
+    eq(techniques.status, 'ACTIVE'), condition)))
 }
 
 export async function searchAssets(db: GlimDbOrTx, actor: ActorContext, params: SearchAssetsParams = {}) {
   const readable = catalogWhere(actor, new Date())
   const { offset, limit } = pageBounds(params)
   const { term, ts } = searchTerm(params.query ?? '')
-  const matchedTechniques = term ? (await searchTechniques(db, { query: term, limit: 12 })).items : []
-  const body = sql`lower(concat_ws(' ', ${assets.code}, ${assets.title}, ${assets.whySaved}, ${assets.sourceDomain},
-    array_to_string(${assets.useTags}, ' '), array_to_string(${assets.styleTags}, ' '), ${assets.searchTokens}))`
+  const allMatchedTechniques = term ? (await searchTechniques(db, { query: term, limit: 100 })).items : []
+  const matchedTechniques = allMatchedTechniques.slice(0, 12)
+  const matchedTechniqueIds = allMatchedTechniques.map(t => t.id)
+  const hasTrigrams = term.replace(/\s+/g, '').length >= 3
+  const likePattern = hasTrigrams ? `%${escapeLike(term)}%` : null
+  const unindexedBody = sql`lower(concat_ws(' ', u.code, u.title, u.why_saved, u.source_domain,
+    array_to_string(u.use_tags, ' '), array_to_string(u.style_tags, ' ')))`
+  // Keep each branch indexable on the outer assets table (BitmapOr). The two
+  // uncorrelated arrays are evaluated once, including the fallback for unindexed rows.
   const match = term ? or(
-    sql`strpos(${body}, ${term}) > 0`,
     ts ? sql`${assets.searchVector} @@ ${ts}` : undefined,
-    sql`similarity(${assets.searchTokens}, ${term}) > 0.2`,
-    annotated(db, techniqueMatch(term).matches),
+    likePattern ? sql`${assets.searchTokens} like ${likePattern} escape '\\'` : undefined,
+    /^a-\d+$/i.test(term) ? eq(assets.code, term.toUpperCase()) : undefined,
+    matchedTechniqueIds.length ? sql`${assets.id} = any(array(select a.asset_id from annotations a
+      where a.rejected_at is null and a.technique_id = any(array[${sql.join(
+        matchedTechniqueIds.map(id => sql`${id}::uuid`), sql`, `,
+      )}])))` : undefined,
+    sql`${assets.id} = any(array(select u.id from assets u
+      where u.search_vector is null and strpos(${unindexedBody}, ${term}) > 0))`,
   ) : undefined
   const filters = and(
     readable, match,
     params.mediaType && eq(assets.mediaType, params.mediaType),
     params.licenseType && eq(assets.licenseType, params.licenseType),
-    params.domains?.length ? annotated(db, inArray(domains.slug, params.domains)) : undefined,
+    params.domains?.length ? annotated(db, inArray(domains.slug, params.domains), true) : undefined,
     params.techniqueIds?.length ? annotated(db, inArray(annotations.techniqueId, params.techniqueIds)) : undefined,
     params.excludeTechniqueIds?.length
       ? not(annotated(db, inArray(annotations.techniqueId, params.excludeTechniqueIds))) : undefined,
     params.useTags?.length ? arrayOverlaps(assets.useTags, params.useTags) : undefined,
     params.styleTags?.length ? arrayOverlaps(assets.styleTags, params.styleTags) : undefined,
   )
-  const rank = ts ? sql`coalesce(ts_rank_cd(${assets.searchVector}, ${ts}), 0)` : sql`0::real`
+  const rank = ts ? sql`case when ${assets.searchVector} @@ ${ts}
+    then coalesce(ts_rank_cd(${assets.searchVector}, ${ts}), 0) else 0::real end` : sql`0::real`
   const quality = [desc(annotated(db, eq(annotations.state, 'CONFIRMED'))),
     desc(assets.completeness), desc(assets.citationCount), desc(rank)]
   const order = params.sort === 'newest' ? newest : params.sort === 'citations'

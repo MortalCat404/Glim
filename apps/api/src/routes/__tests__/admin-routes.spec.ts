@@ -6,13 +6,14 @@ import {
 } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
 import {
-  agentGrants, annotations, assets, auditLogs, createDb, domainEvents, domains, spaces, systemSettings, techniques, type GlimDb,
+  agentGrants, annotations, assets, auditLogs, createDb, domainEvents, domains, spaces, systemSettings, techniques, users,
+  type GlimDb,
 } from '@glim/db'
 import { eq } from 'drizzle-orm'
 import type { PgBoss } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { createApp, type ApiApp } from '../../app.js'
+import { createApp, type ApiApp, type ApiDeps } from '../../app.js'
 import { newToken } from '../../auth/common.js'
 import * as middleware from '../../auth/middleware.js'
 import { bootstrapAdmin } from '../../cli/bootstrap-admin.js'
@@ -45,6 +46,80 @@ describe('admin route boundaries', () => {
       expect(response.status, tail).toBe(403)
       expect(await response.json()).toMatchObject({ code: 'INSUFFICIENT_ROLE' })
     }
+  })
+
+  function lockedDb(caller: Pick<WebActorContext, 'role' | 'status'> | undefined) {
+    const rows = caller ? [{ ...caller, id: member.userId }] : []
+    const lock = vi.fn(() => rows)
+    const query = { from: () => query, where: () => query, orderBy: () => query, for: lock }
+    const write = vi.fn()
+    const db = {
+      transaction: (fn: (tx: unknown) => unknown) => fn(db), execute: async () => [],
+      select: () => ({ from: (table: unknown) => table === users ? query : { where: () => [] } }),
+      insert: write, update: write, delete: write,
+    } as unknown as GlimDb
+    return { db, lock, write }
+  }
+
+  it.each([
+    [{ role: 'ADMIN', status: 'DISABLED' }, 403, 'FORBIDDEN'],
+    [{ role: 'MEMBER', status: 'ACTIVE' }, 403, 'FORBIDDEN'],
+    [undefined, 401, 'UNAUTHORIZED'],
+  ] as const)('rejects a stale admin identity after locking the current caller (%j)', async (caller, status, code) => {
+    vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue({ ...member, role: 'ADMIN' })
+    const { db, lock, write } = lockedDb(caller)
+    const app = createApp({ db, auth: {} as ApiDeps['auth'], config, registerRoutes: registerBusinessRoutes })
+    for (const [method, path, input] of [
+      ['POST', 'invites', { role: 'MEMBER' }],
+      ['POST', 'invites/' + randomUUID() + '/revoke', {}],
+      ['POST', 'users/target/password-reset', {}],
+      ['POST', 'users/target/disable', {}],
+      ['POST', 'users/target/enable', {}],
+      ['PATCH', 'users/target/role', { role: 'ADMIN' }],
+      ['POST', 'ai/backfill', {}],
+      ['PUT', 'ai', { mode: 'DISABLED' }],
+    ] as const) {
+      const response = await makeRequest(app, 'session=test', 'admin/' + path, method, input)
+      expect(response.status, path).toBe(status)
+      expect(await response.json()).toMatchObject({ code })
+      expect(lock).toHaveBeenCalledWith('update')
+      lock.mockClear()
+    }
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('keeps the last active admin and never substitutes the auth secret for a missing encryption key', async () => {
+    const admin = { ...member, role: 'ADMIN' } as const
+    vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue(admin)
+    const { db, write } = lockedDb(admin)
+    const app = createApp({ db, auth: {} as ApiDeps['auth'], config: { ...config, masterEncryptionKey: undefined },
+      registerRoutes: registerBusinessRoutes })
+    for (const [path, method, input] of [
+      ['users/member/disable', 'POST', {}], ['users/member/role', 'PATCH', { role: 'CURATOR' }],
+    ] as const) {
+      const response = await makeRequest(app, 'session=test', 'admin/' + path, method, input)
+      expect(response.status).toBe(409)
+      expect(await response.json()).toMatchObject({ code: 'CONFLICT' })
+    }
+    const response = await makeRequest(app, 'session=test', 'admin/ai', 'PUT', {
+      mode: 'SELF_HOSTED', endpoint: 'http://localhost:11434/v1', apiKey: newToken(),
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('keeps the internal MCP denial reason out of the user activity feed', async () => {
+    vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue(member)
+    const log = { id: randomUUID(), createdAt: new Date(), actorType: 'mcp', actorUserId: member.userId,
+      action: 'MCP_TOOL_CALL', outcome: 'DENIED', tool: 'record_citation', requestId: randomUUID(),
+      errorCode: 'CONFIDENTIAL_BLOCKED', details: { publicCode: 'NOT_FOUND' } }
+    const query = { from: () => query, where: () => query, orderBy: () => query, limit: () => [log] }
+    const db = { select: () => query } as unknown as GlimDb
+    const app = createApp({ db, config, registerRoutes: registerAdminRoutes })
+    const response = await makeRequest(app, 'session=test', 'agents/activity')
+    expect(await response.json()).toEqual({ items: [{ ...log, createdAt: log.createdAt.toISOString(),
+      errorCode: 'NOT_FOUND', details: undefined }] })
   })
 
   it('uses safe empty-instance defaults and rejects cross-origin requests and invalid pagination', async () => {
@@ -113,6 +188,9 @@ describe.skipIf(!process.env.DATABASE_URL)('admin and self-service routes with P
 
   it('guards the last admin, audits role changes, and exposes only safe user and grant DTOs', async () => {
     expect((await makeRequest(app, other.cookie, 'admin/users')).status).toBe(403)
+    const disable = await request('users/' + admin.id + '/disable', 'POST')
+    expect(disable.status).toBe(409)
+    expect(await disable.json()).toMatchObject({ code: 'CONFLICT' })
     const denied = await request('users/' + admin.id + '/role', 'PATCH', { role: 'MEMBER' })
     expect(denied.status).toBe(409)
     expect(await denied.json()).toMatchObject({ code: 'CONFLICT' })
@@ -139,7 +217,7 @@ describe.skipIf(!process.env.DATABASE_URL)('admin and self-service routes with P
     const dto = AiEngineSettingsDtoSchema.parse(await updated.json())
     expect(dto.hasApiKey).toBe(true)
     const [stored] = await db.select().from(systemSettings).where(eq(systemSettings.key, 'AI_ENGINE_API_KEY'))
-    expect(stored?.value).toBeNull()
+    expect(stored?.value).toEqual({ endpoint: 'http://localhost:11434/v1' })
     expect(stored?.encryptedSecret).toMatch(/^v1:/)
     expect(await (await request('ai')).json()).toEqual(dto)
     const instance = await makeRequest(app, other.cookie, 'settings/instance')
@@ -210,10 +288,55 @@ describe.skipIf(!process.env.DATABASE_URL)('admin and self-service routes with P
     expect([first.items[0]?.id, second.items[0]?.id]).toEqual(items.map(row => row.id))
   })
 
+  it.each(['demoted', 'disabled'])('rechecks all writes when the admin is %s after session resolution', async state => {
+    const resolveActor = middleware.resolveWebActor
+    const requests = [
+      ['POST', 'invites', { role: 'MEMBER' }], ['POST', 'users/' + other.id + '/password-reset', {}],
+      ['POST', 'users/' + other.id + '/disable', {}], ['PATCH', 'users/' + other.id + '/role', { role: 'MEMBER' }],
+      ['POST', 'ai/backfill', {}], ['PUT', 'ai', { mode: 'DISABLED' }],
+    ] as const
+    let resume!: () => void
+    const paused = new Promise<void>(resolve => { resume = resolve })
+    let arrived = 0
+    const resolve = vi.spyOn(middleware, 'resolveWebActor').mockImplementation(async (c, deps) => {
+      const actor = await resolveActor(c, deps)
+      arrived++
+      await paused
+      return actor
+    })
+    const pending = Promise.all(requests.map(([method, path, body]) => request(path, method, body)))
+    try {
+      await vi.waitFor(() => expect(arrived).toBe(requests.length), { timeout: 5000 })
+      await db.update(users).set(state === 'demoted' ? { role: 'MEMBER' } :
+        { status: 'DISABLED', disabledAt: new Date() }).where(eq(users.id, admin.id))
+      const before = await db.select().from(auditLogs)
+      resume()
+      for (const response of await pending) {
+        expect(response.status).toBe(403)
+        expect(await response.json()).toMatchObject({ code: 'FORBIDDEN' })
+      }
+      expect(await db.select().from(auditLogs)).toHaveLength(before.length)
+    } finally {
+      resolve.mockRestore()
+      resume()
+      await db.update(users).set({ role: 'ADMIN', status: 'ACTIVE', disabledAt: null }).where(eq(users.id, admin.id))
+    }
+  })
+
   it('serializes competing demotions so one active admin remains', async () => {
     expect((await request('users/' + other.id + '/role', 'PATCH', { role: 'ADMIN' })).status).toBe(200)
     const results = await Promise.all([admin, other].map(user =>
       makeRequest(app, user.cookie, 'admin/users/' + user.id + '/role', 'PATCH', { role: 'MEMBER' })))
     expect(results.map(r => r.status).sort()).toEqual([200, 409])
+  })
+
+  it('permits cold-start recovery with only disabled admins', async () => {
+    await db.update(users).set({ status: 'DISABLED', disabledAt: new Date() }).where(eq(users.role, 'ADMIN'))
+    const address = randomUUID() + '@example.org'
+    const link = await bootstrapAdmin(db, config.appOrigin, address)
+    const recovered = await accept(link, address)
+    expect((await makeRequest(app, recovered.cookie, 'admin/users')).status).toBe(200)
+    await expect(bootstrapAdmin(db, config.appOrigin, randomUUID() + '@example.org'))
+      .rejects.toMatchObject({ code: 'CONFLICT' })
   })
 })

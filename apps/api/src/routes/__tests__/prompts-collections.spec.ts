@@ -45,11 +45,12 @@ describe('reference HTTP boundaries', () => {
       completeness: 80, isFeatured: false, citationCount: 0, createdAt: now, updatedAt: now,
     } as const
     const hidden = { ...asset, spaceType: 'PERSONAL_DRAFT', ownerId: 'another' }
-    let visible = true
+    const confidential = { ...asset, licenseType: 'CONFIDENTIAL' as const }
+    let current: typeof asset | typeof hidden | typeof confidential = asset
     const base = { from: () => base, leftJoin: () => base, where: () => base,
-      for: () => [{ asset: visible ? asset : hidden, embargo: null }] }
+      for: () => [{ asset: current, embargo: null }] }
     const joined = { from: () => joined, innerJoin: () => joined, where: () => joined, orderBy: () => [] }
-    const target = { from: () => target, leftJoin: () => target, where: () => [{ ...asset, embargo: null }] }
+    const target = { from: () => target, leftJoin: () => target, where: () => [{ ...current, embargo: null }] }
     const history = { from: () => history, leftJoin: () => history, where: () => history,
       orderBy: () => history, limit: () => [] }
     const db = { transaction: (fn: (tx: unknown) => unknown) => {
@@ -71,7 +72,14 @@ describe('reference HTTP boundaries', () => {
     const detail = await (await request(app, path, '')).json()
     expect(detail).toMatchObject({ kind: 'asset', markdownSpec: text })
     expect(JSON.stringify(detail)).not.toContain('private-')
-    visible = false
+    current = confidential
+    expect(await (await request(app, path, '')).json()).toMatchObject({
+      kind: 'asset', markdownSpec: null, capabilities: { canView: true, canExportPrompt: false },
+    })
+    const blocked = await request(app, path + '.md', '')
+    expect(blocked.status).toBe(403)
+    expect(await blocked.json()).toMatchObject({ code: 'CONFIDENTIAL_BLOCKED' })
+    current = hidden
     expect((await request(app, path + '.md', '')).status).toBe(404)
   })
   it('dispatches both suffixes through Hono with exactly five archived fields', async () => {
@@ -238,7 +246,14 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     expect(await (await api('citations', bearer, agent)).json()).toMatchObject({ grantId, userId })
     expect(await (await api(assetPath(fast) + '/citations', member)).json()).toMatchObject([{ grantId, userId }])
     expect((await api('citations', member, agent)).status).toBe(403)
-    expect((await api('citations', bearer, { ...agent, assetId: confidential })).status).toBe(403)
+    for (const assetId of [confidential, old, draft, project, randomUUID()]) {
+      const missing = await api('citations', bearer, { ...agent, assetId })
+      expect(missing.status).toBe(404)
+      expect(await missing.json()).toMatchObject({ code: 'NOT_FOUND' })
+    }
+    const blocked = await api('citations', member, { ...input, assetId: confidential })
+    expect(blocked.status).toBe(403)
+    expect(await blocked.json()).toMatchObject({ code: 'CONFIDENTIAL_BLOCKED' })
   })
 
   it('requires confirmation and a reason, keeps only authorized tombstones, never redirects', async () => {

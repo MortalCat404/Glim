@@ -65,6 +65,7 @@ try {
     const url = route.request().url()
     if (url === app + '/') return route.fulfill({
       contentType: 'text/html',
+      headers: { 'Content-Security-Policy': `frame-src ${runner}; object-src 'none'; base-uri 'self'` },
       body: '<!doctype html><style>.card{height:260px}body{height:300vh}</style><div id="host"></div><script src="/host.js"></script>',
     })
     if (url === app + '/host.js') return route.fulfill({ contentType: 'text/javascript', body: chunk.code })
@@ -119,6 +120,21 @@ try {
   `))
   await page.waitForFunction(() => ['connect-src', 'img-src'].every(directive =>
     window.events.some(event => event.type === 'csp-violation' && event.violatedDirective === directive)))
+  // A frame navigating itself is governed by the parent document's frame-src.
+  // Require the browser's enforcement event before checking intercepted requests.
+  await page.evaluate(() => {
+    document.addEventListener('securitypolicyviolation', event => {
+      if (event.isTrusted && event.disposition === 'enforce' && event.effectiveDirective === 'frame-src'
+        && /^https:\/\/exfil\.invalid(?:\/|$)/.test(event.blockedURI)) window.navigationBlocked = true
+    })
+    window.show(`
+      window.location.href = 'https://exfil.invalid/leak'
+      export default () => null
+    `)
+  })
+  await page.waitForFunction(() => window.navigationBlocked === true)
+  assert.deepEqual(unexpected, [], 'frame navigation must be blocked before network interception')
+  console.log('Verified parent frame-src blocked sandbox navigation before any outbound request.')
   await page.evaluate(code => window.show(code), code)
   await cards.nth(1).hover()
   await stage.locator('#demo').waitFor()

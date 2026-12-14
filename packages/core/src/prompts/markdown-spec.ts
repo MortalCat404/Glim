@@ -21,9 +21,10 @@ export function specUrl(origin: string, id: string) {
   return `${origin ? new URL(origin).origin : ''}/api/v1/assets/${encodeURIComponent(id)}.md`
 }
 
-export function publicSource(value: string): string | null {
+export function publicSource(raw: string | null | undefined): string | null {
+  if (!raw) return null
   try {
-    const url = new URL(value)
+    const url = new URL(raw)
     if (!['https:', 'http:'].includes(url.protocol) ||
       /\/(?:invite|reset-password|tmp-uploads|assets\/(?:originals|derivatives))\//i.test(decodeURIComponent(url.pathname))) {
       return null

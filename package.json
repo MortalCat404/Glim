@@ -14,9 +14,13 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "test:authz": "vitest run tests/authz",
+    "test:security": "vitest run tests/security",
+    "test:ops": "vitest run deploy/ops/__tests__/ops.spec.ts",
     "db:generate": "pnpm --filter @glim/db db:generate",
     "db:migrate": "pnpm --filter @glim/db db:migrate",
     "db:rollback-check": "pnpm --filter @glim/db db:rollback-check",
+    "db:seed": "pnpm --filter @glim/db db:seed",
+    "bench:50k": "node scripts/bench-50k.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "clean": "turbo run clean"
   },

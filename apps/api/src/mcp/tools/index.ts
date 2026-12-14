@@ -1,6 +1,6 @@
 import {
-  AssetTombstoneDtoSchema, MCP_TOOL_SCHEMAS, MCP_TOOL_SCOPES, McpSearchAssetsOutputSchema,
-  McpToolNameSchema, type AssetTombstoneDto, type ErrorCode, type McpActorContext, type McpToolName,
+  MCP_TOOL_SCHEMAS, MCP_TOOL_SCOPES, McpSearchAssetsOutputSchema,
+  McpToolNameSchema, type ErrorCode, type McpActorContext, type McpToolName,
 } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
 import { getAssetDetailOrTombstone, recordCitation } from '@glim/core/collections'
@@ -51,8 +51,10 @@ type Call = {
   [K in McpToolName]: { name: K; input: z.output<typeof MCP_TOOL_SCHEMAS[K]['input']> }
 }[McpToolName]
 
-class Archived extends Error {
-  constructor(readonly tombstone: AssetTombstoneDto) { super('ASSET_ARCHIVED') }
+// Both callers use the permission-filtered MCP catalog. Released projects
+// have effective team visibility even though their stored space never changes.
+function catalogSummary(item: NonNullable<Awaited<ReturnType<typeof getTechniqueDetail>>['demoAsset']>) {
+  return summary.parse(item.spaceType === 'PROJECT_SPACE' ? { ...item, spaceType: 'TEAM_PUBLIC' } : item)
 }
 
 async function execute(db: GlimTx, actor: McpActorContext, call: Call, appOrigin: string, requestId: string) {
@@ -60,21 +62,17 @@ async function execute(db: GlimTx, actor: McpActorContext, call: Call, appOrigin
   switch (name) {
     case 'search_assets': {
       const { items, nextCursor } = await searchAssets(db, actor, input)
-      return { items: items.flatMap(item => {
-        const parsed = summary.safeParse(item)
-        return parsed.success ? [parsed.data] : []
-      }), nextCursor }
+      return { items: items.map(catalogSummary), nextCursor }
     }
     case 'get_asset': {
       const result = await getAssetDetailOrTombstone(db, actor, input.assetId, { appOrigin })
-      if (result.kind === 'tombstone') throw new Archived(AssetTombstoneDtoSchema.parse(result.tombstone))
-      if (result.kind === 'not_found') throw new ReferenceServiceError('NOT_FOUND')
+      if (result.kind !== 'asset' || result.markdownSpec === null) throw new ReferenceServiceError('NOT_FOUND')
       return { asset: result.asset, markdown: result.markdownSpec }
     }
     case 'search_techniques': return searchTechniques(db, input)
     case 'get_technique': {
       const result = await getTechniqueDetail(db, actor, input.techniqueId)
-      const demoAsset = summary.safeParse(result.demoAsset).data ?? null
+      const demoAsset = result.demoAsset ? catalogSummary(result.demoAsset) : null
       return {
         technique: { ...result.technique, demoAssetId: demoAsset?.id ?? null },
         relations: result.relations.map(({ target, ...relation }) => relation), demoAsset,
@@ -102,12 +100,8 @@ async function execute(db: GlimTx, actor: McpActorContext, call: Call, appOrigin
   }
 }
 
-function failure(code: ErrorCode, tombstone?: AssetTombstoneDto): CallToolResult {
-  return {
-    isError: true, content: [{ type: 'text', text: code },
-      ...(tombstone ? [{ type: 'text' as const, text: JSON.stringify(tombstone) }] : [])],
-    ...(tombstone && { structuredContent: { code, tombstone } }),
-  }
+function failure(code: ErrorCode): CallToolResult {
+  return { isError: true, content: [{ type: 'text', text: code }] }
 }
 
 export async function invokeTool(actor: McpActorContext, params: { name: string; arguments?: unknown },
@@ -117,9 +111,12 @@ export async function invokeTool(actor: McpActorContext, params: { name: string;
     actorType: 'mcp', actorUserId: actor.userId, grantId: actor.grantId, action: 'MCP_TOOL_CALL',
     ...(name.success && { tool: name.data }),
   } as const
-  async function reject(errorCode: ErrorCode, outcome: 'DENIED' | 'FAILED', tombstone?: AssetTombstoneDto) {
-    if (deps) await auditService.record(deps.db, { ...audit, requestId: deps.requestId, outcome, errorCode })
-    return failure(errorCode, tombstone)
+  async function reject(code: ErrorCode, outcome: 'DENIED' | 'FAILED', errorCode = code) {
+    if (deps) await auditService.record(deps.db, {
+      ...audit, requestId: deps.requestId, outcome, errorCode,
+      ...(code !== errorCode && { details: { publicCode: code } }),
+    })
+    return failure(code)
   }
   if (!name.success) return reject('NOT_FOUND', 'FAILED')
   const decision = policyService.canInvokeMcpTool(actor, name.data)
@@ -139,10 +136,10 @@ export async function invokeTool(actor: McpActorContext, params: { name: string;
       return { structuredContent: output, content: [{ type: 'text' as const, text: JSON.stringify(output) }] }
     })
   } catch (error) {
-    if (error instanceof Archived) return reject('ASSET_ARCHIVED', 'DENIED', error.tombstone)
     if (error instanceof IngestError || error instanceof TaxonomyError || error instanceof ReferenceServiceError) {
       const failed = ['VALIDATION_ERROR', 'CONFLICT', 'IDEMPOTENCY_CONFLICT', 'INTERNAL_ERROR'].includes(error.code)
-      return reject(error.code, failed ? 'FAILED' : 'DENIED')
+      return reject(error.code, failed ? 'FAILED' : 'DENIED',
+        error instanceof ReferenceServiceError ? error.auditCode : error.code)
     }
     return reject(error instanceof z.ZodError ? 'VALIDATION_ERROR' : 'INTERNAL_ERROR', 'FAILED')
   }

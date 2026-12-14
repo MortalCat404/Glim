@@ -14,14 +14,27 @@ it('validates destructive input, citation keys and pick sizes before querying', 
     await expect(archiveAsset(db, actor, assetId, input, 'request')).rejects.toThrow()
   }
   await expect(recordCitation(db, actor, { assetId, source: 'WEB_COPY' }, 'request')).rejects.toThrow()
-  await expect(recordCitation(db, actor, { assetId, source: 'MCP_AGENT', idempotencyKey: 'x' }, 'request'))
-    .rejects.toMatchObject({ code: 'FORBIDDEN' })
   for (const pick of ['', 'A-1,', Array(21).fill('A-1').join(',')]) {
     await expect(resolveSharePick(db, actor, { pick })).rejects.toThrow()
   }
   await expect(toggleFavorite(db, { ...actor, status: 'DISABLED' }, assetId)).rejects.toMatchObject({ code: 'FORBIDDEN' })
   expect(db.transaction).not.toHaveBeenCalled()
   expect(db.select).not.toHaveBeenCalled()
+})
+
+it('checks citation visibility before disclosing classification or validating provenance', async () => {
+  const target = { id: assetId, ownerId: 'another', status: 'ACTIVE', spaceType: 'PERSONAL_DRAFT',
+    spaceId: null, licenseType: 'CONFIDENTIAL', embargo: null }
+  const query = { from: () => query, leftJoin: () => query, where: () => query, for: () => [target] }
+  const db = { transaction: (fn: (tx: unknown) => unknown) => fn({ select: () => query }) } as unknown as GlimDb
+  const cite = (source: string) => recordCitation(db, actor, { assetId, source, idempotencyKey: 'x' }, 'request')
+  for (const source of ['MCP_AGENT', 'WEB_COPY']) {
+    await expect(cite(source)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  }
+  target.spaceType = 'TEAM_PUBLIC'
+  await expect(cite('WEB_COPY')).rejects.toMatchObject({ code: 'CONFIDENTIAL_BLOCKED' })
+  target.licenseType = 'INTERNAL_ORIGINAL'
+  await expect(cite('MCP_AGENT')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 })
 
 it('restores pick order and exposes no excluded code or reason', async () => {
@@ -33,7 +46,7 @@ it('restores pick order and exposes no excluded code or reason', async () => {
 
 it('does not double-count, re-emit or re-audit retries and cannot return a citation for another grant', async () => {
   const grantId = randomUUID()
-  const mcp = { ...actor, type: 'mcp' as const, grantId, scopes: ['glim:cite' as const],
+  const mcp = { ...actor, type: 'mcp' as const, grantId, scopes: ['glim:cite' as const, 'glim:read' as const],
     grantRevoked: false, grantExpiresAt: null, allowConfidentialRead: false }
   const stored = { id: randomUUID(), assetId, source: 'MCP_AGENT', target: null, collectionId: null,
     userId: actor.userId, grantId, idempotencyKey: 'test-key', createdAt: new Date() }
@@ -61,7 +74,9 @@ it('does not double-count, re-emit or re-audit retries and cannot return a citat
     expect(await recordCitation(db, mcp, body, 'two')).toEqual(first)
     await expect(recordCitation(db, { ...mcp, grantId: randomUUID() }, body, 'three'))
       .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' })
-    await expect(recordCitation(db, { ...mcp, scopes: [] }, body, 'four'))
+    await expect(recordCitation(db, { ...mcp, scopes: ['glim:cite'] }, body, 'no-read'))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(recordCitation(db, { ...mcp, scopes: ['glim:read'] }, body, 'four'))
       .rejects.toMatchObject({ code: 'INSUFFICIENT_SCOPE' })
     expect(update).toHaveBeenCalledExactlyOnceWith(assets)
     expect(event).toHaveBeenCalledExactlyOnceWith({ type: 'CITATION_RECORDED', resourceId: assetId })

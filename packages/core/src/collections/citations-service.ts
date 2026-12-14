@@ -5,7 +5,7 @@ import { assets, citations, collections, domainEvents, spaces, type GlimDbOrTx }
 import { and, desc, eq, or, sql } from 'drizzle-orm'
 import { auditService } from '../audit/index.js'
 import { policyService } from '../policy/index.js'
-import { ReferenceServiceError } from '../prompts/index.js'
+import { ReferenceServiceError, requireVisibleReference } from '../prompts/prompt-compiler.js'
 
 async function citationTarget(db: GlimDbOrTx, id: string, lock: boolean): Promise<AssetPolicyTarget> {
   const query = db.select({
@@ -25,10 +25,12 @@ function dto(row: typeof citations.$inferSelect): CitationDto {
 export async function recordCitation(db: GlimDbOrTx, actor: ActorContext, rawInput: unknown,
   requestId: string): Promise<CitationDto> {
   const input = RecordCitationRequestSchema.parse(rawInput)
-  if ((actor.type === 'mcp') !== (input.source === 'MCP_AGENT')) throw new ReferenceServiceError('FORBIDDEN')
   const grantId = actor.type === 'mcp' ? actor.grantId : null
   return db.transaction(async tx => {
     const asset = await citationTarget(tx, input.assetId, true)
+    requireVisibleReference(actor, asset)
+    if ((actor.type === 'mcp') !== (input.source === 'MCP_AGENT')) throw new ReferenceServiceError('FORBIDDEN')
+    if (asset.licenseType === 'CONFIDENTIAL') throw new ReferenceServiceError('CONFIDENTIAL_BLOCKED')
     const check = policyService.canCiteAsset(actor, asset)
     if (!check.allowed) throw new ReferenceServiceError(check.code === 'ASSET_ARCHIVED' ? 'NOT_FOUND' : check.code)
     if (input.collectionId) {
@@ -62,7 +64,7 @@ export async function recordCitation(db: GlimDbOrTx, actor: ActorContext, rawInp
 
 export async function listAssetCitations(db: GlimDbOrTx, actor: ActorContext, assetId: string): Promise<CitationDto[]> {
   const target = await citationTarget(db, CitationDtoSchema.shape.assetId.parse(assetId), false)
-  if (!policyService.evaluateAsset(actor, target).capabilities.canView) throw new ReferenceServiceError('NOT_FOUND')
+  requireVisibleReference(actor, target)
   const rows = await db.select({ citation: citations, visibleCollectionId: collections.id }).from(citations)
     .leftJoin(collections, and(eq(collections.id, citations.collectionId),
       or(eq(collections.ownerId, actor.userId), eq(collections.isShared, true))))

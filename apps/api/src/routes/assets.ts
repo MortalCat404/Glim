@@ -33,10 +33,6 @@ export function ingestHandler(deps: ApiDeps, action: Action): Handler<ApiEnv> {
   const limit = bodyLimit({ maxSize: 1024 * 1024, onError: () => { throw new AuthError('FILE_TOO_LARGE', 413) } })
   return async c => {
     c.header('Cache-Control', 'private, no-store')
-    const origin = c.req.header('Origin')
-    const write = !['GET', 'HEAD'].includes(c.req.method)
-    if ((write || origin !== undefined) && origin !== deps.config.appOrigin) throw new AuthError('FORBIDDEN', 403)
-    if (write && c.req.header('Sec-Fetch-Site') === 'cross-site') throw new AuthError('FORBIDDEN', 403)
     const actor = await resolveWebActor(c, deps)
     let input: unknown = {}
     if (c.req.raw.body) {

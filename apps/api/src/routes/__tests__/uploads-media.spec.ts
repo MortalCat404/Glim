@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { CompleteUploadResponseSchema, InitUploadResponseSchema, UserDtoSchema, type InitUploadResponse } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
 import { agentGrants, assets, assetVersions, auditLogs, createDb, oauthAccessTokens, oauthClients,
-  uploadSessions, users, type GlimDb } from '@glim/db'
+  spaceMembers, spaces, uploadSessions, users, type GlimDb } from '@glim/db'
 import { createMediaQueues, derivativeKey, enqueueMediaJob, LocalStorageDriver, MEDIA_BASIC_QUEUE,
   MEDIA_ENHANCE_QUEUE, readManifest, type MediaJobPayload } from '@glim/storage'
 import { eq, sql, type SQL } from 'drizzle-orm'
@@ -125,7 +125,7 @@ describe('gateway without PostgreSQL', () => {
         controller.enqueue(png)
         controller.close()
       } })
-      const options = { method: 'PUT', body: chunks, duplex: 'half' as const }
+      const options = { method: 'PUT', headers: { origin: config.appOrigin }, body: chunks, duplex: 'half' as const }
       const request = new Request(config.appOrigin + signed.uploadUrl, options)
       const response = await app.request(request)
       expect(response.status).toBe(413)
@@ -244,7 +244,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
     return InitUploadResponseSchema.parse(await response.json())
   }
   const put = (p: InitUploadResponse, bytes = png, owner = cookie) => app.request(p.uploadUrl, {
-    method: 'PUT', body: new Uint8Array(bytes), headers: { ...p.headers, cookie: owner },
+    method: 'PUT', body: new Uint8Array(bytes), headers: { ...p.headers, cookie: owner, origin: config.appOrigin },
   })
   async function create(bytes = png, fields = {}, metadata = {}, owner = cookie) {
     const p = await init({ ...fields, sizeBytes: bytes.length }, owner)
@@ -308,7 +308,8 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
     const results = await Promise.all([complete(), complete()])
     expect(results.filter(r => r.status === 201)).toHaveLength(1)
     const { asset } = CompleteUploadResponseSchema.parse(await results.find(r => r.status === 201)!.json())
-    expect(asset).toMatchObject({ processState: 'PENDING', sha256: sha256(png), title: 'Test' })
+    expect(asset).toMatchObject({ processState: 'PENDING', sha256: sha256(png), title: 'Test',
+      spaceType: 'PERSONAL_DRAFT', licenseType: 'INTERNAL_ORIGINAL' })
     const [session] = await db.select().from(uploadSessions).where(eq(uploadSessions.id, p.sessionId))
     expect(session).toMatchObject({ status: 'COMPLETED', assetId: asset.id, actualSizeBytes: png.length, detectedMimeType: 'image/png' })
     expect(await storage.headObject(session!.tmpStorageKey)).toBeNull()
@@ -321,7 +322,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
   })
 
   it('serves ranges, HEAD, 304 and accelerated paths only after fresh Web/MCP authorization', async () => {
-    const { asset } = await create()
+    const { asset } = await create(png, {}, { spaceType: 'TEAM_PUBLIC' })
     await run(asset.id)
     const path = media(asset.id)
     const get = await app.request(path, { headers: { cookie } })
@@ -357,10 +358,12 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
     await db.insert(oauthAccessTokens).values({ clientId, id: randomUUID(), userId: ownerId, token: hashToken(token),
       issuer: config.appOrigin, resources: [config.appOrigin + '/mcp'], grantId: grant!.id, scopes: ['glim:read'],
       expiresAt: new Date(Date.now() + 60_000) })
-    const mcp = { ...headers, Authorization: 'Bearer ' + token }
+    const mcp = { 'If-None-Match': etag, Authorization: 'Bearer ' + token }
     expect((await app.request(path, { headers: mcp })).status).toBe(304)
     await db.update(assets).set({ licenseType: 'CONFIDENTIAL' }).where(eq(assets.id, asset.id))
-    expect((await app.request(path, { headers: mcp })).status).toBe(403)
+    const missing = await app.request(path, { headers: mcp })
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({ code: 'NOT_FOUND' })
     const confidential = await app.request(path, { headers })
     expect(confidential.status).toBe(200)
     expect(confidential.headers.get('Cache-Control')).toBe('private, no-store')
@@ -397,7 +400,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
   })
 
   it('preserves the original and provenance on failure, and retries exactly once with a new key', async () => {
-    const metadata = { whySaved: 'lighting', sourceUrl: 'https://example.org/source' }
+    const metadata = { spaceType: 'TEAM_PUBLIC', whySaved: 'lighting', sourceUrl: 'https://example.org/source' }
     const jpeg = Buffer.from('ffd8ffe9000000000000', 'hex')
     const { asset } = await create(jpeg, { fileName: 'bad.jpg', mimeType: 'image/jpeg' }, metadata)
     await run(asset.id, false, true)
@@ -411,6 +414,24 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
       originalStorageKey: failed.originalStorageKey })
     expect(await storage.readBytes(failed.originalStorageKey!, jpeg.length)).toEqual(jpeg)
     expect((await run(asset.id, false, true)).singletonKey).toBe(`${asset.id}:1:media-basic:v1:retry-1`)
+  })
+
+  it('keeps upload attribution private, infers external draft and confidential project defaults', async () => {
+    const sourceUrl = 'https://cdn.example.org/clips/sample.mp4?X-Amz-Signature=deadbeef&token=secret123#frag'
+    const clean = 'https://cdn.example.org/clips/sample.mp4'
+    const spaceId = randomUUID()
+    await db.insert(spaces).values({ id: spaceId, slug: 'project', type: 'PROJECT_SPACE', name: 'Project' })
+    await db.insert(spaceMembers).values({ spaceId, userId: ownerId })
+    for (const [metadata, spaceType, licenseType] of [
+      [{ sourceUrl }, 'PERSONAL_DRAFT', 'EXTERNAL_INSPIRATION'],
+      [{ sourceUrl, spaceId, spaceType: 'PROJECT_SPACE' }, 'PROJECT_SPACE', 'CONFIDENTIAL'],
+    ] as const) {
+      const result = await create(png, {}, metadata)
+      expect(result.asset).toMatchObject({ spaceType, licenseType, sourceUrl: clean })
+      expect(JSON.stringify(result)).not.toMatch(/deadbeef|secret123|X-Amz-Signature|#frag/)
+      expect((await getAsset(result.asset.id)).sourceUrl).toBe(sourceUrl.split('#')[0])
+      await run(result.asset.id)
+    }
   })
 
   it('publishes a playable recording before the independent enhancement transaction', async () => {

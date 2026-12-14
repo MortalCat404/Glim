@@ -1,5 +1,6 @@
 import { createWriteStream } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { BlockList, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -17,14 +18,35 @@ interface CloudConfig {
   region: string
   endpoint: string
   internalEndpoint?: string
+  allowInsecureHttp?: boolean
   accessKeyId: string
 }
 export interface S3Config extends CloudConfig { secretAccessKey: string; forcePathStyle?: boolean }
 export interface OssConfig extends CloudConfig { accessKeySecret: string }
 
-function endpoint(value: string) {
+// Only literal LAN/loopback addresses or localhost can opt into plaintext for development.
+const localV4 = new BlockList()
+localV4.addSubnet('127.0.0.0', 8)
+localV4.addSubnet('10.0.0.0', 8)
+localV4.addSubnet('172.16.0.0', 12)
+localV4.addSubnet('192.168.0.0', 16)
+const localV6 = new BlockList()
+localV6.addAddress('::1', 'ipv6')
+localV6.addSubnet('fc00::', 7, 'ipv6')
+
+function localHost(hostname: string) {
+  const address = hostname.replace(/^\[|\]$/g, '')
+  switch (isIP(address)) {
+    case 4: return localV4.check(address, 'ipv4')
+    case 6: return localV6.check(address, 'ipv6')
+    default: return address === 'localhost'
+  }
+}
+
+function endpoint(value: string, allowInsecureHttp?: boolean) {
   const url = new URL(value.includes('://') ? value : `https://${value}`)
-  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
+  const localHttp = allowInsecureHttp === true && url.protocol === 'http:' && localHost(url.hostname)
+  if ((url.protocol !== 'https:' && !localHttp) || url.username || url.password ||
     url.search || url.hash || url.pathname !== '/') throw new Error('Invalid storage endpoint')
   return url.origin
 }
@@ -71,7 +93,7 @@ export class S3StorageDriver extends StreamingDriver implements StorageDriver {
     super()
     this.bucket = c.bucket
     const client = (url: string) => new S3Client({
-      region: c.region, endpoint: endpoint(url), forcePathStyle: c.forcePathStyle ?? false,
+      region: c.region, endpoint: endpoint(url, c.allowInsecureHttp), forcePathStyle: c.forcePathStyle ?? false,
       credentials: { accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey },
       requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED',
     })
@@ -152,7 +174,7 @@ export class AliyunOssStorageDriver extends StreamingDriver implements StorageDr
   constructor(c: OssConfig) {
     super()
     const client = (url: string) => new OSS({
-      region: c.region, bucket: c.bucket, endpoint: endpoint(url), authorizationV4: true,
+      region: c.region, bucket: c.bucket, endpoint: endpoint(url, c.allowInsecureHttp), authorizationV4: true,
       accessKeyId: c.accessKeyId, accessKeySecret: c.accessKeySecret,
     })
     this.browser = client(c.endpoint)

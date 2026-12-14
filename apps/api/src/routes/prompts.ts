@@ -15,11 +15,6 @@ export function referenceHandler(deps: ApiDeps, action: Action, bearer = false):
   return async c => {
     c.header('Cache-Control', 'private, no-store')
     c.header('X-Content-Type-Options', 'nosniff')
-    const origin = c.req.header('Origin')
-    if (origin && origin !== deps.config.appOrigin) throw new AuthError('FORBIDDEN', 403)
-    if (c.req.header('Sec-Fetch-Site') === 'cross-site' && !['GET', 'HEAD'].includes(c.req.method)) {
-      throw new AuthError('FORBIDDEN', 403)
-    }
     if (c.req.raw.headers.has('authorization') && !bearer) throw new AuthError('FORBIDDEN', 403)
     const actor = c.req.raw.headers.has('authorization')
       ? await resolveMcpActor(c.req.raw, deps.db, deps.config)
@@ -62,7 +57,12 @@ export function registerPromptRoutes(app: ApiApp, deps: ApiDeps): void {
         details: { tombstone: result.tombstone },
       }, 410)
     }
-    if (markdown) return c.body(result.markdownSpec, 200, { 'Content-Type': 'text/markdown; charset=utf-8' })
+    if (markdown) {
+      if (!result.capabilities.canExportPrompt || result.markdownSpec === null) {
+        throw new AuthError('CONFIDENTIAL_BLOCKED', 403)
+      }
+      return c.body(result.markdownSpec, 200, { 'Content-Type': 'text/markdown; charset=utf-8' })
+    }
     return actor.type === 'mcp'
       ? c.json({ asset: result.asset, markdown: result.markdownSpec }) : c.json(result)
   }, true))

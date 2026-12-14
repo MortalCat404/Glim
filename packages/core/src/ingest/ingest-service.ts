@@ -10,6 +10,7 @@ import {
 } from '@glim/db'
 import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
 import { buildMcpInboxAssetsWhere, buildReadableAssetsWhere, policyService } from '../policy/index.js'
+import { publicSource } from '../prompts/markdown-spec.js'
 import { activeAnnotations, audit, currentActor, insertNotes, readAsset, type Suggestion } from './annotations-service.js'
 import { computeCompleteness, extractBasicSearchTokens, inferDefaultLicense } from './completeness.js'
 import { findVisibleDuplicates, IngestError, normalizeSourceUrl } from './dedupe.js'
@@ -30,17 +31,17 @@ export interface InboxPage { items: InboxItem[]; nextCursor: string | null }
 
 function assetDto(row: Asset, notes: AnnotationDto[]): AssetDto {
   return AssetDtoSchema.strip().parse({
-    ...row, annotations: notes, completeness: computeCompleteness(row, notes),
+    ...row, sourceUrl: publicSource(row.sourceUrl), annotations: notes, completeness: computeCompleteness(row, notes),
     createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
   })
 }
 
 function indexFields(input: Parameters<typeof computeCompleteness>[0] & { sourceUrl?: string | null | undefined },
   notes: AnnotationDto[]) {
-  if (input.sourceUrl) normalizeSourceUrl(input.sourceUrl)
-  const sourceDomain = input.sourceUrl ? new URL(input.sourceUrl).hostname : null
+  const sourceUrl = input.sourceUrl ? normalizeSourceUrl(input.sourceUrl) : null
+  const sourceDomain = sourceUrl ? new URL(sourceUrl).hostname : null
   const searchTokens = extractBasicSearchTokens({ ...input, sourceDomain })
-  return { sourceDomain, searchTokens, searchVector: sql`to_tsvector('simple', ${searchTokens})`,
+  return { sourceUrl, sourceDomain, searchTokens, searchVector: sql`to_tsvector('simple', ${searchTokens})`,
     completeness: computeCompleteness(input, notes) }
 }
 
@@ -64,14 +65,14 @@ async function assetChanged(tx: GlimTx, actor: ActorContext, assetId: string, re
 }
 
 async function save(tx: GlimTx, actor: ActorContext, asset: Asset, patch: UpdateAssetRequest,
-  requestId: string): Promise<AssetDto> {
+  requestId: string) {
   const next = Object.assign({}, asset, patch)
   const notes = await activeAnnotations(tx, [asset.id])
   const [row] = await tx.update(assets).set({
     ...patch, ...indexFields(next, notes), updatedAt: sql`now()`,
   }).where(eq(assets.id, asset.id)).returning()
   await assetChanged(tx, actor, asset.id, requestId, 'ASSET_UPDATE')
-  return assetDto(row!, notes)
+  return { row: row!, notes }
 }
 
 // Upload completion already checks bytes, creates the immutable version and enqueues the job.
@@ -114,9 +115,9 @@ export async function createAsset(db: GlimDbOrTx, actor: ActorContext, input: Ca
       await checkDestination(tx, current, target)
     }
 
-    let asset: AssetDto
+    let saved: { row: Asset; notes: AnnotationDto[] }
     if (data.uploadSessionId) {
-      asset = await completedUpload(tx, current, data.uploadSessionId, data, suggestions, requestId)
+      saved = await completedUpload(tx, current, data.uploadSessionId, data, suggestions, requestId)
     } else {
       const { motionCode, motionIdea, motionParams, motionKind } = data
       const inline = Boolean(motionCode || motionIdea)
@@ -127,19 +128,26 @@ export async function createAsset(db: GlimDbOrTx, actor: ActorContext, input: Ca
         spaceType, spaceId, licenseType, licenseInfo: data.licenseInfo ?? null, mediaType,
         motionKind: motionCode ? 'CODE' : motionIdea ? 'IDEA' : mediaType === 'UI_MOTION' ? 'RECORDING' : null,
         motionCode: motionCode ?? null, motionIdea: motionIdea ?? null, motionParams: motionParams ?? null,
-        title: data.title ?? null, whySaved: data.whySaved ?? null, sourceUrl: data.sourceUrl ?? null,
+        title: data.title ?? null, whySaved: data.whySaved ?? null,
         useTags: data.useTags ?? [], styleTags: data.styleTags ?? [], processState,
         ...indexFields({ ...data, processState, motionCode: motionCode ?? null, motionIdea: motionIdea ?? null }, []),
       }).returning()
       const notes = await insertNotes(tx, current, row!, suggestions, false, requestId)
-      asset = assetDto(row!, notes)
-      await assetChanged(tx, current, asset.id, requestId, 'ASSET_CREATE')
+      saved = { row: row!, notes }
+      await assetChanged(tx, current, saved.row.id, requestId, 'ASSET_CREATE')
     }
+    // Compare the internal URL, including meaningful query parameters, before projecting the DTO.
+    const { row, notes } = saved
     const duplicates = await findVisibleDuplicates(tx, current, {
-      sourceUrl: asset.sourceUrl, sha256: asset.sha256, phash: asset.phash, excludeAssetId: asset.id,
+      sourceUrl: row.sourceUrl, sha256: row.sha256, phash: row.phash, excludeAssetId: row.id,
     })
-    return { asset, duplicates }
+    return { asset: assetDto(row, notes), duplicates }
   })
+}
+
+async function saveDto(...args: Parameters<typeof save>): Promise<AssetDto> {
+  const { row, notes } = await save(...args)
+  return assetDto(row, notes)
 }
 
 function preparePatch(asset: Asset, patch: UpdateAssetRequest): UpdateAssetRequest {
@@ -166,7 +174,7 @@ export async function updateAsset(db: GlimDbOrTx, actor: ActorContext, assetId: 
     if (!canEdit) throw new IngestError('FORBIDDEN', 403)
     const changes = preparePatch(asset, data)
     if (changes.spaceType || changes.spaceId !== undefined) await checkDestination(tx, current, Object.assign({}, target, changes))
-    return save(tx, current, asset, changes, requestId)
+    return saveDto(tx, current, asset, changes, requestId)
   })
 }
 
@@ -178,7 +186,7 @@ export async function publishDraft(db: GlimDbOrTx, actor: ActorContext, assetId:
     const { asset, canEdit } = await readAsset(tx, current, assetId)
     if (!canEdit || asset.ownerId !== current.userId) throw new IngestError('FORBIDDEN', 403)
     if (asset.spaceType !== 'PERSONAL_DRAFT') throw new IngestError('CONFLICT', 409)
-    return save(tx, current, asset, { spaceType: 'TEAM_PUBLIC', spaceId: null }, requestId)
+    return saveDto(tx, current, asset, { spaceType: 'TEAM_PUBLIC', spaceId: null }, requestId)
   })
 }
 
@@ -194,7 +202,7 @@ export async function mergeContribution(db: GlimDbOrTx, actor: ActorContext, tar
     if (asset.spaceType !== 'TEAM_PUBLIC') throw new IngestError('FORBIDDEN', 403)
     await insertNotes(tx, current, asset, notes, canEdit, requestId)
     const patch = reason ? { whySaved: [asset.whySaved, reason].filter(Boolean).join('\n') } : {}
-    return save(tx, current, asset, patch, requestId)
+    return saveDto(tx, current, asset, patch, requestId)
   })
 }
 

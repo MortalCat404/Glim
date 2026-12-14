@@ -3,7 +3,7 @@ import type { AuditAction, AuditEventInput, ErrorCode, WebActorContext } from '@
 import { auditService } from '@glim/core/audit'
 import { policyService } from '@glim/core/policy'
 import { spaceMembers, users, type GlimDbOrTx, type GlimTx } from '@glim/db'
-import { eq } from 'drizzle-orm'
+import { and, asc, eq, inArray, or } from 'drizzle-orm'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 
 export const newToken = () => randomBytes(32).toString('base64url')
@@ -24,6 +24,31 @@ export function requireOwnerOrAdmin(actor: WebActorContext, userId: string) {
   if (actor.status !== 'ACTIVE' || (actor.userId !== userId && !policyService.canManageAdmin(actor))) {
     throw new AuthError('FORBIDDEN', 403)
   }
+}
+
+type LockedUser = Pick<typeof users.$inferSelect, 'id' | 'role' | 'status'>
+
+export async function lockAndRequireAdmin(tx: GlimTx, callerId: string, extraUserIds: string[] = [],
+  lockAllActiveAdmins = false) {
+  // Always lock the caller and explicit targets, even if a concurrent write
+  // removes them from the set of active admins while we wait for the lock.
+  const active = and(eq(users.status, 'ACTIVE'), eq(users.role, 'ADMIN'))
+  const rows = await tx.select({ id: users.id, role: users.role, status: users.status }).from(users)
+    .where(or(inArray(users.id, [callerId, ...extraUserIds]), lockAllActiveAdmins ? active : undefined))
+    .orderBy(asc(users.id)).for('update')
+  const locked = new Map(rows.map(row => [row.id, row]))
+  const caller = locked.get(callerId)
+  if (!caller) throw new AuthError('UNAUTHORIZED', 401)
+  if (!policyService.canManageAdmin({ type: 'web', userId: callerId, projectSpaceIds: [],
+    role: caller.role, status: caller.status })) throw new AuthError('FORBIDDEN', 403)
+  return locked
+}
+
+// Call only after locking the full active admin set, for both disable and demote.
+export function requireRemainingAdmin(locked: ReadonlyMap<string, LockedUser>, target: LockedUser) {
+  if (target.status !== 'ACTIVE' || target.role !== 'ADMIN') return
+  const total = [...locked.values()].filter(row => row.role === 'ADMIN' && row.status === 'ACTIVE').length
+  if (total <= 1) throw new AuthError('CONFLICT', 409)
 }
 
 export async function lockActiveUser(tx: GlimTx, userId: string) {
