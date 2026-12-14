@@ -1,0 +1,35 @@
+{
+  "name": "@glim/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "@glim/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./policy": {
+      "@glim/source": "./src/policy/index.ts",
+      "types": "./dist/policy/index.d.ts",
+      "default": "./dist/policy/index.js"
+    },
+    "./audit": {
+      "@glim/source": "./src/audit/index.ts",
+      "types": "./dist/audit/index.d.ts",
+      "default": "./dist/audit/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. tests/authz",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo"
+  },
+  "dependencies": {
+    "@glim/contracts": "workspace:*",
+    "@glim/db": "workspace:*",
+    "drizzle-orm": "0.45.4"
+  }
+}

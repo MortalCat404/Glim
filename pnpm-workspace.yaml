@@ -1,0 +1,10 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# Vitest also accepts Vite 8, which depends on MPL-2.0 lightningcss.
+overrides:
+  vite: 7.3.6
+
+allowBuilds:
+  esbuild: true

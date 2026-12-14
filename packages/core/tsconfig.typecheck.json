@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "noEmit": true,
+    "customConditions": ["@glim/source"]
+  },
+  "include": ["src/**/*.ts", "../../tests/authz/**/*.ts"],
+  "exclude": []
+}

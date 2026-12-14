@@ -1,0 +1,41 @@
+Glim
+Copyright 2026 Glim Contributors
+
+Third-party runtimes and libraries
+---------------------------------
+The local Compose stack references separately distributed upstream images.
+
+  PostgreSQL 17 — PostgreSQL Global Development Group and contributors
+  PostgreSQL License — https://www.postgresql.org/about/licence/
+
+  NGINX 1.27 — Igor Sysoev and NGINX contributors
+  BSD-2-Clause — https://nginx.org/LICENSE
+
+Development uses Node.js, pnpm, Turborepo, Vitest, tsx and the Node.js
+type definitions (MIT), and TypeScript (Apache-2.0). Their distributions
+include their own license texts and third-party notices. Retain applicable
+licenses and attributions when redistributing bundled components.
+
+Public technique demonstrations
+-------------------------------
+Wave 0 includes no demonstration assets. Wave 3 will list each third-party
+MIT or CC0-1.0 seed here with its title, author, source, license and any
+modifications. Include the original copyright and permission notices for
+MIT material.
+
+Worker container images
+-----------------------
+No worker binary or image is distributed in Wave 0. FFmpeg is generally
+LGPL-2.1-or-later. Enabling GPL components such as libx264 makes the
+resulting FFmpeg build subject to the GPL. The exact terms depend on the
+build configuration. These components retain their own licenses.
+
+Before distributing a prebuilt worker image, identify its exact component
+versions, configuration and changes. Include applicable copyright notices
+and license texts. Make the complete corresponding source, patches and
+build scripts available to recipients as required by the applicable GPL
+or LGPL terms. Document the source location alongside each image tag.
+Do not redistribute FFmpeg builds configured with --enable-nonfree.
+
+  https://ffmpeg.org/legal.html
+  https://ffmpeg.org/doxygen/trunk/md_LICENSE.html

@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan all Git history with Gitleaks
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/repo:ro" --workdir /repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.0 git --log-opts="--all" --redact --config .gitleaks.toml .
+
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://glim:local@127.0.0.1:5432/glim_test
+      TURBO_TELEMETRY_DISABLED: '1'
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: glim
+          POSTGRES_PASSWORD: local
+          POSTGRES_DB: glim_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U glim -d glim_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check local Compose services and both origins
+        env:
+          POSTGRES_PORT: '55432'
+        run: |
+          glim_compose() { docker compose -f deploy/docker-compose.yml "$@"; }
+          trap 'glim_compose down' EXIT
+          glim_compose up -d --wait --wait-timeout 90
+          glim_compose exec -T nginx nginx -t
+          curl -fsSI -H 'Host: glim.localhost' http://127.0.0.1:8080/healthz | grep -Fi 'X-Frame-Options: DENY'
+          curl -fsSI -H 'Host: glim-sandbox.localhost' http://127.0.0.1:8080/healthz | grep -Fi "connect-src 'none'"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:licenses
+      - run: node --test scripts/check-licenses.test.mjs
+      - run: pnpm -r typecheck && pnpm -r build
+      - run: pnpm run db:migrate
+      - run: pnpm run db:rollback-check
+      - run: pnpm run test
+      - run: pnpm run test:authz

@@ -1,0 +1,83 @@
+{
+  "name": "@glim/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "@glim/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./errors": {
+      "@glim/source": "./src/errors.ts",
+      "types": "./dist/errors.d.ts",
+      "default": "./dist/errors.js"
+    },
+    "./enums": {
+      "@glim/source": "./src/enums.ts",
+      "types": "./dist/enums.d.ts",
+      "default": "./dist/enums.js"
+    },
+    "./policy": {
+      "@glim/source": "./src/policy.ts",
+      "types": "./dist/policy.d.ts",
+      "default": "./dist/policy.js"
+    },
+    "./auth": {
+      "@glim/source": "./src/auth.ts",
+      "types": "./dist/auth.d.ts",
+      "default": "./dist/auth.js"
+    },
+    "./taxonomy": {
+      "@glim/source": "./src/taxonomy.ts",
+      "types": "./dist/taxonomy.d.ts",
+      "default": "./dist/taxonomy.js"
+    },
+    "./assets": {
+      "@glim/source": "./src/assets.ts",
+      "types": "./dist/assets.d.ts",
+      "default": "./dist/assets.js"
+    },
+    "./collections": {
+      "@glim/source": "./src/collections.ts",
+      "types": "./dist/collections.d.ts",
+      "default": "./dist/collections.js"
+    },
+    "./uploads": {
+      "@glim/source": "./src/uploads.ts",
+      "types": "./dist/uploads.d.ts",
+      "default": "./dist/uploads.js"
+    },
+    "./prompts": {
+      "@glim/source": "./src/prompts.ts",
+      "types": "./dist/prompts.d.ts",
+      "default": "./dist/prompts.js"
+    },
+    "./mcp": {
+      "@glim/source": "./src/mcp.ts",
+      "types": "./dist/mcp.d.ts",
+      "default": "./dist/mcp.js"
+    },
+    "./audit": {
+      "@glim/source": "./src/audit.ts",
+      "types": "./dist/audit.d.ts",
+      "default": "./dist/audit.js"
+    },
+    "./settings": {
+      "@glim/source": "./src/settings.ts",
+      "types": "./dist/settings.d.ts",
+      "default": "./dist/settings.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

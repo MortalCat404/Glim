@@ -1,0 +1,125 @@
+import type { MotionIdeaSpec } from '@glim/contracts'
+import { sql } from 'drizzle-orm'
+import {
+  bigint, boolean, check, index, integer, jsonb, pgTable, smallint, text, unique, uuid,
+} from 'drizzle-orm/pg-core'
+import { bit64, tsvector } from '../custom-types.js'
+import { createdAt, instant, type StoredMotionParams, textList, timestamps, uuidKey } from './common.js'
+import {
+  assetStatus, licenseType, mediaType, motionEntryKind, processState, spaceType,
+  storageDriver, uploadSessionStatus,
+} from './enums.js'
+import { users } from './identity.js'
+import { spaces } from './spaces.js'
+
+export const assets = pgTable('assets', {
+  id: uuidKey(),
+  code: text('code').notNull().unique(),
+  ownerId: text('owner_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  spaceType: spaceType('space_type').notNull().default('TEAM_PUBLIC'),
+  spaceId: uuid('space_id').references(() => spaces.id, { onDelete: 'restrict' }),
+  licenseType: licenseType('license_type').notNull().default('INTERNAL_ORIGINAL'),
+  licenseInfo: text('license_info'),
+  mediaType: mediaType('media_type').notNull(),
+  title: text('title'),
+  whySaved: text('why_saved'),
+  sourceUrl: text('source_url'),
+  sourceDomain: text('source_domain'),
+  status: assetStatus('status').notNull().default('ACTIVE'),
+  archivedAt: instant('archived_at'),
+  archivedBy: text('archived_by').references(() => users.id, { onDelete: 'set null' }),
+  archiveReason: text('archive_reason'),
+  processState: processState('process_state').notNull().default('PENDING'),
+  processError: text('process_error'),
+  currentVersion: integer('current_version').notNull().default(1),
+  originalStorageKey: text('original_storage_key'),
+  mimeType: text('mime_type'),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }),
+  sha256: text('sha256'),
+  phash: bit64('phash'),
+  width: integer('width'),
+  height: integer('height'),
+  durationMs: integer('duration_ms'),
+  thumbHash: text('thumb_hash'),
+  dominantColors: textList('dominant_colors'),
+  motionKind: motionEntryKind('motion_kind'),
+  motionCode: text('motion_code'),
+  motionParams: jsonb('motion_params').$type<StoredMotionParams>(),
+  motionIdea: jsonb('motion_idea').$type<MotionIdeaSpec>(),
+  useTags: textList('use_tags'),
+  styleTags: textList('style_tags'),
+  completeness: smallint('completeness').notNull().default(0),
+  isFeatured: boolean('is_featured').notNull().default(false),
+  featuredRank: integer('featured_rank'),
+  citationCount: integer('citation_count').notNull().default(0),
+  searchTokens: text('search_tokens').notNull().default(''),
+  searchVector: tsvector('search_vector'),
+  ...timestamps(),
+}, t => [
+  check('assets_code_check', sql`${t.code} ~ '^A-[0-9]+$'`),
+  check('assets_project_space_check', sql`${t.spaceType} <> 'PROJECT_SPACE' OR ${t.spaceId} IS NOT NULL`),
+  check('assets_archive_check', sql`
+    (${t.status} = 'ACTIVE' AND ${t.archivedAt} IS NULL)
+    OR (${t.status} = 'ARCHIVED' AND ${t.archivedAt} IS NOT NULL AND ${t.archiveReason} IS NOT NULL)`),
+  check('assets_completeness_check', sql`${t.completeness} >= 0 AND ${t.completeness} <= 100`),
+  check('assets_current_version_check', sql`${t.currentVersion} >= 1`),
+  check('assets_citation_count_check', sql`${t.citationCount} >= 0`),
+  check('assets_size_bytes_check', sql`${t.sizeBytes} IS NULL OR ${t.sizeBytes} > 0`),
+  check('assets_sha256_check', sql`${t.sha256} IS NULL OR ${t.sha256} ~ '^[a-fA-F0-9]{64}$'`),
+  index('assets_perm_public_idx').on(t.status, t.spaceType, t.licenseType, t.createdAt.desc()),
+  index('assets_perm_owner_idx').on(t.ownerId, t.spaceType, t.status, t.createdAt.desc()),
+  index('assets_space_status_idx').on(t.spaceId, t.status).where(sql`${t.spaceId} IS NOT NULL`),
+  index('assets_sha256_idx').on(t.sha256).where(sql`${t.sha256} IS NOT NULL`),
+  index('assets_source_url_idx').on(t.sourceUrl).where(sql`${t.sourceUrl} IS NOT NULL`),
+  index('assets_search_vector_gin').using('gin', t.searchVector),
+  index('assets_search_tokens_trgm_gin').using('gin', t.searchTokens.op('gin_trgm_ops')),
+])
+
+export const assetVersions = pgTable('asset_versions', {
+  id: uuidKey(),
+  assetId: uuid('asset_id').notNull().references(() => assets.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  storageKey: text('storage_key').notNull(),
+  mimeType: text('mime_type').notNull(),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  sha256: text('sha256'),
+  phash: bit64('phash'),
+  width: integer('width'),
+  height: integer('height'),
+  durationMs: integer('duration_ms'),
+  derivativesManifest: jsonb('derivatives_manifest').notNull().default(sql`'{}'::jsonb`),
+  processState: processState('process_state').notNull().default('PENDING'),
+  processError: text('process_error'),
+  createdBy: text('created_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdAt: createdAt(),
+}, t => [
+  unique('asset_versions_asset_version_unique').on(t.assetId, t.version),
+  check('asset_versions_version_check', sql`${t.version} >= 1`),
+  check('asset_versions_size_bytes_check', sql`${t.sizeBytes} > 0`),
+])
+
+export const uploadSessions = pgTable('upload_sessions', {
+  id: uuidKey(),
+  ownerId: text('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  fileName: text('file_name').notNull(),
+  mimeType: text('mime_type').notNull(),
+  mediaType: mediaType('media_type').notNull(),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  declaredSha256: text('declared_sha256'),
+  storageDriver: storageDriver('storage_driver').notNull(),
+  tmpStorageKey: text('tmp_storage_key').notNull().unique(),
+  multipartUploadId: text('multipart_upload_id'),
+  status: uploadSessionStatus('status').notNull().default('INITIATED'),
+  actualSizeBytes: bigint('actual_size_bytes', { mode: 'number' }),
+  detectedMimeType: text('detected_mime_type'),
+  assetId: uuid('asset_id').references(() => assets.id, { onDelete: 'set null' }),
+  expiresAt: instant('expires_at').notNull(),
+  completedAt: instant('completed_at'),
+  ...timestamps(),
+}, t => [
+  check('upload_sessions_size_bytes_check', sql`${t.sizeBytes} > 0`),
+  check('upload_sessions_actual_size_check', sql`${t.actualSizeBytes} IS NULL OR ${t.actualSizeBytes} > 0`),
+  check('upload_sessions_sha256_check', sql`${t.declaredSha256} IS NULL OR ${t.declaredSha256} ~ '^[a-fA-F0-9]{64}$'`),
+  index('upload_sessions_owner_status_idx').on(t.ownerId, t.status),
+  index('upload_sessions_expires_idx').on(t.expiresAt),
+])

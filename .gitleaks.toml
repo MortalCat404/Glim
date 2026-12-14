@@ -1,0 +1,5 @@
+title = "Glim secret detection"
+
+# Keep the upstream detector set active, including for example configuration.
+[extend]
+useDefault = true

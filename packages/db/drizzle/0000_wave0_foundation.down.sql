@@ -1,0 +1,51 @@
+-- Drop dependents first, including techniques before their demo assets.
+DROP TABLE IF EXISTS "public"."domain_events";
+DROP TABLE IF EXISTS "public"."system_settings";
+DROP TABLE IF EXISTS "public"."audit_logs";
+DROP TABLE IF EXISTS "public"."upload_sessions";
+DROP TABLE IF EXISTS "public"."citations";
+DROP TABLE IF EXISTS "public"."collection_items";
+DROP TABLE IF EXISTS "public"."collections";
+DROP TABLE IF EXISTS "public"."annotations";
+DROP TABLE IF EXISTS "public"."asset_versions";
+DROP TABLE IF EXISTS "public"."technique_relations";
+DROP TABLE IF EXISTS "public"."techniques";
+DROP TABLE IF EXISTS "public"."assets";
+DROP TABLE IF EXISTS "public"."domains";
+DROP TABLE IF EXISTS "public"."space_members";
+DROP TABLE IF EXISTS "public"."spaces";
+DROP TABLE IF EXISTS "public"."agent_grants";
+DROP TABLE IF EXISTS "public"."external_identities";
+DROP TABLE IF EXISTS "public"."password_resets";
+DROP TABLE IF EXISTS "public"."user_invites";
+DROP TABLE IF EXISTS "public"."users";
+
+DROP TYPE IF EXISTS "public"."domain_event_type";
+DROP TYPE IF EXISTS "public"."system_setting_key";
+DROP TYPE IF EXISTS "public"."mcp_tool_name";
+DROP TYPE IF EXISTS "public"."audit_resource_type";
+DROP TYPE IF EXISTS "public"."audit_actor_type";
+DROP TYPE IF EXISTS "public"."audit_outcome";
+DROP TYPE IF EXISTS "public"."audit_action";
+DROP TYPE IF EXISTS "public"."domain_slug";
+DROP TYPE IF EXISTS "public"."locale";
+DROP TYPE IF EXISTS "public"."prompt_target";
+DROP TYPE IF EXISTS "public"."citation_source";
+DROP TYPE IF EXISTS "public"."upload_session_status";
+DROP TYPE IF EXISTS "public"."storage_driver";
+DROP TYPE IF EXISTS "public"."technique_status";
+DROP TYPE IF EXISTS "public"."technique_relation_type";
+DROP TYPE IF EXISTS "public"."annotation_scope_type";
+DROP TYPE IF EXISTS "public"."annotation_state";
+DROP TYPE IF EXISTS "public"."process_state";
+DROP TYPE IF EXISTS "public"."asset_status";
+DROP TYPE IF EXISTS "public"."motion_entry_kind";
+DROP TYPE IF EXISTS "public"."media_type";
+DROP TYPE IF EXISTS "public"."license_type";
+DROP TYPE IF EXISTS "public"."space_type";
+DROP TYPE IF EXISTS "public"."user_status";
+DROP TYPE IF EXISTS "public"."user_role";
+
+-- Keep pg_trgm available to other schemas. Reset only the Drizzle journal.
+DROP TABLE IF EXISTS "drizzle"."__drizzle_migrations";
+DROP SCHEMA IF EXISTS "drizzle";
