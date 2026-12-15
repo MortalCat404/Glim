@@ -8,7 +8,25 @@ const labels = {
   CONFIDENTIAL: 'confidential',
 } satisfies Record<LicenseType, MessageKey>
 
+const shortLabels = {
+  INTERNAL_ORIGINAL: 'short_internal',
+  COMMERCIAL: 'short_commercial',
+  EXTERNAL_INSPIRATION: 'short_inspo',
+  CONFIDENTIAL: 'short_confidential',
+} satisfies Record<LicenseType, MessageKey>
+
 export function LicenseBadge({ license }: { license: LicenseType }) {
   const { t } = useLocale()
   return <span className="license-badge" data-license={license}>{t(labels[license])}</span>
+}
+
+export function LicenseCornerBadge({ license }: { license: LicenseType }) {
+  const { t } = useLocale()
+  const full = t(labels[license])
+  return (
+    <span className="lic-corner" data-license={license} title={full} aria-label={full}>
+      <i className="lic-dot" aria-hidden="true" />
+      <span className="lic-tx">{t(shortLabels[license])}</span>
+    </span>
+  )
 }

@@ -4,12 +4,14 @@ import {
 } from '../../../../sandbox/src/wire.js'
 import { validateSandboxOrigin } from './sandbox-config.js'
 import { singleActiveSandbox, useSingleActiveSandbox } from './single-active.js'
+import { viewportSandboxPool } from './viewport-pool.js'
 
 export type SandboxEvent = Exclude<SandboxMessage, { type: 'ready' }>
 export type SandboxFrameProps = Omit<RenderMessage, 'type'> & {
   runnerUrl: string
   title?: string
   paused?: boolean
+  interactive?: boolean
   fallback?: ReactNode
   onEvent?: ((event: SandboxEvent) => void) | undefined
 }
@@ -130,7 +132,11 @@ function BoundFrame(props: SandboxFrameProps) {
       title={props.title ?? 'Interactive motion preview'}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      style={{ display: 'block', width: '100%', height: '100%', minHeight: '12rem', border: 0 }}
+      style={{
+        display: 'block', width: '100%', height: '100%',
+        minHeight: props.interactive === false ? 0 : '12rem', border: 0,
+        ...(props.interactive === false ? { pointerEvents: 'none' } : {}),
+      }}
     />
   )
 }
@@ -148,11 +154,15 @@ function StandaloneFrame(props: SandboxFrameProps) {
   return active ? <BoundFrame key={props.code} {...props} /> : props.fallback
 }
 
-export function SandboxFrame({ ownerId, ...props }: SandboxFrameProps & { ownerId?: string }) {
+export function SandboxFrame({ ownerId, pooled = false, ...props }: SandboxFrameProps & {
+  ownerId?: string
+  pooled?: boolean
+}) {
   if (!validRunner(props.runnerUrl)) return props.fallback
   if (ownerId === undefined) return <StandaloneFrame key={props.runnerUrl} {...props} />
   // Snippets can mutate globals. A source change must create a fresh realm.
-  return singleActiveSandbox.isActive(ownerId)
+  const allowed = pooled ? viewportSandboxPool.isActive(ownerId) : singleActiveSandbox.isActive(ownerId)
+  return allowed
     ? <BoundFrame key={props.runnerUrl + '\n' + props.code} {...props} />
     : props.fallback
 }

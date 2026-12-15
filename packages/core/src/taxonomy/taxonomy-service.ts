@@ -167,9 +167,18 @@ export async function getTechniqueDetail(db: GlimDbOrTx, actor: ActorContext, te
         eq(annotations.state, 'CONFIRMED'), isNull(annotations.rejectedAt)))
       .orderBy(desc(assets.isFeatured), desc(assets.citationCount), annotations.id).limit(12),
   ])
+  // Deduplicate bidirectional rows per (type, target.id), preferring forward rows (techniqueId === row.id).
+  const uniqueLinks = new Map<string, (typeof links)[number]>()
+  for (const entry of links) {
+    const key = `${entry.relation.type}:${entry.target.id}`
+    const existing = uniqueLinks.get(key)
+    if (!existing || (entry.relation.techniqueId === row.id && existing.relation.techniqueId !== row.id)) {
+      uniqueLinks.set(key, entry)
+    }
+  }
   return {
     technique: { ...publicTechnique(row), demoAssetId: demoAsset?.id ?? null },
-    relations: links.map(({ relation, target }) => ({
+    relations: [...uniqueLinks.values()].map(({ relation, target }) => ({
       ...relationFields.parse(relation), techniqueId: row.id, relatedTechniqueId: target.id,
       target: publicTechnique(target),
     })),

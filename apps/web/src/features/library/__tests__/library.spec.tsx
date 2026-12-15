@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { rgbaToThumbHash } from 'thumbhash'
 import { describe, expect, it, vi } from 'vitest'
+import { MotionSandbox } from '../../../components/sandbox/index.js'
 import { LocaleProvider } from '../../../i18n/locale.js'
 import { authApi } from '../../../lib/api-client.js'
 import { DiscoverPage } from '../../discover/DiscoverPage.js'
@@ -72,12 +73,22 @@ describe('catalog presentation', () => {
     expect(html).toContain('/media/video/thumb_480/3 480w, /media/video/thumb_640/3 640w')
     expect(html).toContain('aria-keyshortcuts="S"')
     expect(html).toContain('aria-keyshortcuts="B"')
+    expect(html).toContain('aria-keyshortcuts="C"')
     expect(html).not.toContain('filmstrip')
+    const confidentialPure = render(<AssetCard asset={{ ...asset, licenseType: 'CONFIDENTIAL' }} pure />)
+    expect(confidentialPure).not.toContain('gl-caption')
+    expect(confidentialPure).toContain('gl-min-cap')
+    expect(confidentialPure).toContain('data-license="CONFIDENTIAL"')
     expect([0, 0.25, 0.5, 0.99, 1].map(filmstripFrame)).toEqual([0, 5, 10, 19, 19])
     const css = readFileSync(new URL('../gallery.css', import.meta.url), 'utf8')
     const controls = readFileSync(new URL('../../../styles/controls.css', import.meta.url), 'utf8')
     expect(css + html + controls.match(/\.license-badge\s*\{[^}]+\}/)?.[0]).not.toMatch(/backdrop-filter/i)
     expect(css).not.toMatch(/transition:\s*(all|height|width|left|top)/)
+    const zhSandbox = render(<MotionSandbox motionKind="CODE" motionCode="export default () => null"
+      motionParams={{ durationMs: 240, easing: 'ease-out' }} />)
+    expect(zhSandbox).toContain('只读模式')
+    expect(zhSandbox).toContain('SANDBOX_ORIGIN')
+    expect(zhSandbox).toContain('缓动曲线')
   })
 
   it('opens and closes the side-by-side comparison and keeps both implementation languages', () => {

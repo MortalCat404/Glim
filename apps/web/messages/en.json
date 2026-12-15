@@ -102,8 +102,19 @@
   "agents_copy": "Connected agents and their access scopes will appear here.",
   "admin_title": "Manage your team",
   "admin_copy": "Member invitations, account management and access audits will be available here.",
-  "capture_copy": "Capture is coming in the next release. You’ll be able to add videos, images and UI motion.",
+  "capture_copy": "Paste an image or URL, drop media files, or author UI motion code to capture.",
   "basket_copy": "Your basket is empty. References you add will appear here.",
   "browse_library": "Browse all inspiration",
-  "explore_domains": "Explore visual domains"
+  "explore_domains": "Explore visual domains",
+  "pure_view": "Gallery View",
+  "exit_pure_view": "Exit Gallery View",
+  "shortcuts": "Shortcuts",
+  "keyboard_shortcuts": "Keyboard Shortcuts",
+  "drop_to_capture": "Drop to capture into Glim",
+  "drop_to_capture_hint": "Supports images, videos & motion recordings",
+  "all": "All",
+  "short_internal": "Internal",
+  "short_commercial": "Commercial",
+  "short_inspo": "Inspo Only",
+  "short_confidential": "Confidential"
 }

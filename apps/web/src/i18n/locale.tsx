@@ -30,3 +30,7 @@ export function useLocale() {
   if (!value) throw new Error('useLocale requires LocaleProvider')
   return value
 }
+
+export function useOptionalLocale(): Locale {
+  return useContext(LocaleContext)?.locale ?? 'en'
+}

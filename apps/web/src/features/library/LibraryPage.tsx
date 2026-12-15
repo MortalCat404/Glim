@@ -1,11 +1,12 @@
+import { Popover } from '@base-ui/react/popover'
 import {
   DOMAIN_MEDIA_APPLICABILITY, DomainSlugSchema, LicenseTypeSchema,
-  type DomainSlug, type MediaType, type TechniqueDto,
+  type DomainSlug, type LicenseType, type MediaType, type TechniqueDto,
 } from '@glim/contracts'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
-import { Minus, Search, SlidersHorizontal, X } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { Minus, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { discoveryApi, useDebouncedTerm, type GalleryAsset, type SearchPage } from '../search/api.js'
 import { names, useCopy } from '../search/copy.js'
 import { useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
@@ -23,10 +24,13 @@ export interface LibraryPageProps extends GalleryActions {
   initialDomain?: DomainSlug
   initialTechniqueId?: string
   initialQuery?: string
+  onCapture?: () => void
   onToggleTechniqueBasket?: (id: string) => void
 }
 
-function VirtualGallery({ items, pure, actions }: { items: GalleryAsset[]; pure: boolean; actions: GalleryActions }) {
+function VirtualGallery({ items, pure, media, actions }: {
+  items: GalleryAsset[]; pure: boolean; media?: MediaType | undefined; actions: GalleryActions
+}) {
   const container = useRef<HTMLDivElement>(null)
   const [{ width, top }, setLayout] = useState({ width: 1000, top: 0 })
   useLayoutEffect(() => {
@@ -43,65 +47,101 @@ function VirtualGallery({ items, pure, actions }: { items: GalleryAsset[]; pure:
     window.addEventListener('resize', update)
     return () => { observer.disconnect(); window.removeEventListener('resize', update) }
   }, [])
-  const gap = 16
-  const lanes = Math.min(5, Math.max(1, Math.floor((width + gap) / 252)))
+  const gap = pure ? 10 : 16
+  const minWidth = media === 'VIDEO' ? 300 : pure ? 240 : 252
+  const lanes = Math.min(5, Math.max(1, Math.floor((width + gap) / minWidth)))
   const size = (width - gap * (lanes - 1)) / lanes
+  const fixedRatio = media === 'VIDEO' ? '16 / 9' : media === 'UI_MOTION' ? '4 / 3' : undefined
   const virtual = useWindowVirtualizer({
     count: items.length, lanes, gap, overscan: lanes * 2, scrollMargin: top,
     getItemKey: index => items[index]!.id,
     estimateSize: index => {
       const item = items[index]!
-      return size * (item.height && item.width ? item.height / item.width : 0.75) + (pure ? 0 : 72)
+      const aspect = media === 'VIDEO' ? 9 / 16 : media === 'UI_MOTION' ? 0.75
+        : (item.height && item.width ? item.height / item.width : 0.75)
+      return size * aspect + (pure ? 0 : 58)
     },
   })
-  useLayoutEffect(() => { virtual.measure() }, [virtual, size, pure])
+  useLayoutEffect(() => { virtual.measure() }, [virtual, size, pure, media])
   return (
     <div ref={container} className="gl-masonry" style={{ height: virtual.getTotalSize() }}>
-      {virtual.getVirtualItems().map(cell => <div className="gl-cell" key={cell.key} data-index={cell.index}
-        ref={virtual.measureElement} style={{ width: size, left: (size + gap) * cell.lane,
-          transform: `translateY(${cell.start - top}px)` }}>
-        <AssetCard asset={items[cell.index]!} pure={pure} {...actions} />
-      </div>)}
+      {virtual.getVirtualItems().map(cell => (
+        <div className="gl-cell" key={cell.key} data-index={cell.index} ref={virtual.measureElement}
+          style={{ width: size, left: (size + gap) * cell.lane, transform: `translateY(${cell.start - top}px)` }}>
+          <AssetCard asset={items[cell.index]!} pure={pure} {...(fixedRatio && { ratio: fixedRatio })} {...actions} />
+        </div>
+      ))}
     </div>
   )
 }
 
-const licenses = { INTERNAL_ORIGINAL: 'internal_original', COMMERCIAL: 'commercial',
-  EXTERNAL_INSPIRATION: 'external_inspiration', CONFIDENTIAL: 'confidential' } as const
-const blankFacets = { useTags: '', styleTags: '', licenseType: '' }
+const licenses = {
+  INTERNAL_ORIGINAL: 'internal_original',
+  COMMERCIAL: 'commercial',
+  EXTERNAL_INSPIRATION: 'external_inspiration',
+  CONFIDENTIAL: 'confidential',
+} as const
 
-export function LibraryPage({ initialMedia, initialDomain, initialTechniqueId, initialQuery = '',
-  onToggleTechniqueBasket, ...actions }: LibraryPageProps) {
+interface FacetState {
+  uses: string[]
+  styles: string[]
+  customUse: string
+  customStyle: string
+  licenseType: LicenseType | ''
+}
+const blankFacets: FacetState = { uses: [], styles: [], customUse: '', customStyle: '', licenseType: '' }
+
+function toggleArray(list: string[], value: string) {
+  return list.includes(value) ? list.filter(item => item !== value) : [...list, value]
+}
+
+export function LibraryPage({
+  initialMedia, initialDomain, initialTechniqueId, initialQuery = '',
+  onCapture, onToggleTechniqueBasket, ...actions
+}: LibraryPageProps) {
   const { locale, t, copy } = useCopy()
   const view = usePureGallery()
   const [media, setMedia] = useState(initialMedia)
-  const [domain, setDomain] = useState(initialDomain && applicableDomains(initialMedia).includes(initialDomain)
-    ? initialDomain : undefined)
+  const [selectedDomains, setSelectedDomains] = useState<DomainSlug[]>(() =>
+    initialDomain && applicableDomains(initialMedia).includes(initialDomain) ? [initialDomain] : [],
+  )
   const [selected, setSelected] = useState(initialTechniqueId)
+  useEffect(() => {
+    if (initialTechniqueId) window.scrollTo?.({ top: 0 })
+  }, [initialTechniqueId])
   const [excluded, setExcluded] = useState<string[]>([])
   const [query, setQuery] = useState(initialQuery)
-  const [sort, setSort] = useState('relevance')
-  const [facets, setFacets] = useState(blankFacets)
-  const [expanded, setExpanded] = useState(false)
+  const [sort, setSort] = useState('featured')
+  const [facets, setFacets] = useState<FacetState>(blankFacets)
+  const [facetOpen, setFacetOpen] = useState(false)
   const snapshot = useTaxonomySnapshot()
   const domains = snapshot.data?.domains ?? []
   const techniques = snapshot.data?.techniques ?? []
   const active = techniques.find(item => item.id === selected)
-  const slug = active ? domains.find(item => item.id === active.domainId)?.slug : domain
-  const domainId = domains.find(item => item.slug === slug)?.id
+  const activeDomainSlug = active ? domains.find(item => item.id === active.domainId)?.slug : undefined
+  const effectiveDomains = activeDomainSlug
+    ? [activeDomainSlug]
+    : selectedDomains
+  const effectiveDomainIds = new Set(domains.filter(item => effectiveDomains.includes(item.slug)).map(item => item.id))
+  const primaryDomainId = effectiveDomains.length === 1 ? domains.find(item => item.slug === effectiveDomains[0])?.id : undefined
+
   const term = useDebouncedTerm(query)
-  const uses = useDebouncedTerm(facets.useTags)
-  const styles = useDebouncedTerm(facets.styleTags)
+  const customUses = useDebouncedTerm(facets.customUse)
+  const customStyles = useDebouncedTerm(facets.customStyle)
+  const allUses = [...new Set([...facets.uses, ...customUses.split(/[,，]/).map(s => s.trim()).filter(Boolean)])]
+  const allStyles = [...new Set([...facets.styles, ...customStyles.split(/[,，]/).map(s => s.trim()).filter(Boolean)])]
+  const activeFacetCount = allUses.length + allStyles.length + (facets.licenseType ? 1 : 0)
+
   const params = new URLSearchParams({ sort, limit: '36' })
   if (term) params.set('query', term)
   if (media) params.set('mediaType', media)
-  if (slug) params.set('domains', slug)
+  for (const slug of effectiveDomains) params.append('domains', slug)
   if (selected) params.set('techniqueIds', selected)
   for (const id of excluded) params.append('excludeTechniqueIds', id)
-  for (const [key, value] of [['useTags', uses], ['styleTags', styles]] as const) {
-    for (const tag of value.split(/[,，]/).map(s => s.trim()).filter(Boolean)) params.append(key, tag)
-  }
+  for (const tag of allUses) params.append('useTags', tag)
+  for (const tag of allStyles) params.append('styleTags', tag)
   if (facets.licenseType) params.set('licenseType', facets.licenseType)
+
   const search = useInfiniteQuery({
     queryKey: ['search', 'library', params.toString()], initialPageParam: '',
     queryFn: ({ signal, pageParam }) => discoveryApi<SearchPage>(
@@ -110,91 +150,214 @@ export function LibraryPage({ initialMedia, initialDomain, initialTechniqueId, i
   })
   const first = search.data?.pages[0]
   const items = [...new Map(search.data?.pages.flatMap(page => page.items.map(item => [item.id, item] as const))).values()]
+
   function reset() {
-    setQuery(''); setDomain(undefined); setSelected(undefined); setExcluded([])
-    setMedia(undefined); setFacets(blankFacets); setSort('relevance')
+    setQuery(''); setSelectedDomains([]); setSelected(undefined); setExcluded([])
+    setMedia(undefined); setFacets(blankFacets); setSort('featured')
   }
   function choose(id: string) {
     const item = techniques.find(row => row.id === id)
     const next = domains.find(row => row.id === item?.domainId)?.slug
     if (next && !applicableDomains(media).includes(next)) setMedia(undefined)
     setSelected(id)
-    setDomain(next)
+    setSelectedDomains(next ? [next] : [])
     setExcluded(current => current.filter(other => other !== id))
     setQuery('')
   }
   function pill(item: TechniqueDto) {
     const label = names(item, locale)[0]
     const omit = excluded.includes(item.id)
-    return <span className="gl-technique" key={item.id} data-excluded={omit}>
-      <button aria-pressed={selected === item.id} onClick={() =>
-        selected === item.id ? setSelected(undefined) : choose(item.id)}>{label}</button>
-      <button aria-pressed={omit} aria-label={(omit ? copy.include : copy.exclude) + ' ' + label}
-        onClick={() => {
-          if (selected === item.id) setSelected(undefined)
-          setExcluded(omit ? excluded.filter(id => id !== item.id) : [...excluded, item.id])
-        }}>{omit ? <X /> : <Minus />}</button>
-    </span>
+    return (
+      <span className="gl-technique" key={item.id} data-excluded={omit}>
+        <button type="button" aria-pressed={selected === item.id} onClick={() =>
+          selected === item.id ? setSelected(undefined) : choose(item.id)}>{label}</button>
+        <button type="button" aria-pressed={omit} aria-label={(omit ? copy.include : copy.exclude) + ' ' + label}
+          onClick={() => {
+            if (selected === item.id) setSelected(undefined)
+            setExcluded(omit ? excluded.filter(id => id !== item.id) : [...excluded, item.id])
+          }}>{omit ? <X /> : <Minus />}</button>
+      </span>
+    )
   }
-  return <div className="page gl-library">
-    <header className="gl-filters">
-      <div className="gl-line gl-heading">
-        <h1>{t('library')}</h1>
-        <label className="gl-query"><Search /><input type="search" aria-label={t('search')} maxLength={256}
-          value={query} placeholder={copy.search} onChange={event => setQuery(event.target.value)} /></label>
-      </div>
-      <GalleryControls {...view} media={media} setMedia={next => {
-        setMedia(next)
-        if (slug && !applicableDomains(next).includes(slug)) { setDomain(undefined); setSelected(undefined) }
-        setExcluded([])
-      }} />
-      <div className="gl-line gl-domains" role="group" aria-label={t('domains')}>
-        {applicableDomains(media).map(value =>
-          <button className="gl-pill" data-domain={value} key={value} aria-expanded={value === slug}
-            aria-pressed={value === slug} onClick={() => {
-              setDomain(value === slug ? undefined : value); setSelected(undefined)
-            }}><i className="domain-dot" />{t(value)}</button>)}
-        <button className="gl-pill" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <SlidersHorizontal />{copy.filters}
-        </button>
-      </div>
-      {(slug || excluded.length > 0) && <div className="gl-line">
-        {techniques.filter(row => row.domainId === domainId || excluded.includes(row.id)).map(pill)}
-      </div>}
-      {expanded && <div className="gl-form gl-facets">
-        {(['useTags', 'styleTags'] as const).map(key => <label key={key}>{key === 'useTags' ? copy.uses : copy.styles}
-          <input value={facets[key]} placeholder={copy.tagsHint} maxLength={128}
-            onChange={event => setFacets({ ...facets, [key]: event.target.value })} />
-        </label>)}
-        <label>{copy.license}<select value={facets.licenseType}
-          onChange={event => setFacets({ ...facets, licenseType: event.target.value })}>
-          <option value="">{copy.all}</option>
-          {LicenseTypeSchema.options.map(value => <option key={value} value={value}>{t(licenses[value])}</option>)}
-        </select></label>
-      </div>}
-      {snapshot.isError && <button className="gl-link" onClick={() => void snapshot.refetch()}>{t('retry')}</button>}
-      {!!first?.matchedTechniques.length && <div className="gl-line">{copy.matches}
-        {first.matchedTechniques.map(pill)}
-      </div>}
-      {active && <InlineSmartTagBar key={active.id} technique={active} techniques={techniques} domains={domains}
-        onSelectTechnique={choose} onSelectAsset={actions.onSelectAsset} onToggleBasket={actions.onToggleBasket}
-        onToggleTechniqueBasket={onToggleTechniqueBasket} />}
-      <div className="gl-line gl-results">
+
+  return (
+    <div className="page gl-library">
+      <header className="gl-filters gl-sticky-bar">
+        <div className="gl-line gl-r1">
+          <GalleryControls {...view} media={media} setMedia={next => {
+            setMedia(next)
+            const allowed = applicableDomains(next)
+            setSelectedDomains(prev => prev.filter(slug => allowed.includes(slug)))
+            if (activeDomainSlug && !allowed.includes(activeDomainSlug)) setSelected(undefined)
+            setExcluded([])
+          }} />
+          <label className="gl-query gl-inline-query">
+            <Search />
+            <input type="search" aria-label={t('search')} maxLength={256}
+              value={query} placeholder={copy.search} onChange={event => setQuery(event.target.value)} />
+          </label>
+        </div>
+
+        <div className="gl-line gl-domains" role="group" aria-label={t('domains')}>
+          {applicableDomains(media).map(value => {
+            const pressed = effectiveDomains.includes(value)
+            return (
+              <button type="button" className="gl-pill" data-domain={value} key={value}
+                aria-expanded={pressed} aria-pressed={pressed} onClick={() => {
+                  setSelected(undefined)
+                  setSelectedDomains(prev => prev.includes(value) ? prev.filter(s => s !== value) : [...prev, value])
+                }}><i className="domain-dot" />{t(value)}</button>
+            )
+          })}
+          <div className="gl-line gl-bar-right">
+            <Popover.Root open={facetOpen} onOpenChange={setFacetOpen}>
+              <Popover.Trigger render={
+                <button type="button" className={activeFacetCount > 0 ? 'gl-pill is-active' : 'gl-pill'}
+                  aria-expanded={facetOpen}>
+                  <SlidersHorizontal />{copy.filters}{activeFacetCount > 0 ? ` · ${activeFacetCount}` : ''}
+                </button>
+              } />
+              <Popover.Portal>
+                <Popover.Positioner className="popover-positioner" sideOffset={8} align="end">
+                  <Popover.Popup className="gl-fpanel">
+                    <div className="gl-fgrp">
+                      <span>{copy.uses}</span>
+                      <div className="gl-fchips">
+                        {copy.usePresets.map(tag => (
+                          <button type="button" key={tag} className="gl-pill sm"
+                            aria-pressed={facets.uses.includes(tag)}
+                            onClick={() => setFacets(f => ({ ...f, uses: toggleArray(f.uses, tag) }))}>
+                            {tag}
+                          </button>
+                        ))}
+                        <input className="gl-finput" value={facets.customUse} placeholder={copy.tagsHint} maxLength={128}
+                          aria-label={copy.uses} onChange={e => setFacets(f => ({ ...f, customUse: e.target.value }))} />
+                      </div>
+                    </div>
+                    <div className="gl-fgrp">
+                      <span>{copy.styles}</span>
+                      <div className="gl-fchips">
+                        {copy.stylePresets.map(tag => (
+                          <button type="button" key={tag} className="gl-pill sm"
+                            aria-pressed={facets.styles.includes(tag)}
+                            onClick={() => setFacets(f => ({ ...f, styles: toggleArray(f.styles, tag) }))}>
+                            {tag}
+                          </button>
+                        ))}
+                        <input className="gl-finput" value={facets.customStyle} placeholder={copy.tagsHint} maxLength={128}
+                          aria-label={copy.styles} onChange={e => setFacets(f => ({ ...f, customStyle: e.target.value }))} />
+                      </div>
+                    </div>
+                    <div className="gl-fgrp">
+                      <span>{copy.license}</span>
+                      <div className="gl-fchips">
+                        {LicenseTypeSchema.options.map(value => (
+                          <button type="button" key={value} className="gl-pill sm"
+                            aria-pressed={facets.licenseType === value}
+                            onClick={() => setFacets(f => ({ ...f, licenseType: f.licenseType === value ? '' : value }))}>
+                            {t(licenses[value])}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="gl-ffoot">
+                      <span className="gl-fcount">{first ? `${first.totalCount} ${copy.results}` : ''}</span>
+                      <button type="button" className="btn ghost sm" onClick={() => setFacets(blankFacets)}>{copy.reset}</button>
+                      <button type="button" className="btn sm" onClick={() => setFacetOpen(false)}>{copy.done}</button>
+                    </div>
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+            <select aria-label={copy.sort} className="gl-sort" value={sort} onChange={event => setSort(event.target.value)}>
+              {(['featured', 'citations', 'newest', 'relevance'] as const).map(key =>
+                <option value={key} key={key}>{copy[key]}</option>)}
+            </select>
+          </div>
+        </div>
+
+        {activeFacetCount > 0 && (
+          <div className="gl-line gl-r2">
+            {facets.uses.map(tag => (
+              <button type="button" key={'u-' + tag} className="gl-pill sm is-active"
+                onClick={() => setFacets(f => ({ ...f, uses: f.uses.filter(x => x !== tag) }))}>
+                {copy.uses}: {tag} <X />
+              </button>
+            ))}
+            {facets.styles.map(tag => (
+              <button type="button" key={'s-' + tag} className="gl-pill sm is-active"
+                onClick={() => setFacets(f => ({ ...f, styles: f.styles.filter(x => x !== tag) }))}>
+                {copy.styles}: {tag} <X />
+              </button>
+            ))}
+            {facets.licenseType && (
+              <button type="button" className="gl-pill sm is-active"
+                onClick={() => setFacets(f => ({ ...f, licenseType: '' }))}>
+                {copy.license}: {t(licenses[facets.licenseType])} <X />
+              </button>
+            )}
+            <button type="button" className="gl-link" onClick={reset}>{copy.reset}</button>
+          </div>
+        )}
+
+        {snapshot.isError && <button type="button" className="gl-link" onClick={() => void snapshot.refetch()}>{t('retry')}</button>}
+        {!!first?.matchedTechniques.length && (
+          <div className="gl-line">
+            <span className="gl-meta-label">{copy.matches}</span>
+            {first.matchedTechniques.map(pill)}
+          </div>
+        )}
+      </header>
+
+      {(effectiveDomains.length > 0 || excluded.length > 0) && (
+        <div className="gl-subtechs">
+          {effectiveDomains.length === 1 && (
+            <span className="gl-subtech-dom">{t(effectiveDomains[0]!)} ›</span>
+          )}
+          <div className="gl-line">
+            {techniques.filter(row => effectiveDomainIds.has(row.domainId) || excluded.includes(row.id)).map(pill)}
+          </div>
+          {!active && !!domains.length && <ProposeTag domains={domains} domainId={primaryDomainId} />}
+        </div>
+      )}
+
+      {active && (
+        <div className="gl-knowledge-wrap">
+          <InlineSmartTagBar key={active.id} technique={active} techniques={techniques} domains={domains}
+            onSelectTechnique={choose} onSelectAsset={actions.onSelectAsset} onToggleBasket={actions.onToggleBasket}
+            onToggleTechniqueBasket={onToggleTechniqueBasket} />
+        </div>
+      )}
+
+      <div className="gl-line gl-results-bar">
         <span role="status">{first ? `${first.totalCount} ${copy.results}` : search.isPending ? copy.loading : null}</span>
-        {!active && !!domains.length && <ProposeTag domains={domains} domainId={domainId} />}
-        <button className="gl-link" onClick={reset}>{copy.reset}</button>
-        <select aria-label={copy.sort} value={sort} onChange={event => setSort(event.target.value)}>
-          {(['relevance', 'newest', 'citations', 'featured'] as const).map(key =>
-            <option value={key} key={key}>{copy[key]}</option>)}
-        </select>
+        {!effectiveDomains.length && !active && !!domains.length && <ProposeTag domains={domains} />}
+        {(query || media || effectiveDomains.length > 0 || selected || excluded.length > 0 || activeFacetCount > 0) && (
+          <button type="button" className="gl-link" onClick={reset}>{copy.reset}</button>
+        )}
       </div>
-    </header>
-    {search.isError ? <p role="alert">{t('request_failed')} <button className="gl-link"
-      onClick={() => void search.refetch()}>{t('retry')}</button></p>
-      : first && !items.length ? <section className="empty-state"><h2>{copy.noMatches}</h2><p>{copy.tryAgain}</p>
-        <button className="btn secondary" onClick={reset}>{copy.browse}</button></section>
-      : <VirtualGallery items={items} pure={view.pure} actions={actions} />}
-    {search.hasNextPage && <button className="btn secondary gl-more" disabled={search.isFetchingNextPage}
-      onClick={() => void search.fetchNextPage()}>{search.isFetchingNextPage ? copy.loading : copy.more}</button>}
-  </div>
+
+      {search.isError ? (
+        <p role="alert">{t('request_failed')} <button type="button" className="gl-link"
+          onClick={() => void search.refetch()}>{t('retry')}</button></p>
+      ) : first && !items.length ? (
+        <section className="empty-state">
+          <h2>{copy.noMatches}</h2>
+          <p>{copy.tryAgain}</p>
+          <div className="gl-line">
+            <button type="button" className="btn secondary" onClick={reset}>{copy.browse}</button>
+            {onCapture && <button type="button" className="btn primary" onClick={onCapture}><Plus />{t('capture')}</button>}
+          </div>
+        </section>
+      ) : (
+        <VirtualGallery items={items} pure={view.pure} media={media} actions={actions} />
+      )}
+      {search.hasNextPage && (
+        <button type="button" className="btn secondary gl-more" disabled={search.isFetchingNextPage}
+          onClick={() => void search.fetchNextPage()}>
+          {search.isFetchingNextPage ? copy.loading : copy.more}
+        </button>
+      )}
+    </div>
+  )
 }

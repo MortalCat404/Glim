@@ -1,18 +1,22 @@
-import type { UserRole } from '@glim/contracts'
+import type { CollectionDto, UserDto } from '@glim/contracts'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Box, PanelLeft, X } from 'lucide-react'
+import { Box, Ellipsis, Folder, PanelLeft, X } from 'lucide-react'
 import { validateSandboxOrigin } from '../components/sandbox/sandbox-config.js'
 import { BrandMark } from '../components/ui/BrandMark.js'
 import { Button } from '../components/ui/Button.js'
 import { Tooltip } from '../components/ui/Tooltip.js'
+import { referenceApi } from '../features/detail/reference-api.js'
 import { useLocale } from '../i18n/locale.js'
 import { navigation } from './navigation.js'
+import { AccountMenu, roleMessageKeys } from './Topbar.js'
 
 interface SidebarProps {
-  role: UserRole
-  mode: 'full' | 'rail' | 'drawer'
+  user: UserDto
+  mode: 'full' | 'rail' | 'drawer' | 'collapsed'
   onToggle: () => void
   onNavigate: () => void
+  onOpenShortcuts: () => void
 }
 
 function SandboxStatus({ rail }: { rail: boolean }) {
@@ -22,16 +26,43 @@ function SandboxStatus({ rail }: { rail: boolean }) {
   return (
     <Tooltip label={config.enabled ? status : t('sandbox_hint')} side="right">
       <div className="sandbox-status" tabIndex={0} role="status" data-enabled={config.enabled} aria-label={status}>
-        <Box />{!rail && status}
+        <Box />{!rail && <span>{status}</span>}
       </div>
     </Tooltip>
   )
 }
 
-export function Sidebar({ mode, role, onToggle, onNavigate }: SidebarProps) {
+export function Sidebar({ mode, user, onToggle, onNavigate, onOpenShortcuts }: SidebarProps) {
   const { t } = useLocale()
   const rail = mode === 'rail'
   const toggle = t(rail ? 'expand_sidebar' : 'collapse_sidebar')
+
+  const inboxQuery = useQuery({
+    queryKey: ['inbox', 'sidebar-count'],
+    queryFn: async ({ signal }) => {
+      const response = await fetch('/api/v1/inbox?limit=50', {
+        credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', signal,
+      })
+      if (!response.ok) return 0
+      const data = await response.json() as { items?: unknown[] }
+      return Array.isArray(data.items) ? data.items.length : 0
+    },
+    staleTime: 30_000,
+    retry: false,
+  })
+
+  const collectionsQuery = useQuery({
+    queryKey: ['collections', 'sidebar'],
+    queryFn: ({ signal }) => referenceApi<CollectionDto[]>('collections', 'GET', undefined, signal),
+    staleTime: 30_000,
+    retry: false,
+  })
+
+  const inboxCount = inboxQuery.data ?? 0
+  const allCollections = collectionsQuery.data ?? []
+  const favCollection = allCollections.find(row => row.isFavorite && row.ownerId === user.id)
+  const sharedCollections = allCollections.filter(row => row.isShared && !row.isFavorite).slice(0, 3)
+
   return (
     <aside className="sidebar" data-mode={mode}>
       <div className="sidebar-head">
@@ -43,24 +74,62 @@ export function Sidebar({ mode, role, onToggle, onNavigate }: SidebarProps) {
         </Tooltip>
       </div>
       <nav aria-label={t('navigation')} className="sidebar-nav">
-        {navigation(role).map(({ title, links }) => (
+        {navigation(user.role).map(({ title, links }) => (
           <div className="nav-group" key={title ?? 'primary'}>
-            {title && <h2>{t(title)}</h2>}
+            {title === 'personal' ? (
+              <div className="nav-group-head">
+                <h2>{t(title)}</h2>
+                <Link to="/collections" onClick={onNavigate}>{t('all')}</Link>
+              </div>
+            ) : title ? (
+              <h2>{t(title)}</h2>
+            ) : null}
             {links.map(({ to, label, icon: Icon, search }) => {
+              const isInbox = label === 'inbox'
+              const isFav = label === 'favorites'
+              const badgeCount = isInbox ? inboxCount : isFav ? (favCollection?.itemCount ?? 0) : 0
               const link = (
                 <Link key={label} to={to} search={search ?? {}} activeOptions={{ exact: true }}
                   className="nav-link" onClick={onNavigate} aria-label={t(label)}
                   data-media={search?.media} data-domain={search?.domain}>
                   {!rail && search?.domain ? <span className="domain-dot" /> : <Icon />}
-                  {!rail && t(label)}
+                  {!rail && <span className="nav-lb">{t(label)}</span>}
+                  {!rail && isInbox && inboxCount > 0 && <span className="nav-pill-cnt">{inboxCount}</span>}
+                  {!rail && isFav && badgeCount > 0 && <span className="nav-cnt">{badgeCount}</span>}
+                  {rail && isInbox && inboxCount > 0 && <span className="rail-badge">{inboxCount}</span>}
                 </Link>
               )
-              return rail ? <Tooltip key={label} side="right" label={t(label)}>{link}</Tooltip> : link
+              return rail ? (
+                <Tooltip key={label} side="right" label={badgeCount > 0 ? `${t(label)} (${badgeCount})` : t(label)}>
+                  {link}
+                </Tooltip>
+              ) : link
             })}
+            {!rail && title === 'personal' && sharedCollections.map(collection => (
+              <Link key={collection.id} to="/collections" search={{}} className="nav-link" onClick={onNavigate}>
+                <Folder />
+                <span className="nav-lb">{collection.name}</span>
+                {collection.itemCount > 0 && <span className="nav-cnt">{collection.itemCount}</span>}
+              </Link>
+            ))}
           </div>
         ))}
       </nav>
-      <div className="sidebar-foot"><SandboxStatus rail={rail} /></div>
+      <div className="sidebar-foot">
+        <SandboxStatus rail={rail} />
+        <AccountMenu user={user} onOpenShortcuts={onOpenShortcuts} trigger={
+          <button type="button" className="sb-user" aria-label={t('account')}>
+            <span className="sb-avatar" aria-hidden="true">{Array.from(user.name)[0]?.toUpperCase()}</span>
+            {!rail && <>
+              <span className="sb-user-meta">
+                <span className="sb-user-name">{user.name}</span>
+                <span className="sb-user-role">{t(roleMessageKeys[user.role])}</span>
+              </span>
+              <Ellipsis />
+            </>}
+          </button>
+        } />
+      </div>
     </aside>
   )
 }

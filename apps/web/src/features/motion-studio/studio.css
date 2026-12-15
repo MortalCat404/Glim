@@ -32,6 +32,7 @@
 .ms-recording video { max-height: 38dvh; background: var(--bg); }
 .ms-toolbar { margin-bottom: 8px; }
 .ms-toolbar span { margin-right: auto; font: 12px var(--mono); color: var(--text-2); }
+.ms-tpl-select { width: auto; height: 28px; padding: 0 24px 0 9px; font-size: 12.5px; }
 .ms-split { height: clamp(300px, 43dvh, 540px); border: 1px solid var(--line-2); border-radius: var(--r-md); overflow: hidden; }
 .ms-editor, .ms-preview { height: 100%; }
 .ms-handle { flex: 0 0 7px; background: var(--surface-3); }
@@ -41,10 +42,14 @@
   overflow: auto;
   color: var(--text-2);
   background: radial-gradient(var(--line-2) 1px, transparent 1px) 0 0 / 16px 16px var(--surface);
+  display: flex;
+  flex-direction: column;
 }
-.ms-preview > strong { display: block; color: var(--text); margin-bottom: 12px; }
-.ms-preview > p { font-size: 13px; margin-bottom: 10px; }
-.ms-preview > div { height: calc(100% - 80px); }
+.ms-preview > strong { display: block; color: var(--text); margin-bottom: 10px; flex: none; }
+.ms-preview > p { font-size: 13px; margin-bottom: 10px; flex: none; }
+.ms-preview > div { flex: 1; min-height: 200px; display: flex; flex-direction: column; }
+.ms-preview .ms-stage-frame { flex: 1; min-height: 180px; }
+.ms-preview .ms-sandbox-bar { padding: 8px 0 0; border-top: 0; background: transparent; }
 .ms-params { display: grid; grid-template-columns: 1fr 2fr repeat(3, .82fr); gap: 10px; margin-top: 16px; }
 .ms-params legend { font-weight: 600; margin-bottom: 6px; }
 .ms-easing { position: relative; }

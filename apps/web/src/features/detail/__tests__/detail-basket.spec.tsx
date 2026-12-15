@@ -10,7 +10,7 @@ import { ReferenceBasketDrawer } from '../../basket/ReferenceBasketDrawer.js'
 import { AssetDetailDrawer } from '../AssetDetailDrawer.js'
 import { AssetTombstoneView } from '../AssetTombstoneView.js'
 import { ClipboardCopyFallbackDialog, copyTextWithFallback } from '../ClipboardCopyFallbackDialog.js'
-import { ConflictWarnings } from '../reference-ui.js'
+import { ConflictWarnings, normalizeAvoidKey, resolveDoNotBorrow } from '../reference-ui.js'
 import { ArchivedError, citeCopies, referenceApi } from '../reference-api.js'
 
 // Vitest uses Node in this workspace. Flush the captured React layout callbacks
@@ -136,5 +136,13 @@ describe('detail and basket', () => {
     expect(markup).toContain('A-17')
     expect(markup).toContain('Retired')
     expect(markup).not.toMatch(/href=|<video|<img|<iframe/)
+  })
+
+  it('normalizes avoid keys across locales so switching language never orphans selections', () => {
+    expect(normalizeAvoidKey('品牌标识')).toBe('branding')
+    expect(normalizeAvoidKey('Subject')).toBe('subject')
+    expect(resolveDoNotBorrow(['branding', 'palette', 'composition'], 'zh-CN')).toEqual(['品牌元素', '配色', '构图'])
+    expect(resolveDoNotBorrow(['branding', 'palette', 'composition'], 'en')).toEqual(['Branding', 'Color palette', 'Composition'])
+    expect(resolveDoNotBorrow(['主体形象', 'Original copy'], 'en')).toEqual(['Subject', 'Copy & type'])
   })
 })

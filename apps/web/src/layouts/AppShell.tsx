@@ -1,15 +1,14 @@
 import type { UserDto } from '@glim/contracts'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowUpRight } from 'lucide-react'
+import { Upload } from 'lucide-react'
 import {
-  createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore,
+  createContext, lazy, Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { createPortal } from 'react-dom'
-import { Button } from '../components/ui/Button.js'
 import { Dialog } from '../components/ui/Dialog.js'
-import { ReferenceBasketDrawer, useBasket } from '../features/basket/index.js'
+import { useToast } from '../components/ui/Toast.js'
+import { ReferenceBasketDrawer } from '../features/basket/index.js'
 import { CaptureWorkbench } from '../features/capture/index.js'
 import { isEditing, readTransfer } from '../features/capture/shortcuts.js'
 import { AssetDetailDrawer } from '../features/detail/index.js'
@@ -17,6 +16,7 @@ import { useMotionCopy } from '../features/motion-studio/copy.js'
 import { CommandSearchPalette, useDomainEventsInvalidation } from '../features/search/index.js'
 import { useLocale } from '../i18n/locale.js'
 import { playbackCoordinator } from '../lib/playback/coordinator.js'
+import { pureGalleryStore } from '../lib/preferences.js'
 import { Sidebar } from './Sidebar.js'
 import { Topbar, type Panel } from './Topbar.js'
 import '../features/motion-studio/studio.css'
@@ -54,39 +54,39 @@ function onResize(update: () => void) {
   return () => { for (const list of lists) list.removeEventListener('change', update) }
 }
 
-// The current basket has no per-item action slot. Attach accessible buttons
-// to the portaled rows, matching by asset code rather than by list position.
-function BasketActions({ onOpenAsset }: { onOpenAsset: (id: string) => void }) {
-  const { items } = useBasket()
-  const { open } = useMotionCopy()
-  const [rows, setRows] = useState(new Map<string, Element>())
-  useLayoutEffect(() => {
-    if (!items.length) return
-    function attach() {
-      const targets = new Map<string, Element>()
-      for (const row of document.querySelectorAll('.ref-panel .ref-list > .ref-row')) {
-        const code = row.querySelector('summary strong')?.textContent
-        if (code) targets.set(code, row)
-      }
-      if (!targets.size) return false
-      setRows(targets)
-      return true
-    }
-    if (attach()) return
-    const observer = new MutationObserver(() => { if (attach()) observer.disconnect() })
-    observer.observe(document.body, { childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [items])
-  return items.map(item => {
-    const row = rows.get(item.code)
-    return row && createPortal(<Button size="icon" variant="ghost" aria-label={open + ' ' + item.code}
-      onClick={() => onOpenAsset(item.assetId)}><ArrowUpRight /></Button>, row, item.assetId)
-  })
-}
+const shortcutRows = {
+  'zh-CN': [
+    ['⌘K', '全局搜索'],
+    ['⌘V', '粘贴图片或链接收录'],
+    ['[', '收起 / 展开左侧导航栏'],
+    ['V', '切换简约看图（纯视觉浏览） / 标准视图'],
+    ['S', '收藏或归入合集（详情页 / 悬停卡片）'],
+    ['B', '加入引用篮（详情页 / 悬停卡片）或开关引用篮'],
+    ['C', '复制提示词（详情页 / 悬停卡片）'],
+    ['I / O', '视频打入点 / 出点（收录剪辑条）'],
+    ['J / K', '收件箱切换下一条 / 上一条'],
+    ['Esc', '关闭当前浮层'],
+    ['?', '打开快捷键说明'],
+  ],
+  en: [
+    ['⌘K', 'Global command search'],
+    ['⌘V', 'Paste image or URL to capture'],
+    ['[', 'Collapse / expand sidebar'],
+    ['V', 'Toggle Gallery View / Standard View'],
+    ['S', 'Bookmark or organize into collections (Detail / hovered card)'],
+    ['B', 'Add to Reference Basket (Detail / hovered card) or toggle Basket'],
+    ['C', 'Copy prompt (Detail / hovered card)'],
+    ['I / O', 'Set In / Out points (Capture trimmer)'],
+    ['J / K', 'Next / Previous item in Inbox'],
+    ['Esc', 'Close active sheet or overlay'],
+    ['?', 'Show keyboard shortcuts'],
+  ],
+} as const
 
 export function AppShell({ user, children }: { user: UserDto; children: ReactNode }) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const copy = useMotionCopy()
+  const notify = useToast()
   const navigate = useNavigate()
   const client = useQueryClient()
   useDomainEventsInvalidation()
@@ -96,7 +96,9 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
   const [detailAssetId, setDetailAssetId] = useState<string>()
   const [captureTab, setTab] = useState<CaptureTab>('media')
   const [pasted, setPasted] = useState<File | string | null>(null)
-  const mode = screen === 'full' && collapsed ? 'rail' : screen
+  const [draggingFiles, setDraggingFiles] = useState(false)
+  const dragDepth = useRef(0)
+  const mode = screen === 'full' && collapsed ? 'collapsed' : screen
   const close = () => { setPanel(null); setPasted(null) }
   useEffect(() => { setPanel(current => current === 'drawer' ? null : current) }, [screen])
 
@@ -116,7 +118,7 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
   }
   function saved() {
     close()
-    void client.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox'].includes(String(q.queryKey[0])) })
+    void client.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox', 'collections'].includes(String(q.queryKey[0])) })
   }
   const shell: ShellActions = {
     user, openCapture, openAssetDetail,
@@ -128,9 +130,17 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.repeat || event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return
+      if (event.repeat || event.defaultPrevented || event.isComposing || event.altKey) return
       if (isEditing(document.activeElement) || event.composedPath().some(isEditing)) return
-      if (panel !== 'drawer' && (panel || playbackCoordinator.getSnapshot().detailOwnerId)) return
+      const hasDetail = !!playbackCoordinator.getSnapshot().detailOwnerId
+      if (event.key === '?' && !event.metaKey && !event.ctrlKey) {
+        if (panel && panel !== 'shortcuts') return
+        event.preventDefault()
+        setPanel(current => current === 'shortcuts' ? null : 'shortcuts')
+        return
+      }
+      if (event.shiftKey) return
+      if (panel !== 'drawer' && (panel || hasDetail)) return
       const key = event.key.toLowerCase()
       if (event.metaKey || event.ctrlKey) {
         // The palette also handles Cmd+K in the capture phase. Leave Cmd+V
@@ -139,7 +149,17 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
         setPanel('search')
       } else if (key === '[') toggle()
       else if (key === 'b' && !panel) setPanel('basket')
-      else return
+      else if (key === 'v' && !panel) {
+        const next = !pureGalleryStore.getSnapshot()
+        pureGalleryStore.set(next)
+        notify({
+          text: next
+            ? (locale === 'en'
+              ? 'Gallery View enabled — pure visual stream (press V to exit)'
+              : '已开启简约看图：仅展示纯视觉内容，悬停可看标题与快捷操作（按 V 切回）')
+            : (locale === 'en' ? 'Switched to Standard View' : '已切换回标准视图'),
+        })
+      } else return
       event.preventDefault()
     }
     function paste(event: ClipboardEvent) {
@@ -150,28 +170,73 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
       event.preventDefault()
       openCapture('media', source)
     }
+    function onDragEnter(event: DragEvent) {
+      if (panel === 'capture' || !event.dataTransfer?.types.includes('Files')) return
+      dragDepth.current += 1
+      setDraggingFiles(true)
+    }
+    function onDragOver(event: DragEvent) {
+      if (panel === 'capture' || !event.dataTransfer?.types.includes('Files')) return
+      event.preventDefault()
+    }
+    function onDragLeave() {
+      dragDepth.current = Math.max(0, dragDepth.current - 1)
+      if (dragDepth.current === 0) setDraggingFiles(false)
+    }
+    function onDrop(event: DragEvent) {
+      if (panel === 'capture') return
+      const file = event.dataTransfer?.files?.[0]
+      dragDepth.current = 0
+      setDraggingFiles(false)
+      if (!file) return
+      event.preventDefault()
+      openCapture('media', file)
+    }
     window.addEventListener('keydown', onKey)
     window.addEventListener('paste', paste)
+    window.addEventListener('dragenter', onDragEnter)
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('dragleave', onDragLeave)
+    window.addEventListener('drop', onDrop)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('paste', paste)
+      window.removeEventListener('dragenter', onDragEnter)
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('dragleave', onDragLeave)
+      window.removeEventListener('drop', onDrop)
     }
-  }, [screen, panel])
+  }, [screen, panel, locale, notify])
 
   return (
     <AppShellContext.Provider value={shell}>
       <div className="app-shell" data-mode={mode}>
-        {mode !== 'mobile' && <Sidebar role={user.role} mode={mode} onToggle={toggle} onNavigate={close} />}
+        {mode !== 'mobile' && (
+          <Sidebar user={user} mode={mode} onToggle={toggle} onNavigate={close}
+            onOpenShortcuts={() => setPanel('shortcuts')} />
+        )}
         <div className="workspace">
-          <Topbar user={user} mobile={mode === 'mobile'}
+          <Topbar user={user} mobile={mode === 'mobile'} collapsed={mode === 'collapsed'}
+            onExpandSidebar={toggle}
             open={next => next === 'capture' ? openCapture() : setPanel(next)} />
           <main>{children}</main>
         </div>
         <Dialog open={panel === 'drawer'} title={t('navigation')} drawer onClose={close}>
-          <Sidebar role={user.role} mode="drawer" onToggle={close} onNavigate={close} />
+          <Sidebar user={user} mode="drawer" onToggle={close} onNavigate={close}
+            onOpenShortcuts={() => setPanel('shortcuts')} />
+        </Dialog>
+        <Dialog open={panel === 'shortcuts'} title={t('keyboard_shortcuts')} onClose={close}>
+          <table className="shortcuts-table">
+            <tbody>
+              {shortcutRows[locale].map(([keys, desc]) => (
+                <tr key={keys}><td><kbd>{keys}</kbd></td><td>{desc}</td></tr>
+              ))}
+            </tbody>
+          </table>
         </Dialog>
         <CommandSearchPalette open={panel === 'search'} onOpenChange={open => setPanel(open ? 'search' : null)}
-          onSelectAsset={openAssetDetail} onSelectTechnique={shell.onSelectTechnique} onSearch={shell.onSearch} />
+          onSelectAsset={openAssetDetail} onSelectTechnique={shell.onSelectTechnique} onSearch={shell.onSearch}
+          onCapture={() => openCapture('media')} onOpenBasket={() => setPanel('basket')} />
         <Dialog open={panel === 'capture'} title={t('capture')} onClose={close}>
           <div className="ms-tabs" role="group" aria-label={t('capture')}>
             <button type="button" aria-pressed={captureTab === 'media'} onClick={() => setTab('media')}>{copy.media}</button>
@@ -182,9 +247,24 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
             : <Suspense fallback={<p role="status">{t('ui_motion')}…</p>}><MotionStudioWorkbench onSaved={saved} /></Suspense>)}
         </Dialog>
         <ReferenceBasketDrawer userId={user.id} open={panel === 'basket'} shortcut={false}
+          onOpenAsset={openAssetDetail}
           onOpenChange={open => setPanel(open ? 'basket' : null)} />
-        {panel === 'basket' && <BasketActions onOpenAsset={openAssetDetail} />}
-        {detailAssetId && <AssetDetailDrawer assetId={detailAssetId} onClose={() => setDetailAssetId(undefined)} />}
+        {detailAssetId && (
+          <AssetDetailDrawer assetId={detailAssetId} userId={user.id}
+            onArchived={() => void client.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox', 'collections'].includes(String(q.queryKey[0])) })}
+            onClose={() => setDetailAssetId(undefined)} />
+        )}
+        {draggingFiles && (
+          <div className="drag-overlay" role="status">
+            <div className="drag-pill">
+              <span className="drag-ic"><Upload /></span>
+              <div>
+                <div>{t('drop_to_capture')}</div>
+                <small>{t('drop_to_capture_hint')}</small>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </AppShellContext.Provider>
   )

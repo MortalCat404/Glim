@@ -3,6 +3,7 @@ import { useLocale } from '../../i18n/locale.js'
 const zh = {
   media: '文件与链接', entry: '动效起点', CODE: '代码', RECORDING: '录屏与曲线', IDEA: '灵感便签',
   editor: '动效代码', run: '运行预览', reset: '恢复示例', preview: '实时预览', starter: '按住试试',
+  template: '起步模板', tplSpring: '弹簧按钮', tplPulse: '脉冲波纹', tplCard: '3D 卡片倾斜', tplProgress: '丝滑进度条',
   invalidCode: '请输入有效代码，大小不超过 512 KiB。', previewError: '预览失败，请检查 TSX 和导入项。',
   recording: '选择录屏', curves: '动效参数', optional: '可选', custom: '自定义曲线',
   easing: '缓动曲线', duration: '时长（毫秒）', stiffness: '刚度', damping: '阻尼', mass: '质量',
@@ -18,6 +19,7 @@ const zh = {
 const copy = { 'zh-CN': zh, en: {
   media: 'Files & links', entry: 'Motion entry', CODE: 'Code', RECORDING: 'Recording & curves', IDEA: 'Idea note',
   editor: 'Motion code', run: 'Run preview', reset: 'Reset starter', preview: 'Live preview', starter: 'Press and hold',
+  template: 'Starter template', tplSpring: 'Spring button', tplPulse: 'Pulse rings', tplCard: '3D hover card', tplProgress: 'Smooth progress',
   invalidCode: 'Enter non-empty code up to 512 KiB.', previewError: 'Preview failed. Check the TSX and imports.',
   recording: 'Choose a recording', curves: 'Motion parameters', optional: 'Optional', custom: 'Custom curve',
   easing: 'Easing', duration: 'Duration (ms)', stiffness: 'Stiffness', damping: 'Damping', mass: 'Mass',

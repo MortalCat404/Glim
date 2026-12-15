@@ -5,14 +5,15 @@ import { useLocale } from '../i18n/locale.js'
 import { useTheme } from '../styles/theme.js'
 
 export function Preferences() {
-  const { theme, setTheme } = useTheme()
+  const { theme, toggleTheme } = useTheme()
   const { locale, setLocale, t } = useLocale()
   const dark = theme === 'dark'
   const label = t(dark ? 'light_mode' : 'dark_mode')
   return (
     <>
       <Tooltip label={label}>
-        <Button variant="ghost" size="icon" aria-label={label} onClick={() => setTheme(dark ? 'light' : 'dark')}>
+        <Button variant="ghost" size="icon" aria-label={label}
+          onClick={event => toggleTheme(event.currentTarget)}>
           {dark ? <Sun /> : <Moon />}
         </Button>
       </Tooltip>

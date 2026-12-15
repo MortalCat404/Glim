@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { validateSandboxOrigin } from '../sandbox-config.js'
 import { SingleActiveSandboxController } from '../single-active.js'
+import { ViewportSandboxPool } from '../viewport-pool.js'
 import { connectSandbox, type SandboxFrameProps } from '../SandboxFrame.js'
 import { MotionSandbox } from '../MotionSandbox.js'
 
@@ -115,6 +116,29 @@ describe('single active sandbox', () => {
     controller.deactivate('one')
     vi.advanceTimersByTime(20)
     expect(controller.activeId).toBe('two')
+  })
+})
+
+describe('viewport sandbox pool', () => {
+  it('caps concurrent visible slots, prioritizes higher visibility and hovered cards, and promotes on leave', () => {
+    const pool = new ViewportSandboxPool(3)
+    pool.join('edge', 0.1)
+    pool.join('a', 1)
+    pool.join('b', 0.9)
+    pool.join('c', 0.8)
+    expect(pool.activeCount).toBe(3)
+    expect(['a', 'b', 'c'].every(id => pool.isActive(id))).toBe(true)
+    expect(pool.isActive('edge')).toBe(false)
+    pool.setHovered('edge', true)
+    expect(pool.isActive('edge')).toBe(true)
+    expect(pool.isActive('c')).toBe(false)
+    pool.setHovered('edge', false)
+    pool.leave('b')
+    expect(pool.activeCount).toBe(3)
+    expect(pool.isActive('b')).toBe(false)
+    expect(pool.isActive('edge')).toBe(true)
+    for (const id of ['a', 'c', 'edge']) pool.leave(id)
+    expect(pool.activeCount).toBe(0)
   })
 })
 

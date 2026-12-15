@@ -9,9 +9,9 @@ export function ClipboardCopyFallbackDialog({ text, onClose, onCopied }: {
 }) {
   const { t } = useCopy()
   const field = useRef<HTMLTextAreaElement>(null)
-  return <ReferencePanel compact title={t('manual')} onClose={onClose} initialFocus={field}>
+  return <ReferencePanel variant="wide" title={t('manual')} onClose={onClose} initialFocus={field}>
     <p>{t('select')}</p>
-    <textarea ref={field} aria-label={t('manual')} className="ref-textarea" value={text} readOnly rows={8}
+    <textarea ref={field} aria-label={t('manual')} className="ref-textarea" value={text} readOnly rows={10}
       onFocus={event => event.currentTarget.select()}
       onCopy={event => {
         const el = event.currentTarget

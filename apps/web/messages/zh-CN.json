@@ -102,8 +102,19 @@
   "agents_copy": "这里将列出已连接的 Agent 和各自的访问范围。",
   "admin_title": "团队管理",
   "admin_copy": "成员邀请、账号管理和访问审计将在这里开放。",
-  "capture_copy": "收录功能将在下一阶段开放，届时可添加视频、图片和 UI 动效。",
+  "capture_copy": "支持粘贴图片/链接、拖拽媒体文件或编写 UI 动效代码快速收录。",
   "basket_copy": "引用篮是空的。添加参考素材后，可以在这里一起查看。",
   "browse_library": "浏览全部灵感",
-  "explore_domains": "按视觉维度浏览"
+  "explore_domains": "按视觉维度浏览",
+  "pure_view": "简约看图模式",
+  "exit_pure_view": "退出简约看图",
+  "shortcuts": "快捷键",
+  "keyboard_shortcuts": "快捷键说明",
+  "drop_to_capture": "松手收录到拾灵",
+  "drop_to_capture_hint": "支持图片、视频与动效录屏",
+  "all": "全部",
+  "short_internal": "内部原创",
+  "short_commercial": "可商用",
+  "short_inspo": "仅灵感",
+  "short_confidential": "保密"
 }

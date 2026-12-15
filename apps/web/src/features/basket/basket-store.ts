@@ -1,12 +1,16 @@
 import {
-  LicenseTypeSchema, PromptReferenceItemInputSchema, PromptTargetSchema, SharePickResolutionSchema,
-  type LicenseType, type PromptReferenceItemInput, type PromptTarget,
+  AssetDtoSchema, LicenseTypeSchema, MediaTypeSchema, PromptReferenceItemInputSchema, PromptTargetSchema,
+  SharePickResolutionSchema, type LicenseType, type MediaType, type PromptReferenceItemInput, type PromptTarget,
 } from '@glim/contracts'
 import { useSyncExternalStore } from 'react'
 
 export interface BasketItem extends PromptReferenceItemInput {
   code: string
   licenseType?: LicenseType | undefined
+  title?: string | null | undefined
+  mediaType?: MediaType | undefined
+  currentVersion?: number | undefined
+  segmentLabel?: string | null | undefined
 }
 export interface BasketState {
   items: BasketItem[]
@@ -15,7 +19,12 @@ export interface BasketState {
 }
 const initial: BasketState = { items: [], target: 'GENERAL_CHAT', taskDescription: '' }
 const itemSchema = PromptReferenceItemInputSchema.extend({
-  code: SharePickResolutionSchema.shape.items.element.shape.code, licenseType: LicenseTypeSchema.optional(),
+  code: SharePickResolutionSchema.shape.items.element.shape.code,
+  licenseType: LicenseTypeSchema.optional(),
+  title: AssetDtoSchema.shape.title.optional(),
+  mediaType: MediaTypeSchema.optional(),
+  currentVersion: AssetDtoSchema.shape.currentVersion.optional(),
+  segmentLabel: AssetDtoSchema.shape.title.optional(),
 })
 const listeners = new Set<() => void>()
 let storageKey = 'glim.reference-basket'

@@ -112,8 +112,10 @@ export function InlineSmartTagBar({ technique, techniques, domains, onSelectTech
   })
   const data = detail.isError ? undefined : detail.data
   const demo = data?.demoAsset ?? data?.examples[0]?.asset
-  const similar = data?.relations.filter(row => row.type === 'CONFUSABLE') ?? []
-  const related = data?.relations.filter(row => row.type === 'RELATED') ?? []
+  const dedupe = (items: TechniqueDetail['relations']) =>
+    [...new Map(items.map(row => [row.target.id, row] as const)).values()]
+  const similar = dedupe(data?.relations.filter(row => row.type === 'CONFUSABLE') ?? [])
+  const related = dedupe(data?.relations.filter(row => row.type === 'RELATED') ?? [])
   const [primary, secondary] = names(technique, locale)
   const snippet = locale === 'en' ? technique.promptSnippetEn || technique.promptSnippetZh
     : technique.promptSnippetZh || technique.promptSnippetEn

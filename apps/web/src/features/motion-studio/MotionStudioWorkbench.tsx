@@ -49,6 +49,62 @@ export default function SpringButton() {
 }`
 }
 
+function starterTemplates(label: string) {
+  return {
+    spring: starter(label),
+    pulse: `import { motion } from 'motion/react'
+
+export default function PulseRings() {
+  return (
+    <div style={{ position: 'relative', width: 120, height: 120, display: 'grid', placeItems: 'center' }}>
+      {[0, 0.55, 1.1].map(delay => (
+        <motion.span key={delay}
+          initial={{ scale: 0.4, opacity: 0.9 }}
+          animate={{ scale: 1.65, opacity: 0 }}
+          transition={{ duration: 1.8, delay, repeat: Infinity, ease: 'easeOut' }}
+          style={{ position: 'absolute', inset: 16, borderRadius: '50%', border: '2px solid #8983ff' }} />
+      ))}
+      <motion.div animate={{ scale: [1, 1.08, 1] }} transition={{ duration: 1.8, repeat: Infinity }}
+        style={{ width: 34, height: 34, borderRadius: '50%', background: '#69efd0' }} />
+    </div>
+  )
+}`,
+    card: `import { motion } from 'motion/react'
+
+export default function TiltCard() {
+  return (
+    <motion.div
+      whileHover={{ rotateX: -8, rotateY: 12, scale: 1.04 }}
+      transition={{ type: 'spring', stiffness: 280, damping: 20 }}
+      style={{
+        width: 196, height: 124, borderRadius: 18, padding: 18,
+        background: 'linear-gradient(135deg, #6c4acc, #2c2459)',
+        color: '#f5f4ff', display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
+        boxShadow: '0 18px 40px rgb(0 0 0 / 35%)', cursor: 'pointer',
+      }}>
+      <span style={{ fontSize: 12, opacity: 0.72, fontFamily: 'monospace' }}>GLIM · 3D TILT</span>
+      <strong style={{ fontSize: 18 }}>${label}</strong>
+    </motion.div>
+  )
+}`,
+    progress: `import { motion } from 'motion/react'
+
+export default function SmoothProgress() {
+  return (
+    <div style={{ width: 220, display: 'grid', gap: 10 }}>
+      <div style={{ height: 10, borderRadius: 999, background: '#26243a', overflow: 'hidden' }}>
+        <motion.div
+          animate={{ scaleX: [0.12, 1, 0.12] }}
+          transition={{ duration: 2.2, repeat: Infinity, ease: [0.22, 1, 0.36, 1] }}
+          style={{ height: '100%', transformOrigin: '0% 50%', background: 'linear-gradient(90deg, #8983ff, #69efd0)' }} />
+      </div>
+      <span style={{ fontSize: 12, fontFamily: 'monospace', color: '#9c9ab4', textAlign: 'center' }}>cubic-bezier(0.22, 1, 0.36, 1)</span>
+    </div>
+  )
+}`,
+  }
+}
+
 const narrow = '(max-width: 720px)'
 function watchWidth(update: () => void) {
   const media = window.matchMedia(narrow)
@@ -76,11 +132,26 @@ function CodePane({ code, change }: { code: string; change: (value: string) => v
     setFailed(false)
     reload(n => n + 1)
   }
+  const templates = starterTemplates(c.starter)
+  const [tpl, setTpl] = useState<keyof typeof templates>('spring')
   return <>
     <div className="ms-toolbar">
       <span>React · TSX</span>
+      <select aria-label={c.template} className="input ms-tpl-select" value={tpl}
+        onChange={event => {
+          const next = event.target.value as keyof typeof templates
+          setTpl(next)
+          const value = templates[next]
+          change(value)
+          run(value)
+        }}>
+        <option value="spring">{c.tplSpring}</option>
+        <option value="pulse">{c.tplPulse}</option>
+        <option value="card">{c.tplCard}</option>
+        <option value="progress">{c.tplProgress}</option>
+      </select>
       <Button size="sm" variant="ghost" onClick={() => {
-        const value = starter(c.starter)
+        const value = templates[tpl]
         change(value)
         run(value)
       }}><RotateCcw />{c.reset}</Button>

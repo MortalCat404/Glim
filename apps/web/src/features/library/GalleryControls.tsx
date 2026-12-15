@@ -1,7 +1,9 @@
 import { MediaTypeSchema, type MediaType } from '@glim/contracts'
-import { useEffect, useState } from 'react'
+import { Eye, Image, LayoutGrid, MousePointer2, Video } from 'lucide-react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { mediaLabels } from '../../layouts/navigation.js'
 import { playbackCoordinator } from '../../lib/playback/coordinator.js'
+import { pureGalleryStore } from '../../lib/preferences.js'
 import { useCopy } from '../search/copy.js'
 
 type Key = Pick<KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'repeat' | 'isComposing' | 'defaultPrevented'>
@@ -12,20 +14,18 @@ export function galleryShortcut(event: Key, editable: boolean) {
 }
 
 export function usePureGallery() {
-  const [pure, setPure] = useState(false)
-  useEffect(() => {
-    function toggle(event: KeyboardEvent) {
-      const editable = event.composedPath().some(node => node instanceof HTMLElement
-        && (node.matches('input,textarea,select,[role="textbox"]') || node.isContentEditable))
-      if (galleryShortcut(event, editable) !== 'v') return
-      event.preventDefault()
-      setPure(value => !value)
-    }
-    window.addEventListener('keydown', toggle)
-    return () => window.removeEventListener('keydown', toggle)
+  const pure = useSyncExternalStore(
+    pureGalleryStore.subscribe,
+    pureGalleryStore.getSnapshot,
+    pureGalleryStore.getServerSnapshot,
+  )
+  const setPure = useCallback((next: boolean | ((current: boolean) => boolean)) => {
+    pureGalleryStore.set(next)
   }, [])
   return { pure, setPure }
 }
+
+const mediaIcons = { VIDEO: Video, IMAGE: Image, UI_MOTION: MousePointer2 } as const
 
 export function GalleryControls({ media, setMedia, pure, setPure }: {
   media: MediaType | undefined
@@ -34,16 +34,24 @@ export function GalleryControls({ media, setMedia, pure, setPure }: {
   setPure: (pure: boolean) => void
 }) {
   const { t, copy } = useCopy()
-  return <div className="gl-line gl-tools">
-    <div className="gl-line">
-      {[undefined, ...MediaTypeSchema.options].map(value => <button className="gl-pill" type="button"
-        key={value ?? 'all'} aria-pressed={value === media} onClick={() => setMedia(value)}>
-        {value ? t(mediaLabels[value]) : copy.all}
-      </button>)}
+  return (
+    <div className="gl-line gl-tools">
+      <div className="gl-seg" role="group" aria-label={copy.all}>
+        {[undefined, ...MediaTypeSchema.options].map(value => {
+          const Icon = value ? mediaIcons[value] : LayoutGrid
+          return (
+            <button type="button" key={value ?? 'all'} aria-pressed={value === media} onClick={() => setMedia(value)}>
+              <Icon />{value ? t(mediaLabels[value]) : copy.all}
+            </button>
+          )
+        })}
+      </div>
+      <div className="gl-mode" role="group" aria-label={copy.standard}>
+        <button type="button" aria-pressed={!pure} onClick={() => setPure(false)}>{copy.standard}</button>
+        <button type="button" aria-pressed={pure} onClick={() => setPure(true)} aria-keyshortcuts="V">
+          <Eye />{copy.pure} <kbd>V</kbd>
+        </button>
+      </div>
     </div>
-    <div className="gl-line gl-mode">
-      <button type="button" aria-pressed={!pure} onClick={() => setPure(false)}>{copy.standard}</button>
-      <button type="button" aria-pressed={pure} onClick={() => setPure(true)} aria-keyshortcuts="V">{copy.pure} <kbd>V</kbd></button>
-    </div>
-  </div>
+  )
 }
