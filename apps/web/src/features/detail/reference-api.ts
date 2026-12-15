@@ -15,7 +15,7 @@ export interface AssetDetail {
     domainSlug: DomainSlug
     technique: Pick<TechniqueDto, 'code' | 'nameZh' | 'nameEn'>
   }[]
-  markdownSpec: string
+  markdownSpec: string | null
   sameTechniqueClips: (Omit<AssetSummary, 'licenseType'> & { startMs: number | null; endMs: number | null })[]
   citations: CitationDto[]
   capabilities: PolicyCapabilities
@@ -36,6 +36,10 @@ export async function referenceApi<T>(path: string, method = 'GET', body?: unkno
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   if (response.status === 204) return undefined as T
+  if ([401, 403, 404].includes(response.status)) {
+    const failure = ApiErrorSchema.safeParse(await response.json().catch(() => null)).data
+    throw new ApiClientError(failure?.code ?? 'NOT_FOUND', response.status, failure?.requestId)
+  }
   const data: unknown = await response.json()
   if (!response.ok) {
     const error = ApiErrorSchema.parse(data)
@@ -45,6 +49,10 @@ export async function referenceApi<T>(path: string, method = 'GET', body?: unkno
     throw new ApiClientError(error.code, response.status, error.requestId)
   }
   return data as T
+}
+
+export function loadAssetDetail(id: string, signal?: AbortSignal) {
+  return referenceApi<AssetDetail>('assets/' + encodeURIComponent(id), 'GET', undefined, signal)
 }
 
 export async function compile(input: CompilePromptRequest, signal?: AbortSignal) {

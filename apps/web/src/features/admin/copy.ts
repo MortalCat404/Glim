@@ -1,7 +1,13 @@
 import { useLocale } from '../../i18n/locale.js'
 
 const zh = {
-  members: '成员', grants: '智能体授权', audit: '审计日志', ai: 'AI 引擎',
+  taxonomy: '技法管理', proposals: '待审核技法', approve: '批准', reject: '拒绝', reviewed: '审核完成',
+  test: '测试连接', connected: '连接成功', timeout: '连接超时，请稍后重试。', provider: '连接失败，请检查模型名称和密钥。',
+  blocked: '云端 API 需要使用 HTTPS。请使用公开地址，避免内网和本机地址。',
+  encryption: '服务器缺少加密密钥，请联系管理员配置 MASTER_ENCRYPTION_KEY。', internal: '服务器异常，请稍后重试或联系管理员。',
+  validation: '请检查接口地址、模型名称和密钥。保存密钥还需在服务器配置加密密钥。',
+  reuse: '测试可能使用当前地址已保存的密钥，清除操作在保存后生效。',
+  members: '成员', grants: 'Agent 授权', audit: '审计日志', ai: 'AI 引擎',
   invite: '邀请成员', create: '生成邀请链接', optional: '选填', pending: '待接受的邀请', team: '团队成员',
   role: '角色', recipient: '受邀人', any: '未指定', expires: '过期时间', inviteUrl: '一次性邀请链接',
   reset: '生成重置链接', resetUrl: '一次性密码重置链接（30 分钟）', you: '你',
@@ -20,6 +26,12 @@ const zh = {
   baseUrl: '请填写不含账号、密码、查询参数和片段的接口地址。', saveFirst: '请先保存设置，再补全历史素材。',
 }
 const copy = { 'zh-CN': zh, en: {
+  taxonomy: 'Taxonomy', proposals: 'Pending techniques', approve: 'Approve', reject: 'Reject', reviewed: 'Review complete',
+  test: 'Test connection', connected: 'Connected', timeout: 'Connection timed out. Try again.', provider: 'Connection failed. Check the model and API key.',
+  blocked: 'Cloud APIs require HTTPS. Use a public endpoint. Private and loopback hosts are blocked.',
+  encryption: 'Ask an administrator to configure MASTER_ENCRYPTION_KEY on the server.', internal: 'Server error. Try again later or contact an administrator.',
+  validation: 'Check the endpoint, model and key. Saving a key requires server-side encryption to be configured.',
+  reuse: 'The test may reuse the saved key for this endpoint until you save the change.',
   members: 'Members', grants: 'Agent grants', audit: 'Audit log', ai: 'AI engine',
   invite: 'Invite a member', create: 'Create invite link', optional: 'optional', pending: 'Pending invites', team: 'Team members',
   role: 'Role', recipient: 'Recipient', any: 'Unspecified', expires: 'Expires', inviteUrl: 'One-time invite link',

@@ -1,6 +1,7 @@
 import { useLocale } from '../../i18n/locale.js'
 
 const zh = {
+  queue: '草稿队列', edit: '编辑', remove: '删除', cancel: '取消', apply: '保存标注', styleTags: '风格标签（逗号分隔）',
   inbox: '收件箱', empty: '收件箱已整理完毕', include: '包含我的未完善团队素材', draft: '个人草稿', team: '团队公开',
   loading: '正在加载…', loadMore: '加载更多', prev: '上一条', next: '下一条', complete: '完整度',
   title: '标题', why: '保存理由', titleHint: '给素材起个名字', whyHint: '哪一处值得再看？',
@@ -13,6 +14,7 @@ const zh = {
   annotationsHint: '实线为已确认，虚线为待确认建议。', refresh: '刷新', useTags: '用途标签（逗号分隔）',
 }
 const copy = { 'zh-CN': zh, en: {
+  queue: 'Draft queue', edit: 'Edit', remove: 'Delete', cancel: 'Cancel', apply: 'Save annotation', styleTags: 'Style tags (comma separated)',
   inbox: 'Inbox', empty: 'All caught up', include: 'Include my incomplete team assets', draft: 'Personal draft', team: 'Team library',
   loading: 'Loading…', loadMore: 'Load more', prev: 'Previous', next: 'Next', complete: 'Completeness',
   title: 'Title', why: 'Why saved', titleHint: 'Name this asset', whyHint: 'What would you revisit?',

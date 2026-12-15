@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button.js'
 import { useLocale } from '../../i18n/locale.js'
 import { ClipboardCopyFallbackDialog, copyTextWithFallback } from '../detail/index.js'
 import { loadGrants, revokeGrant } from './api.js'
-import { useAgentCopy } from './copy.js'
+import { auditActionLabel, resourceLabel, useAgentCopy } from './copy.js'
 import './access.css'
 
 export function CopyButton({ value, label }: { value: string; label: string }) {
@@ -84,17 +84,27 @@ export function Grants({ team = false }: { team?: boolean }) {
 
 export function ActivityTable({ rows, audit = false }: { rows: AuditLogDto[]; audit?: boolean }) {
   const c = useAgentCopy()
+  const { locale } = useLocale()
+  const showActor = audit || rows.some(row => row.actorName || row.actorEmail)
   return <div className="access-scroll"><table className="access-table">
-    <thead><tr><th>{c.time}</th>{audit && <th>{c.actor}</th>}<th>{c.action}</th><th>{c.resource}</th>
+    <thead><tr><th>{c.time}</th>{showActor && <th>{c.actor}</th>}<th>{c.action}</th><th>{c.resource}</th>
       <th>{c.outcome}</th>{audit && <th>{c.details}</th>}</tr></thead>
     <tbody>{rows.map(row => <tr key={row.id}>
       <td><Timestamp value={row.createdAt} /></td>
-      {audit && <td>{row.actorType}<small>{row.actorUserId}</small></td>}
-      <td><strong>{row.tool ?? row.action}</strong>{row.tool && <small>{row.action}</small>}</td>
-      <td>{[row.resourceType, row.resourceId].filter(Boolean).join(' · ') || '—'}<small>{row.errorCode}</small></td>
+      {showActor && <td>
+        <strong>{row.actorName || row.actorEmail || row.actorType}</strong>
+        {row.actorName && row.actorEmail ? <small>{row.actorEmail}</small>
+          : !row.actorEmail && row.actorUserId && <small>{row.actorUserId.slice(0, 8)}</small>}
+      </td>}
+      <td><strong title={row.action}>{auditActionLabel(row.action, locale)}</strong>{row.tool && <small>{row.tool}</small>}</td>
+      <td title={row.resourceType}>
+        {row.resourceType ? resourceLabel(row.resourceType, locale) : row.resourceId || '—'}
+        {row.resourceType && row.resourceId && <small>{row.resourceId}</small>}
+        {row.errorCode && <small>{row.errorCode}</small>}
+      </td>
       <td><span className="access-badge" data-tone={row.outcome} title={row.outcome}>{c[row.outcome]}</span></td>
-      {audit && <td>{Object.entries(row.details ?? {}).map(([key, value]) =>
-        <small key={key}>{key} · {String(value)}</small>)}</td>}
+      {audit && <td><div className="audit-details">{Object.entries(row.details ?? {}).map(([key, value]) =>
+        <span key={key} className="access-badge">{key} · {String(value)}</span>)}</div></td>}
     </tr>)}</tbody>
   </table></div>
 }

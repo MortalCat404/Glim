@@ -1,6 +1,6 @@
 import type { CollectionDto, UserDto } from '@glim/contracts'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { Box, Ellipsis, Folder, PanelLeft, X } from 'lucide-react'
 import { validateSandboxOrigin } from '../components/sandbox/sandbox-config.js'
 import { BrandMark } from '../components/ui/BrandMark.js'
@@ -8,7 +8,7 @@ import { Button } from '../components/ui/Button.js'
 import { Tooltip } from '../components/ui/Tooltip.js'
 import { referenceApi } from '../features/detail/reference-api.js'
 import { useLocale } from '../i18n/locale.js'
-import { navigation } from './navigation.js'
+import { domainList, navigation, validateFilters } from './navigation.js'
 import { AccountMenu, roleMessageKeys } from './Topbar.js'
 
 interface SidebarProps {
@@ -34,6 +34,8 @@ function SandboxStatus({ rail }: { rail: boolean }) {
 
 export function Sidebar({ mode, user, onToggle, onNavigate, onOpenShortcuts }: SidebarProps) {
   const { t } = useLocale()
+  const location = useLocation()
+  const filters = validateFilters(location.search)
   const rail = mode === 'rail'
   const toggle = t(rail ? 'expand_sidebar' : 'collapse_sidebar')
 
@@ -63,6 +65,8 @@ export function Sidebar({ mode, user, onToggle, onNavigate, onOpenShortcuts }: S
   const favCollection = allCollections.find(row => row.isFavorite && row.ownerId === user.id)
   const sharedCollections = allCollections.filter(row => row.isShared && !row.isFavorite).slice(0, 3)
 
+  const pinned = !rail && sharedCollections.some(row => row.id === filters.collectionId)
+  const domains = domainList(filters.domain)
   return (
     <aside className="sidebar" data-mode={mode}>
       <div className="sidebar-head">
@@ -79,7 +83,7 @@ export function Sidebar({ mode, user, onToggle, onNavigate, onOpenShortcuts }: S
             {title === 'personal' ? (
               <div className="nav-group-head">
                 <h2>{t(title)}</h2>
-                <Link to="/collections" onClick={onNavigate}>{t('all')}</Link>
+                <Link to="/collections" search={{}} activeOptions={{ exact: true }} onClick={onNavigate}>{t('all')}</Link>
               </div>
             ) : title ? (
               <h2>{t(title)}</h2>
@@ -88,9 +92,15 @@ export function Sidebar({ mode, user, onToggle, onNavigate, onOpenShortcuts }: S
               const isInbox = label === 'inbox'
               const isFav = label === 'favorites'
               const badgeCount = isInbox ? inboxCount : isFav ? (favCollection?.itemCount ?? 0) : 0
+              const current = location.pathname === to && (to === '/collections'
+                ? isFav ? filters.view === 'favorites' : !filters.view && !pinned
+                : to !== '/library' ? true
+                : search?.media ? filters.media === search.media
+                : search?.domain ? domainList(search.domain).some(slug => domains.includes(slug))
+                : !filters.media && !domains.length)
               const link = (
                 <Link key={label} to={to} search={search ?? {}} activeOptions={{ exact: true }}
-                  className="nav-link" onClick={onNavigate} aria-label={t(label)}
+                  aria-current={current ? 'page' : undefined} className="nav-link" onClick={onNavigate} aria-label={t(label)}
                   data-media={search?.media} data-domain={search?.domain}>
                   {!rail && search?.domain ? <span className="domain-dot" /> : <Icon />}
                   {!rail && <span className="nav-lb">{t(label)}</span>}
@@ -106,7 +116,9 @@ export function Sidebar({ mode, user, onToggle, onNavigate, onOpenShortcuts }: S
               ) : link
             })}
             {!rail && title === 'personal' && sharedCollections.map(collection => (
-              <Link key={collection.id} to="/collections" search={{}} className="nav-link" onClick={onNavigate}>
+              <Link key={collection.id} to="/collections" search={{ collectionId: collection.id }}
+                activeOptions={{ exact: true }} className="nav-link" onClick={onNavigate}
+                aria-current={location.pathname === '/collections' && !filters.view && filters.collectionId === collection.id ? 'page' : undefined}>
                 <Folder />
                 <span className="nav-lb">{collection.name}</span>
                 {collection.itemCount > 0 && <span className="nav-cnt">{collection.itemCount}</span>}

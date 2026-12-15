@@ -1,3 +1,4 @@
+import type { AuditAction, AuditLogDto, Locale } from '@glim/contracts'
 import { useLocale } from '../../i18n/locale.js'
 
 const zh = {
@@ -19,3 +20,34 @@ const copy = { 'zh-CN': zh, en: {
   SUCCESS: 'Success', DENIED: 'Denied', FAILED: 'Failed', confidential: 'Confidential read',
 } satisfies typeof zh }
 export const useAgentCopy = () => copy[useLocale().locale]
+
+type Label = [string, string]
+const actions: Record<AuditAction, Label> = {
+  SIGN_IN: ['登录', 'Signed in'], SIGN_OUT: ['退出登录', 'Signed out'],
+  INVITE_CREATE: ['创建邀请', 'Created invitation'], INVITE_REVOKE: ['撤销邀请', 'Revoked invitation'],
+  INVITE_ACCEPT: ['接受邀请', 'Accepted invitation'],
+  PASSWORD_RESET_CREATE: ['生成密码重置链接', 'Created password reset link'],
+  PASSWORD_RESET_CONSUME: ['重置密码', 'Reset password'],
+  USER_ROLE_CHANGE: ['变更成员角色', 'Changed member role'], USER_STATUS_CHANGE: ['变更成员状态', 'Changed member status'],
+  GRANT_CREATE: ['授予智能体权限', 'Granted agent access'], GRANT_REVOKE: ['撤销智能体授权', 'Revoked agent access'],
+  MCP_TOOL_CALL: ['调用 MCP 工具', 'Called MCP tool'], SPACE_UPDATE: ['更新空间', 'Updated space'],
+  ASSET_CREATE: ['创建素材', 'Created asset'], ASSET_READ: ['查看素材', 'Viewed asset'],
+  ASSET_UPDATE: ['更新素材', 'Updated asset'], ASSET_ARCHIVE: ['归档素材', 'Archived asset'],
+  MEDIA_READ: ['读取媒体文件', 'Read media file'], UPLOAD_INIT: ['开始上传', 'Started upload'],
+  UPLOAD_COMPLETE: ['完成上传', 'Completed upload'], ANNOTATION_CREATE: ['添加标注', 'Added annotation'],
+  ANNOTATION_UPDATE: ['更新标注', 'Updated annotation'], ANNOTATION_CONFIRM: ['确认标注', 'Confirmed annotation'],
+  TECHNIQUE_PROPOSE: ['提议新技法', 'Proposed technique'], TECHNIQUE_MERGE: ['合并技法', 'Merged techniques'],
+  COLLECTION_UPDATE: ['更新合集', 'Updated collection'], CITATION_RECORD: ['记录引用', 'Recorded citation'],
+  PROMPT_COMPILE: ['生成提示词', 'Compiled prompt'], AI_SETTINGS_UPDATE: ['更新 AI 设置', 'Updated AI settings'],
+  AI_BACKFILL: ['补全历史素材', 'Ran AI backfill'], AI_INFERENCE: ['运行 AI 推理', 'Ran AI inference'],
+  SETTINGS_UPDATE: ['更新系统设置', 'Updated system settings'],
+}
+type Resource = NonNullable<AuditLogDto['resourceType']>
+const resources: Record<Resource, Label> = {
+  USER: ['成员', 'Member'], INVITE: ['邀请', 'Invitation'], PASSWORD_RESET: ['密码重置', 'Password reset'],
+  GRANT: ['智能体授权', 'Agent grant'], SPACE: ['空间', 'Space'], ASSET: ['素材', 'Asset'],
+  UPLOAD_SESSION: ['上传会话', 'Upload session'], ANNOTATION: ['标注', 'Annotation'], TECHNIQUE: ['技法', 'Technique'],
+  COLLECTION: ['合集', 'Collection'], CITATION: ['引用', 'Citation'], SETTINGS: ['设置', 'Settings'],
+}
+export const auditActionLabel = (action: AuditAction, locale: Locale) => actions[action][locale === 'en' ? 1 : 0]
+export const resourceLabel = (type: Resource, locale: Locale) => resources[type][locale === 'en' ? 1 : 0]

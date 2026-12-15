@@ -16,9 +16,10 @@
 }
 .ref-collection-grid article:hover { border-color: var(--line-3); }
 .ref-collection-grid article > button { width: 100%; text-align: start; }
-.ref-collection-grid article strong { display: block; padding: 12px; }
+.ref-collection-grid article > button strong { display: block; padding: 12px; }
 .ref-collection-grid article > .ref-row { padding: 0 12px 12px; }
 .ref-cover {
+  cursor: pointer;
   display: grid;
   place-items: center;
   width: 100%;
@@ -27,7 +28,7 @@
   overflow: hidden;
   background: var(--surface-2);
   color: var(--brand-fg);
-  font: 18px var(--mono);
+  font: 13px var(--mono);
 }
 .ref-cover img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
 @media (max-width: 740px) {

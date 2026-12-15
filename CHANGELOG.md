@@ -80,3 +80,19 @@ All notable changes to Glim are recorded here following
   `idempotentHint`, `openWorldHint`) across all 10 tools, 60s-throttled `agent_grants.last_used_at` tracking
   on successful tool invocations, `pnpm --filter @glim/api register:mcp-client` provisioning CLI, and
   Codex CLI setup instructions on `/agents` and `docs/mcp-guide.md`.
+- Pre-pilot QA fix sprint (all 7 P1 + 12 P2 findings resolved):
+  - Backend & Contracts: centralized ingest/worker/AI SSRF host validation rejecting loopback/private URLs
+    with `SSRF_BLOCKED`, immediate `READY` external URL bookmark handling, `GET /api/v1/techniques/proposals`
+    and `POST /api/v1/techniques/:id/reject` for `CURATOR`/`ADMIN`, advisory-locked short sequential asset
+    codes (`A-1080`+), `POST /api/v1/admin/ai/test` DNS-pinned connection probe, MCP-only `/api/v1/agents/activity`
+    filtering + actor name/email enrichment on `/api/v1/admin/audit`, localized Chinese compiled-prompt license
+    labels, and balanced multi-media Discover featured grid with strict `TEAM_PUBLIC` recent activity.
+  - Frontend & Responsive UX: external bookmark preview cards (zero 404 media requests), 12 canonical-slug
+    Library facet presets + 34 localized tag labels, editable 4-tier `licenseType` in Capture & Inbox,
+    `CURATOR`-accessible `/admin` Taxonomy Proposals approval queue, dedicated `/assets/$assetId` deep-link
+    and `410` tombstone route, `?collectionId=` sidebar links + stale-query-free collection deletion,
+    capture-phase hover shortcuts (`C`/`S`/`B`), bidirectional Library URL filter sync, Inbox draft queue /
+    annotation edit+delete / `styleTags` / live `MotionSandbox`, tabbed 2-column visual confusable comparison,
+    safe `?next=` login return-to paths, actionable SVG/upload & AI error mapping + AI Test Connection button,
+    bilingual audit labels + actor display, `800px` sidebar & `390×844` mobile layout fixes, live compact
+    motion previews in Collections, non-HTTPS `crypto.subtle` upload guard, and deduplicated `dominantColors` keys.

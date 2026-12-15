@@ -1,8 +1,13 @@
-import type { AnnotationDto, AssetDto, TechniqueDto, UpdateAssetRequest } from '@glim/contracts'
+import type { AnnotationDto, AssetDto, Locale, TechniqueDto, UpdateAssetRequest } from '@glim/contracts'
 import { ArrowRight, ChevronLeft, ChevronRight, Inbox, RefreshCw, RotateCw, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Button } from '../../components/ui/Button.js'
-import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
+import { MotionSandbox } from '../../components/sandbox/index.js'
+import { useLocale } from '../../i18n/locale.js'
+import { formatFacetTag, parseFacetTags } from '../search/copy.js'
+import { validLink } from '../capture/shortcuts.js'
+import { ExternalReference, isBookmark } from '../detail/AssetPreview.js'
+import { LicenseSelect } from '../../components/ui/LicenseBadge.js'
 import { playbackCoordinator } from '../../lib/playback/coordinator.js'
 import { AnnotationTimeline } from './AnnotationTimeline.js'
 import { inboxApi, type InboxItem } from './api.js'
@@ -25,7 +30,11 @@ export function InboxPreview({ asset, video, busy, retry }: PreviewProps) {
     <div className="inbox-viewer">
       {failed ? <div role="alert"><p>{t.failed}</p>
         <Button disabled={busy} onClick={retry}><RotateCw />{t.retry}</Button></div> :
-        asset.motionCode ? <pre>{asset.motionCode}</pre> :
+        isBookmark(asset) ? <ExternalReference asset={asset} /> :
+        asset.mediaType === 'UI_MOTION' && asset.motionKind === 'CODE' && asset.motionCode ?
+          <MotionSandbox className="inbox-motion" mode="viewport" motionKind="CODE"
+            motionCode={asset.motionCode} motionParams={asset.motionParams}
+            sandboxOrigin={import.meta.env.VITE_SANDBOX_ORIGIN ?? null} /> :
         idea ? <div><p>{idea.trigger}</p><strong>{idea.change}</strong><p>{idea.endState}</p></div> :
         !asset.sha256 ? <strong>{asset.sourceDomain || asset.code}</strong> :
         asset.processState !== 'READY' ? <p role="status">{t.processing}</p> :
@@ -33,23 +42,29 @@ export function InboxPreview({ asset, video, busy, retry }: PreviewProps) {
         <video controls ref={video} playsInline preload="metadata" poster={media(asset, 'poster')}
           src={media(asset, 'original')} />}
     </div>
-    {asset.sourceUrl && <a href={asset.sourceUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+    {!isBookmark(asset) && asset.sourceUrl && validLink(asset.sourceUrl) && <a href={asset.sourceUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
       {asset.sourceUrl}</a>}
   </div>
 }
 
-interface Edits { title: string; whySaved: string; useTags: string }
-
-function fields(asset: AssetDto): Edits {
-  return { title: asset.title ?? '', whySaved: asset.whySaved ?? '', useTags: asset.useTags.join(', ') }
+interface Edits {
+  title: string; whySaved: string; useTags: string; styleTags: string; licenseType: AssetDto['licenseType']
 }
 
-function changes(asset: AssetDto, draft: Edits): UpdateAssetRequest {
-  const original = fields(asset)
+function fields(asset: AssetDto, locale: Locale): Edits {
+  const tags = (values: string[]) => values.map(value => formatFacetTag(value, locale)).join(', ')
+  return { title: asset.title ?? '', whySaved: asset.whySaved ?? '', useTags: tags(asset.useTags),
+    styleTags: tags(asset.styleTags), licenseType: asset.licenseType }
+}
+
+export function changes(asset: AssetDto, draft: Edits, locale: Locale): UpdateAssetRequest {
+  const original = fields(asset, locale)
   return {
     ...(draft.title !== original.title && { title: draft.title.trim() || null }),
     ...(draft.whySaved !== original.whySaved && { whySaved: draft.whySaved.trim() || null }),
-    ...(draft.useTags !== original.useTags && { useTags: draft.useTags.split(/[,，]/).map(v => v.trim()).filter(Boolean) }),
+    ...(draft.licenseType !== original.licenseType && { licenseType: draft.licenseType }),
+    ...(draft.styleTags !== original.styleTags && { styleTags: parseFacetTags(draft.styleTags) }),
+    ...(draft.useTags !== original.useTags && { useTags: parseFacetTags(draft.useTags) }),
   }
 }
 
@@ -59,6 +74,7 @@ export function withAnnotations(item: InboxItem, notes: AnnotationDto[]): InboxI
 }
 
 export function InboxPage() {
+  const { locale } = useLocale()
   const t = useInboxCopy()
   const [items, setItems] = useState<InboxItem[]>([])
   const [index, select] = useState(0)
@@ -72,6 +88,10 @@ export function InboxPage() {
   const [techniques, setTechniques] = useState<TechniqueDto[]>([])
   const video = useRef<HTMLVideoElement>(null)
   const item = items[index]
+  const currentDraft = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    currentDraft.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [item?.id])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -166,7 +186,7 @@ export function InboxPage() {
     </div>
   </div>
 
-  const draft = edits[item.id] ?? fields(item)
+  const draft = edits[item.id] ?? fields(item, locale)
   function edit(patch: Partial<Edits>) {
     setFeedback(undefined)
     setEdits(prev => ({ ...prev, [item!.id]: { ...draft, ...patch } }))
@@ -177,7 +197,7 @@ export function InboxPage() {
 
   async function save(publish: boolean) {
     if (!item) return
-    const patch = changes(item, draft)
+    const patch = changes(item, draft, locale)
     if (Object.keys(patch).length) {
       const saved = await inboxApi.update(item.id, patch)
       replace({ ...item, ...saved })
@@ -202,6 +222,13 @@ export function InboxPage() {
 
   return <div className="inbox-page" aria-busy={busy}>
     {header}
+    <nav className="inbox-queue" aria-label={t.queue}>
+      {items.map((entry, position) => <button key={entry.id} type="button"
+        ref={entry.id === item.id ? currentDraft : undefined} aria-current={entry.id === item.id} disabled={busy} onClick={() => move(position - index)}>
+        <code>{entry.code}</code> {entry.title || entry.sourceDomain || entry.whySaved}
+      </button>)}
+      {cursor && <Button disabled={busy} onClick={() => void run(nextPage)}>{t.loadMore}</Button>}
+    </nav>
     <div className="inbox-editor">
       <InboxPreview key={item.id} asset={item} video={video} busy={busy} retry={() => void run(async () => {
         await inboxApi.retry(item.id)
@@ -209,7 +236,7 @@ export function InboxPage() {
       })} />
       <div className="inbox-fields">
         <div className="inbox-actions">
-          <code>{item.code}</code><LicenseBadge license={item.licenseType} />
+          <code>{item.code}</code>
           <span>{item.spaceType === 'PERSONAL_DRAFT' ? t.draft : t.team}</span>
         </div>
         <div>
@@ -221,8 +248,13 @@ export function InboxPage() {
           onChange={e => edit({ title: e.target.value })} /></label>
         <label>{t.why}<textarea className="input" rows={3} value={draft.whySaved} placeholder={t.whyHint} disabled={busy}
           onChange={e => edit({ whySaved: e.target.value })} /></label>
-        <label>{t.useTags}<input className="input" value={draft.useTags} disabled={busy}
-          onChange={e => edit({ useTags: e.target.value })} /></label>
+        <LicenseSelect value={draft.licenseType} onChange={licenseType => edit({ licenseType })} disabled={busy} />
+        <div className="inbox-tags">
+          <label>{t.useTags}<input className="input" value={draft.useTags} disabled={busy}
+            onChange={e => edit({ useTags: e.target.value })} /></label>
+          <label>{t.styleTags}<input className="input" value={draft.styleTags} disabled={busy}
+            onChange={e => edit({ styleTags: e.target.value })} /></label>
+        </div>
         <div className="inbox-actions">
           <Button variant="primary" disabled={busy} onClick={() => void run(() => save(false))}>{t.save}<ArrowRight /></Button>
           {item.spaceType === 'PERSONAL_DRAFT' && <Button disabled={busy} onClick={() => void run(() => save(true))}>
@@ -237,6 +269,14 @@ export function InboxPage() {
       onAdd={input => run(async () => {
         const added = await inboxApi.add(item.id, input)
         replace(withAnnotations(item, [...item.annotations, added]))
+      })}
+      onEdit={(note, patch) => run(async () => {
+        const updated = await inboxApi.updateAnnotation(item.id, note.id, patch)
+        replace(withAnnotations(item, item.annotations.map(n => n.id === note.id ? updated : n)))
+      })}
+      onDelete={note => run(async () => {
+        await inboxApi.deleteAnnotation(item.id, note.id)
+        replace(withAnnotations(item, item.annotations.filter(n => n.id !== note.id)))
       })}
       onConfirm={note => void run(async () => {
         const confirmed = await inboxApi.confirm(item.id, note.id)

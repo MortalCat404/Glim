@@ -1,14 +1,15 @@
 import { Popover } from '@base-ui/react/popover'
 import {
   DOMAIN_MEDIA_APPLICABILITY, DomainSlugSchema, LicenseTypeSchema,
-  type DomainSlug, type LicenseType, type MediaType, type TechniqueDto,
+  type DomainSlug, type LicenseType, type Locale, type MediaType, type TechniqueDto,
 } from '@glim/contracts'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { Minus, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { domainList, sorts, validateFilters, type Filters } from '../../layouts/navigation.js'
 import { discoveryApi, useDebouncedTerm, type GalleryAsset, type SearchPage } from '../search/api.js'
-import { names, useCopy } from '../search/copy.js'
+import { formatFacetTag, names, parseFacetTags, stylePresets, useCopy, usePresets } from '../search/copy.js'
 import { useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
 import { AssetCard, type GalleryActions } from './AssetCard.js'
 import { GalleryControls, usePureGallery } from './GalleryControls.js'
@@ -20,6 +21,8 @@ export function applicableDomains(media?: MediaType): readonly DomainSlug[] {
 }
 
 export interface LibraryPageProps extends GalleryActions {
+  filters?: Filters
+  onFiltersChange?: (search: Filters) => void
   initialMedia?: MediaType
   initialDomain?: DomainSlug
   initialTechniqueId?: string
@@ -91,34 +94,82 @@ interface FacetState {
 }
 const blankFacets: FacetState = { uses: [], styles: [], customUse: '', customStyle: '', licenseType: '' }
 
+function fromSearch(filters: Filters, locale: Locale) {
+  const display = (slug: string) => formatFacetTag(slug, locale)
+  const uses = filters.useTags ?? []
+  const styles = filters.styleTags ?? []
+  const isUse = (value: string) => usePresets.some(tag => tag.slug === value)
+  const isStyle = (value: string) => stylePresets.some(tag => tag.slug === value)
+  return {
+    media: filters.media, selected: filters.technique, excluded: filters.exclude ?? [],
+    selectedDomains: domainList(filters.domain).filter(slug => applicableDomains(filters.media).includes(slug)),
+    sort: filters.sort ?? 'featured', query: filters.q ?? '',
+    facets: {
+      uses: uses.filter(isUse), styles: styles.filter(isStyle),
+      customUse: uses.filter(value => !isUse(value)).map(display).join(', '),
+      customStyle: styles.filter(value => !isStyle(value)).map(display).join(', '),
+      licenseType: filters.licenseType ?? '',
+    } as FacetState,
+  }
+}
+
+function toSearch(state: ReturnType<typeof fromSearch>) {
+  const { media, selectedDomains, selected, excluded, query, facets, sort } = state
+  return validateFilters({
+    media, domain: selectedDomains, technique: selected, exclude: excluded, q: query,
+    sort: sort === 'featured' ? undefined : sort, licenseType: facets.licenseType,
+    useTags: [...facets.uses, ...parseFacetTags(facets.customUse)], styleTags: [...facets.styles, ...parseFacetTags(facets.customStyle)],
+  })
+}
+
 function toggleArray(list: string[], value: string) {
   return list.includes(value) ? list.filter(item => item !== value) : [...list, value]
 }
 
 export function LibraryPage({
-  initialMedia, initialDomain, initialTechniqueId, initialQuery = '',
+  filters, onFiltersChange, initialMedia, initialDomain, initialTechniqueId, initialQuery = '',
   onCapture, onToggleTechniqueBasket, ...actions
 }: LibraryPageProps) {
   const { locale, t, copy } = useCopy()
   const view = usePureGallery()
-  const [media, setMedia] = useState(initialMedia)
-  const [selectedDomains, setSelectedDomains] = useState<DomainSlug[]>(() =>
-    initialDomain && applicableDomains(initialMedia).includes(initialDomain) ? [initialDomain] : [],
-  )
-  const [selected, setSelected] = useState(initialTechniqueId)
+  const route = filters ?? validateFilters({
+    media: initialMedia, domain: initialDomain, technique: initialTechniqueId, q: initialQuery,
+  })
+  const routeKey = JSON.stringify(route)
+  const [previousRoute, setPreviousRoute] = useState(routeKey)
+  const [state, setState] = useState(() => fromSearch(route, locale))
+  // Keep raw input (including trailing spaces and commas) across our own URL updates.
+  // Sidebar links and history navigation replace the entire filter state.
+  if (routeKey !== previousRoute) {
+    setPreviousRoute(routeKey)
+    if (JSON.stringify(toSearch(state)) !== routeKey) setState(fromSearch(route, locale))
+  }
+  function change(patch: Partial<Omit<typeof state, 'media' | 'selected'>> & {
+    media?: MediaType | undefined; selected?: string | undefined
+  }) {
+    const next = { ...state, ...patch }
+    setState(next)
+    onFiltersChange?.(toSearch(next))
+  }
+  const { media, selectedDomains, selected, excluded, query, sort, facets } = state
+  function setFacets(update: FacetState | ((prev: FacetState) => FacetState)) {
+    change({ facets: typeof update === 'function' ? update(facets) : update })
+  }
   useEffect(() => {
-    if (initialTechniqueId) window.scrollTo?.({ top: 0 })
-  }, [initialTechniqueId])
-  const [excluded, setExcluded] = useState<string[]>([])
-  const [query, setQuery] = useState(initialQuery)
-  const [sort, setSort] = useState('featured')
-  const [facets, setFacets] = useState<FacetState>(blankFacets)
+    if (selected) window.scrollTo?.({ top: 0 })
+  }, [selected])
   const [facetOpen, setFacetOpen] = useState(false)
   const snapshot = useTaxonomySnapshot()
   const domains = snapshot.data?.domains ?? []
   const techniques = snapshot.data?.techniques ?? []
   const active = techniques.find(item => item.id === selected)
   const activeDomainSlug = active ? domains.find(item => item.id === active.domainId)?.slug : undefined
+  useEffect(() => {
+    if (!activeDomainSlug || route.pick) return
+    const compatible = applicableDomains(media).includes(activeDomainSlug)
+    if (compatible && selectedDomains.length === 1 && selectedDomains[0] === activeDomainSlug) return
+    change({ selectedDomains: [activeDomainSlug], media: compatible ? media : undefined })
+  }, [activeDomainSlug, media, selectedDomains, route.pick])
   const effectiveDomains = activeDomainSlug
     ? [activeDomainSlug]
     : selectedDomains
@@ -128,8 +179,8 @@ export function LibraryPage({
   const term = useDebouncedTerm(query)
   const customUses = useDebouncedTerm(facets.customUse)
   const customStyles = useDebouncedTerm(facets.customStyle)
-  const allUses = [...new Set([...facets.uses, ...customUses.split(/[,，]/).map(s => s.trim()).filter(Boolean)])]
-  const allStyles = [...new Set([...facets.styles, ...customStyles.split(/[,，]/).map(s => s.trim()).filter(Boolean)])]
+  const allUses = [...new Set([...facets.uses, ...parseFacetTags(customUses)])]
+  const allStyles = [...new Set([...facets.styles, ...parseFacetTags(customStyles)])]
   const activeFacetCount = allUses.length + allStyles.length + (facets.licenseType ? 1 : 0)
 
   const params = new URLSearchParams({ sort, limit: '36' })
@@ -152,17 +203,15 @@ export function LibraryPage({
   const items = [...new Map(search.data?.pages.flatMap(page => page.items.map(item => [item.id, item] as const))).values()]
 
   function reset() {
-    setQuery(''); setSelectedDomains([]); setSelected(undefined); setExcluded([])
-    setMedia(undefined); setFacets(blankFacets); setSort('featured')
+    change(fromSearch({}, locale))
   }
   function choose(id: string) {
     const item = techniques.find(row => row.id === id)
     const next = domains.find(row => row.id === item?.domainId)?.slug
-    if (next && !applicableDomains(media).includes(next)) setMedia(undefined)
-    setSelected(id)
-    setSelectedDomains(next ? [next] : [])
-    setExcluded(current => current.filter(other => other !== id))
-    setQuery('')
+    change({
+      media: next && !applicableDomains(media).includes(next) ? undefined : media,
+      selected: id, selectedDomains: next ? [next] : [], excluded: excluded.filter(other => other !== id), query: '',
+    })
   }
   function pill(item: TechniqueDto) {
     const label = names(item, locale)[0]
@@ -170,11 +219,11 @@ export function LibraryPage({
     return (
       <span className="gl-technique" key={item.id} data-excluded={omit}>
         <button type="button" aria-pressed={selected === item.id} onClick={() =>
-          selected === item.id ? setSelected(undefined) : choose(item.id)}>{label}</button>
+          selected === item.id ? change({ selected: undefined }) : choose(item.id)}>{label}</button>
         <button type="button" aria-pressed={omit} aria-label={(omit ? copy.include : copy.exclude) + ' ' + label}
           onClick={() => {
-            if (selected === item.id) setSelected(undefined)
-            setExcluded(omit ? excluded.filter(id => id !== item.id) : [...excluded, item.id])
+            change({ selected: selected === item.id ? undefined : selected,
+              excluded: omit ? excluded.filter(id => id !== item.id) : [...excluded, item.id] })
           }}>{omit ? <X /> : <Minus />}</button>
       </span>
     )
@@ -185,16 +234,14 @@ export function LibraryPage({
       <header className="gl-filters gl-sticky-bar">
         <div className="gl-line gl-r1">
           <GalleryControls {...view} media={media} setMedia={next => {
-            setMedia(next)
             const allowed = applicableDomains(next)
-            setSelectedDomains(prev => prev.filter(slug => allowed.includes(slug)))
-            if (activeDomainSlug && !allowed.includes(activeDomainSlug)) setSelected(undefined)
-            setExcluded([])
+            change({ media: next, selectedDomains: effectiveDomains.filter(slug => allowed.includes(slug)),
+              selected: activeDomainSlug && !allowed.includes(activeDomainSlug) ? undefined : selected, excluded: [] })
           }} />
           <label className="gl-query gl-inline-query">
             <Search />
             <input type="search" aria-label={t('search')} maxLength={256}
-              value={query} placeholder={copy.search} onChange={event => setQuery(event.target.value)} />
+              value={query} placeholder={copy.search} onChange={event => change({ query: event.target.value })} />
           </label>
         </div>
 
@@ -204,8 +251,8 @@ export function LibraryPage({
             return (
               <button type="button" className="gl-pill" data-domain={value} key={value}
                 aria-expanded={pressed} aria-pressed={pressed} onClick={() => {
-                  setSelected(undefined)
-                  setSelectedDomains(prev => prev.includes(value) ? prev.filter(s => s !== value) : [...prev, value])
+                  change({ selected: undefined, selectedDomains: pressed
+                    ? effectiveDomains.filter(s => s !== value) : [...effectiveDomains, value] })
                 }}><i className="domain-dot" />{t(value)}</button>
             )
           })}
@@ -223,11 +270,11 @@ export function LibraryPage({
                     <div className="gl-fgrp">
                       <span>{copy.uses}</span>
                       <div className="gl-fchips">
-                        {copy.usePresets.map(tag => (
-                          <button type="button" key={tag} className="gl-pill sm"
-                            aria-pressed={facets.uses.includes(tag)}
-                            onClick={() => setFacets(f => ({ ...f, uses: toggleArray(f.uses, tag) }))}>
-                            {tag}
+                        {copy.usePresets.map(({ slug, zh, en }) => (
+                          <button type="button" key={slug} className="gl-pill sm"
+                            aria-pressed={facets.uses.includes(slug)}
+                            onClick={() => setFacets(f => ({ ...f, uses: toggleArray(f.uses, slug) }))}>
+                            {locale === 'en' ? en : zh}
                           </button>
                         ))}
                         <input className="gl-finput" value={facets.customUse} placeholder={copy.tagsHint} maxLength={128}
@@ -237,11 +284,11 @@ export function LibraryPage({
                     <div className="gl-fgrp">
                       <span>{copy.styles}</span>
                       <div className="gl-fchips">
-                        {copy.stylePresets.map(tag => (
-                          <button type="button" key={tag} className="gl-pill sm"
-                            aria-pressed={facets.styles.includes(tag)}
-                            onClick={() => setFacets(f => ({ ...f, styles: toggleArray(f.styles, tag) }))}>
-                            {tag}
+                        {copy.stylePresets.map(({ slug, zh, en }) => (
+                          <button type="button" key={slug} className="gl-pill sm"
+                            aria-pressed={facets.styles.includes(slug)}
+                            onClick={() => setFacets(f => ({ ...f, styles: toggleArray(f.styles, slug) }))}>
+                            {locale === 'en' ? en : zh}
                           </button>
                         ))}
                         <input className="gl-finput" value={facets.customStyle} placeholder={copy.tagsHint} maxLength={128}
@@ -269,8 +316,9 @@ export function LibraryPage({
                 </Popover.Positioner>
               </Popover.Portal>
             </Popover.Root>
-            <select aria-label={copy.sort} className="gl-sort" value={sort} onChange={event => setSort(event.target.value)}>
-              {(['featured', 'citations', 'newest', 'relevance'] as const).map(key =>
+            <select aria-label={copy.sort} className="gl-sort" value={sort}
+              onChange={event => change({ sort: sorts.find(key => key === event.target.value) ?? 'featured' })}>
+              {sorts.map(key =>
                 <option value={key} key={key}>{copy[key]}</option>)}
             </select>
           </div>
@@ -281,13 +329,13 @@ export function LibraryPage({
             {facets.uses.map(tag => (
               <button type="button" key={'u-' + tag} className="gl-pill sm is-active"
                 onClick={() => setFacets(f => ({ ...f, uses: f.uses.filter(x => x !== tag) }))}>
-                {copy.uses}: {tag} <X />
+                {copy.uses}: {formatFacetTag(tag, locale)} <X />
               </button>
             ))}
             {facets.styles.map(tag => (
               <button type="button" key={'s-' + tag} className="gl-pill sm is-active"
                 onClick={() => setFacets(f => ({ ...f, styles: f.styles.filter(x => x !== tag) }))}>
-                {copy.styles}: {tag} <X />
+                {copy.styles}: {formatFacetTag(tag, locale)} <X />
               </button>
             ))}
             {facets.licenseType && (
@@ -332,7 +380,7 @@ export function LibraryPage({
       <div className="gl-line gl-results-bar">
         <span role="status">{first ? `${first.totalCount} ${copy.results}` : search.isPending ? copy.loading : null}</span>
         {!effectiveDomains.length && !active && !!domains.length && <ProposeTag domains={domains} />}
-        {(query || media || effectiveDomains.length > 0 || selected || excluded.length > 0 || activeFacetCount > 0) && (
+        {(query || media || effectiveDomains.length > 0 || selected || excluded.length > 0 || activeFacetCount > 0 || sort !== 'featured') && (
           <button type="button" className="gl-link" onClick={reset}>{copy.reset}</button>
         )}
       </div>

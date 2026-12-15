@@ -1,0 +1,44 @@
+.asset-preview, .external-reference {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+}
+.external-reference {
+  align-content: center;
+  gap: 8px;
+  padding: 12px;
+  color: #f7f8fa;
+  background: radial-gradient(ellipse at top, #283143, #12151c 75%);
+  font: 500 13px/1.4 system-ui, sans-serif;
+  text-align: center;
+}
+.external-reference > span, .external-reference > a {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #b9c7de;
+  font-size: 12px;
+}
+.external-reference > :is(span, strong) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.external-reference > a {
+  position: relative;
+  z-index: 1;
+  color: white;
+  border: 1px solid #ffffff38;
+  padding: 5px 10px;
+  border-radius: 20px;
+  pointer-events: auto;
+}
+.external-reference > a:hover { background: #ffffff18; }
+.external-reference svg { width: 15px; height: 15px; flex: none; }
+
+.gl-canvas > :is(.asset-preview, .external-reference) { position: absolute; inset: 0; }
+.gl-canvas > .asset-preview > .gl-canvas { height: 100%; }
+@container (max-height: 120px) {
+  .gl-canvas > .external-reference { gap: 2px; padding: 4px; font-size: 11px; }
+  .gl-canvas > .external-reference a { padding: 2px 6px; font-size: 11px; }
+}

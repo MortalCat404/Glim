@@ -10,7 +10,7 @@ import { DomainArtwork } from '../../routes/DomainArtwork.js'
 import { AssetCard, MediaCanvas, type GalleryActions } from '../library/AssetCard.js'
 import { GalleryControls, usePureGallery } from '../library/GalleryControls.js'
 import { discoveryApi, type DiscoverFeed } from '../search/api.js'
-import { names, useCopy } from '../search/copy.js'
+import { formatFacetTag, names, useCopy } from '../search/copy.js'
 import { useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
 import './discover.css'
 
@@ -192,7 +192,7 @@ export function DiscoverPage({
     hero.durationMs ? formatDuration(hero.durationMs) : null,
     hero.width && hero.height ? `${hero.width}×${hero.height}` : null,
   ].filter(Boolean).join(' · ') : ''
-  const heroMoodUse = hero ? [...hero.styleTags, ...hero.useTags].slice(0, 4).join(' · ') || copy.specDefault : ''
+  const heroMoodUse = hero ? [...hero.styleTags, ...hero.useTags].slice(0, 4).map(tag => formatFacetTag(tag, locale)).join(' · ') || copy.specDefault : ''
   const heroSaved = hero ? actions.favoriteIds?.has(hero.id) : false
   const heroInBasket = hero ? actions.basketIds?.has(hero.id) : false
 

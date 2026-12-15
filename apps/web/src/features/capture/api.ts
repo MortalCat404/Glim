@@ -1,5 +1,5 @@
 import {
-  AnnotationDtoSchema, ApiErrorSchema, AssetDtoSchema, CompleteUploadResponseSchema, DuplicateMatchDtoSchema, InitUploadRequestSchema,
+  AnnotationDtoSchema, ApiErrorSchema, AssetDtoSchema, CompleteUploadResponseSchema, DuplicateMatchDtoSchema, ErrorCodeSchema, InitUploadRequestSchema,
   InitUploadResponseSchema, TaxonomySnapshotDtoSchema, type CreateAnnotationRequest, type CreateAssetRequest,
   type UpdateAssetRequest,
 } from '@glim/contracts'
@@ -14,8 +14,11 @@ export async function request(path: string, method = 'GET', data?: unknown, sign
   if (response.status === 204) return
   const body: unknown = await response.json().catch(() => null)
   if (!response.ok) {
+    const code = (body as { code?: unknown } | null)?.code
+    if (code === 'ENCRYPTION_KEY_MISSING') throw new Error(code)
     const failure = ApiErrorSchema.safeParse(body).data
-    throw new ApiClientError(failure?.code ?? 'INTERNAL_ERROR', response.status, failure?.requestId)
+    throw new ApiClientError(failure?.code ?? ErrorCodeSchema.safeParse(code).data ?? 'INTERNAL_ERROR',
+      response.status, failure?.requestId)
   }
   return body
 }
@@ -37,11 +40,16 @@ async function stage(file: File, signal: AbortSignal) {
     method: upload.method, headers: upload.headers, body: file, signal, credentials: 'same-origin',
     redirect: 'error', referrerPolicy: 'no-referrer',
   })
-  const matches = file.arrayBuffer().then(bytes => crypto.subtle.digest('SHA-256', bytes))
+  const subtle = globalThis.crypto?.subtle
+  const matches = subtle ? file.arrayBuffer().then(bytes => subtle.digest('SHA-256', bytes))
     .then(hash => Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''))
-    .then(sha256 => checkDuplicates({ sha256 }, signal))
+    .then(sha256 => checkDuplicates({ sha256 }, signal)) : []
   const [response, duplicates] = await Promise.all([transfer, matches])
-  if (!response.ok) throw new ApiClientError('UPLOAD_SESSION_INVALID', response.status)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new ApiClientError(ErrorCodeSchema.safeParse(body?.code).data ??
+      (response.status === 413 ? 'FILE_TOO_LARGE' : 'UPLOAD_SESSION_INVALID'), response.status)
+  }
   return { sessionId: upload.sessionId, duplicates }
 }
 

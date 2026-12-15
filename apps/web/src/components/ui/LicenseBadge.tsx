@@ -1,4 +1,4 @@
-import type { LicenseType } from '@glim/contracts'
+import { LicenseTypeSchema, type LicenseType } from '@glim/contracts'
 import { useLocale, type MessageKey } from '../../i18n/locale.js'
 
 const labels = {
@@ -14,6 +14,18 @@ const shortLabels = {
   EXTERNAL_INSPIRATION: 'short_inspo',
   CONFIDENTIAL: 'short_confidential',
 } satisfies Record<LicenseType, MessageKey>
+
+export function LicenseSelect({ value, onChange, disabled }: {
+  value: LicenseType; onChange: (value: LicenseType) => void; disabled: boolean
+}) {
+  const { t } = useLocale()
+  return <label className="field">{t('license_type')}
+    <select name="licenseType" className="input" data-license={value} value={value} disabled={disabled}
+      onChange={event => onChange(LicenseTypeSchema.parse(event.target.value))}>
+      {LicenseTypeSchema.options.map(item => <option key={item} value={item}>{t(labels[item])}</option>)}
+    </select>
+  </label>
+}
 
 export function LicenseBadge({ license }: { license: LicenseType }) {
   const { t } = useLocale()

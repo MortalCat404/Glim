@@ -5,6 +5,8 @@ import { MotionSandbox } from '../../components/sandbox/index.js'
 import { LicenseCornerBadge } from '../../components/ui/LicenseBadge.js'
 import { mediaLabels } from '../../layouts/navigation.js'
 import { usePlaybackSlot } from '../../lib/playback/usePlaybackSlot.js'
+import { isEditing } from '../capture/shortcuts.js'
+import { AssetPreview, ExternalReference, isBookmark } from '../detail/AssetPreview.js'
 import type { GalleryAsset } from '../search/api.js'
 import { names, useCopy } from '../search/copy.js'
 import { useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
@@ -58,7 +60,9 @@ export function MediaCanvas({ asset, ratio, eager = false }: {
   const isIdea = asset.mediaType === 'UI_MOTION' && asset.motionKind === 'IDEA' && !!asset.motionIdea
   const isCodeMotion = asset.mediaType === 'UI_MOTION' && asset.motionKind === 'CODE' && !!asset.motionCode?.trim()
   const motion = isIdea || isCodeMotion || (asset.mediaType === 'UI_MOTION' && asset.motionKind === 'IDEA')
-  const video = !motion && asset.processState === 'READY' && asset.mediaType !== 'IMAGE'
+  const unresolved = asset.mediaType !== 'UI_MOTION' && asset.processState === 'READY'
+    && !asset.thumbHash && !asset.width && !asset.sha256 && !asset.sourceDomain && asset.sourceUrl === undefined
+  const video = !unresolved && !isBookmark(asset) && !motion && asset.processState === 'READY' && asset.mediaType !== 'IMAGE'
   const thumb = media('thumb_480')
   function scrub(event: PointerEvent<HTMLDivElement>) {
     const { left, width } = event.currentTarget.getBoundingClientRect()
@@ -70,7 +74,10 @@ export function MediaCanvas({ asset, ratio, eager = false }: {
       backgroundColor: asset.dominantColors[0], backgroundImage: hash && `url("${hash}")`,
     }} {...(video ? slot.bind : {})}
       onPointerMove={video ? scrub : undefined}>
-      {isIdea && asset.motionIdea ? (
+      {unresolved ? (
+        <AssetPreview id={asset.id} key={asset.id}>{resolved =>
+          <MediaCanvas asset={resolved} ratio={ratio ?? '4 / 3'} eager={eager} />}</AssetPreview>
+      ) : isBookmark(asset) ? <ExternalReference asset={asset} /> : isIdea && asset.motionIdea ? (
         <div className="gl-idea-card">
           <span className="gl-idea-badge">{copy.concept}</span>
           <div className="gl-idea-cols">
@@ -146,25 +153,30 @@ export function AssetActions({
   )
 }
 
+function cardShortcut(event: KeyboardEvent, asset: GalleryAsset, actions: GalleryActions) {
+  const key = galleryShortcut(event, isEditing(event.target) || isEditing(document.activeElement))
+  const action = key === 's' ? actions.onToggleFavorite : key === 'b' ? actions.onToggleBasket
+    : key === 'c' ? actions.onQuickCopy : undefined
+  if (!action || document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return
+  event.preventDefault()
+  event.stopPropagation()
+  action(asset.id, asset)
+}
+
+export function bindCardShortcuts(asset: GalleryAsset, actions: GalleryActions) {
+  const shortcut = (event: KeyboardEvent) => cardShortcut(event, asset, actions)
+  window.addEventListener('keydown', shortcut, true)
+  return () => window.removeEventListener('keydown', shortcut, true)
+}
+
 export interface AssetCardProps extends GalleryActions { asset: GalleryAsset; pure?: boolean; ratio?: string }
 export function AssetCard({ asset, pure = false, ratio, ...actions }: AssetCardProps) {
   const { copy, locale, t } = useCopy()
   const taxonomy = useTaxonomySnapshot()
   const [hover, setHover] = useState(false)
-  const card = useRef<HTMLElement>(null)
   const { onToggleFavorite, onToggleBasket, onQuickCopy, onSelectAsset } = actions
   useEffect(() => {
-    if (!hover) return
-    function shortcut(event: KeyboardEvent) {
-      const editable = event.target instanceof HTMLElement && (event.target.isContentEditable
-        || event.target.matches('input,textarea,select,[role="textbox"]'))
-      if (event.target !== document.body && !card.current?.contains(event.target as Node)) return
-      const key = galleryShortcut(event, editable)
-      const action = key === 's' ? onToggleFavorite : key === 'b' ? onToggleBasket : key === 'c' ? onQuickCopy : null
-      if (action) { event.preventDefault(); action(asset.id, asset) }
-    }
-    window.addEventListener('keydown', shortcut, true)
-    return () => window.removeEventListener('keydown', shortcut, true)
+    if (hover) return bindCardShortcuts(asset, actions)
   }, [hover, asset, onToggleBasket, onToggleFavorite, onQuickCopy])
 
   const techNames = useMemo(() => {
@@ -189,12 +201,12 @@ export function AssetCard({ asset, pure = false, ratio, ...actions }: AssetCardP
   ].filter(Boolean)
 
   return (
-    <article ref={card} className="gl-card" data-pure={pure} data-license={asset.licenseType}
+    <article className="gl-card" data-pure={pure} data-license={asset.licenseType}
       onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
       onPointerCancel={() => setHover(false)}
-      onFocus={() => setHover(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setHover(false) }}>
+      onKeyDown={event => cardShortcut(event.nativeEvent, asset, actions)}>
       <div className="gl-stage" data-interactive={!!onSelectAsset} onClick={event => {
-        if (event.target instanceof Element && !event.target.closest('button')) onSelectAsset?.(asset.id)
+        if (event.target instanceof Element && !event.target.closest('button, a')) onSelectAsset?.(asset.id)
       }}>
         <MediaCanvas asset={asset} ratio={ratio} />
         <div className="gl-tl">

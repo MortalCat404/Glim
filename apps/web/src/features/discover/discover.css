@@ -22,7 +22,7 @@
   background: var(--surface);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-1);
-  transition: transform .12s var(--ease-out), border-color .16s var(--ease-out), background .16s var(--ease-out);
+  transition: transform .12s var(--ease-out);
 }
 .disc-pill:hover { background: var(--surface-2); border-color: var(--line-3); }
 .disc-pill:active { transform: scale(.97); }
@@ -42,7 +42,6 @@
   background: var(--surface);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-1);
-  transition: border-color .2s var(--ease-out), box-shadow .24s var(--ease-out);
 }
 .gl-hero:hover { border-color: var(--line-3); }
 .gl-hero-media {
@@ -174,7 +173,7 @@
   border: 1px solid var(--line-2);
   background: var(--surface);
   color: var(--text-2);
-  transition: transform .12s var(--ease-out), border-color .14s var(--ease-out), color .14s var(--ease-out);
+  transition: transform .12s var(--ease-out);
 }
 .shelf-arrow:hover:not(:disabled) { border-color: var(--line-3); color: var(--text); background: var(--surface-2); }
 .shelf-arrow:active:not(:disabled) { transform: scale(.93); }
@@ -208,7 +207,7 @@
   overflow: hidden;
   text-align: start;
   cursor: grab;
-  transition: transform .18s var(--ease-out), border-color .18s var(--ease-out);
+  transition: transform .18s var(--ease-out);
 }
 .shelf-card:hover { transform: translateY(-2px); border-color: var(--line-3); }
 .shelf-card:active { cursor: grabbing; transform: scale(.985); }
@@ -235,7 +234,6 @@
   width: 100%;
   padding: 12px 16px;
   text-align: start;
-  transition: background .14s var(--ease-out);
 }
 .disc-act-row + .disc-act-row::before {
   content: "";
@@ -278,7 +276,7 @@
   border: 1px solid var(--line-2);
   background: linear-gradient(135deg, var(--brand-soft), transparent 65%), var(--surface);
   text-align: start;
-  transition: transform .16s var(--ease-out), border-color .16s var(--ease-out);
+  transition: transform .16s var(--ease-out);
 }
 .disc-dict-card:hover { border-color: var(--line-3); transform: translateY(-1px); }
 .disc-dict-ic {

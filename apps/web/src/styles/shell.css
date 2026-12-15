@@ -1,7 +1,7 @@
 .app-shell { --inset: var(--sidebar-w); }
 .app-shell[data-mode="rail"] { --inset: var(--rail-w); }
 .app-shell[data-mode="mobile"], .app-shell[data-mode="collapsed"] { --inset: 0px; }
-.workspace { margin-left: var(--inset); transition: margin-left .26s var(--ease-drawer); }
+.workspace { margin-left: var(--inset); }
 .workspace main { min-height: calc(100dvh - var(--nav-h)); }
 
 /* The fixed sidebar and rail share a single surface. The drawer uses its dialog backdrop. */
@@ -36,18 +36,18 @@
 .sidebar-head .brand-mark { --h: 58px; padding: 2px 4px 2px 0; }
 .sidebar-head .btn { margin-top: 2px; opacity: .68; }
 .sidebar-head .btn:hover { opacity: 1; }
-.sidebar-nav { flex: 1; overflow-y: auto; scrollbar-width: thin; padding: 4px 10px 14px; }
+.sidebar-nav { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 2px 10px 8px; }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .nav-group-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 10px 5px;
+  padding: 10px 10px 4px;
 }
 .nav-group-head h2 { padding: 0; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--text-3); }
 .nav-group-head a { font-size: 11px; font-weight: 500; color: var(--text-3); }
 .nav-group-head a:hover { color: var(--text); }
-.nav-group > h2 { padding: 14px 10px 5px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--text-3); }
+.nav-group > h2 { padding: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--text-3); }
 .nav-link {
   position: relative;
   display: flex;
@@ -106,7 +106,6 @@
   border-radius: 10px;
   width: 100%;
   text-align: left;
-  transition: background .14s var(--ease-out);
 }
 .sb-user:hover { background: var(--surface-2); }
 .sb-avatar {
@@ -121,9 +120,25 @@
   background: var(--brand);
   flex: none;
 }
-.sb-user-meta { flex: 1; min-width: 0; }
+.sb-user-meta { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
 .sb-user-name { font-size: 13px; font-weight: 580; color: var(--text); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sb-user-role { font-size: 11.5px; color: var(--text-3); line-height: 1.2; margin-top: 2px; }
+.sb-user-role {
+  flex: none;
+  border-radius: 99px;
+  background: var(--surface-3);
+  padding: 3px 7px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--text-2);
+}
+@media (max-height: 850px) {
+  .sidebar[data-mode="full"] .sidebar-head { padding-block: 9px; }
+  .sidebar[data-mode="full"] .sidebar-head .brand-mark { --h: 44px; }
+  .sidebar[data-mode="full"] .nav-group { gap: 1px; }
+  .sidebar[data-mode="full"] .nav-link { height: 26px; }
+  .sidebar[data-mode="full"] :is(.nav-group-head, .nav-group > h2) { padding-block: 6px 2px; }
+  .sidebar[data-mode="full"] .sidebar-foot { padding-block: 6px; }
+}
 .sandbox-status { display: flex; gap: 7px; align-items: center; padding: 4px 8px; color: var(--text-3); font-size: 11.5px; }
 .sandbox-status svg { width: 13px; height: 13px; flex: none; }
 .sandbox-status[data-enabled="true"] svg { color: var(--brand-fg); }
@@ -168,7 +183,6 @@
   background: color-mix(in srgb, var(--bg) 78%, transparent);
   backdrop-filter: saturate(1.65) blur(22px);
   border-bottom: 1px solid transparent;
-  transition: border-color .22s var(--ease-out), background .22s var(--ease-out);
 }
 .topbar.scrolled {
   background: color-mix(in srgb, var(--bg) 88%, transparent);
@@ -330,3 +344,7 @@
   .topbar-actions { margin-left: auto; gap: 3px; }
   .topbar { padding: 0 6px; gap: 3px; }
 }
+
+/* A stacked confirmation can have its own scrim. Blur only the frontmost portal. */
+body > :has(> :is(.ref-scrim, .dialog-backdrop)):has(~ * > :is(.ref-scrim, .dialog-backdrop[data-open]))
+  > :is(.ref-scrim, .dialog-backdrop) { backdrop-filter: none; }

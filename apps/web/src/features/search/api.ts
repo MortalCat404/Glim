@@ -7,7 +7,7 @@ export type GalleryAsset = Pick<AssetDto,
   'currentVersion' | 'width' | 'height' | 'durationMs' | 'thumbHash' | 'dominantColors' | 'motionKind' |
   'motionCode' | 'motionIdea' | 'motionParams' | 'useTags' | 'styleTags' | 'isFeatured' | 'citationCount' |
   'completeness' | 'createdAt' | 'updatedAt'
-> & { techniqueIds?: string[] }
+> & Partial<Pick<AssetDto, 'sourceUrl' | 'sourceDomain' | 'sha256'>> & { techniqueIds?: string[] }
 export interface SearchPage {
   matchedTechniques: TechniqueDto[]
   items: GalleryAsset[]

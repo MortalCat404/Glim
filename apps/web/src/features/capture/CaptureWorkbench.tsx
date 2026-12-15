@@ -1,9 +1,9 @@
-import type { AssetDto, CreateAnnotationRequest, DuplicateMatchDto, TechniqueDto } from '@glim/contracts'
+import { UPLOAD_LIMITS_BYTES, type AssetDto, type CreateAnnotationRequest, type DuplicateMatchDto, type LicenseType, type TechniqueDto } from '@glim/contracts'
 import { Check, CloudUpload, Link2, Plus, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../components/ui/Button.js'
 import { Dialog } from '../../components/ui/Dialog.js'
-import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
+import { LicenseSelect } from '../../components/ui/LicenseBadge.js'
 import { useLocale } from '../../i18n/locale.js'
 import { ApiClientError } from '../../lib/api-client.js'
 import { captureApi } from './api.js'
@@ -12,6 +12,29 @@ import { DuplicateNotice } from './DuplicateNotice.js'
 import { FilmstripTrimmer, type Trim } from './FilmstripTrimmer.js'
 import { isEditing, readTransfer, validLink } from './shortcuts.js'
 import './capture.css'
+
+const supported = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'video/mp4', 'video/quicktime', 'video/webm']
+
+function fileError(value: CaptureProps['initialSource']) {
+  if (!value || typeof value === 'string') return
+  if (/\.svgz?$/i.test(value.name) || value.type === 'image/svg+xml') return 'svg'
+  if (!supported.includes(value.type) || (value.name.includes('.') && !/\.(png|jpe?g|webp|gif|avif|mp4|mov|qt|webm)$/i.test(value.name))) return 'unsupported'
+  if (!value.size) return 'invalidInput'
+  if (value.size > UPLOAD_LIMITS_BYTES[value.type.startsWith('video/') ? 'VIDEO' : 'IMAGE']) return 'tooLarge'
+}
+
+function captureError(error: unknown) {
+  if (error instanceof ApiClientError) {
+    switch (error.code) {
+      case 'UNSUPPORTED_MEDIA_TYPE': case 'INVALID_FILE_SIGNATURE': return 'unsupported'
+      case 'FILE_TOO_LARGE': return 'tooLarge'
+      case 'SSRF_BLOCKED': return 'blocked'
+      case 'VALIDATION_ERROR': return 'invalidInput'
+      case 'FORBIDDEN': return 'denied'
+    }
+  }
+  return 'failed'
+}
 
 export interface CaptureProps {
   initialSource?: File | string | null
@@ -49,7 +72,7 @@ export function CaptureWorkbench({ initialSource = null, defaultSpace = 'PERSONA
   const { locale } = useLocale()
   const t = useCaptureCopy()
   const fileInput = useRef<HTMLInputElement>(null)
-  const [source, setSource] = useState(initialSource)
+  const [source, setSource] = useState(fileError(initialSource) ? null : initialSource)
   const file = source && typeof source !== 'string' ? source : null
   const url = typeof source === 'string' ? source.trim() : ''
   const [preview, setPreview] = useState('')
@@ -64,19 +87,18 @@ export function CaptureWorkbench({ initialSource = null, defaultSpace = 'PERSONA
   const [matches, setMatches] = useState<DuplicateMatchDto[]>([])
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<keyof typeof t>()
+  const [error, setError] = useState<keyof typeof t | undefined>(() => fileError(initialSource))
   const [saved, setSaved] = useState('')
   const disabled = busy || !!partial
-  const license = url ? 'EXTERNAL_INSPIRATION' : 'INTERNAL_ORIGINAL'
+  const [override, setOverride] = useState<LicenseType>()
+  const license = override ?? (url ? 'EXTERNAL_INSPIRATION' : 'INTERNAL_ORIGINAL')
   const annotation: CreateAnnotationRequest | undefined = techniqueId
     ? trim ? { techniqueId, scopeType: 'TIME_RANGE', ...trim } : { techniqueId, scopeType: 'WHOLE' } : undefined
 
   function change(value: File | string | null) {
     if (disabled || source === value) return
-    if (value && typeof value !== 'string' && !/^(image|video)\//.test(value.type)) {
-      setError('invalid')
-      return
-    }
+    const issue = fileError(value)
+    if (issue) { setError(issue); return }
     setSource(value)
     setSession('')
     setPreview('')
@@ -101,7 +123,7 @@ export function CaptureWorkbench({ initialSource = null, defaultSpace = 'PERSONA
       if (signal.aborted) return
       setSession(result.sessionId)
       setMatches(result.duplicates)
-    }).catch(() => { if (!signal.aborted) setError('failed') })
+    }).catch(err => { if (!signal.aborted) setError(captureError(err)) })
     return () => controller.abort()
   }, [file, retry])
 
@@ -146,13 +168,14 @@ export function CaptureWorkbench({ initialSource = null, defaultSpace = 'PERSONA
           setPartial(completed)
         }
         // Re-index the verified upload without sending a stale copy of its metadata.
-        asset = (await captureApi.create({ uploadSessionId: session })).asset
+        asset = (await captureApi.create({ uploadSessionId: session, licenseType: license })).asset
       } else {
         asset = (await captureApi.create({ sourceUrl: url, ...meta })).asset
       }
       setPartial(undefined)
       setSaved(asset.code)
       setSource(null)
+      setOverride(undefined)
       setMatches([])
       setSession('')
       setTrim(undefined)
@@ -160,7 +183,7 @@ export function CaptureWorkbench({ initialSource = null, defaultSpace = 'PERSONA
       setWhy('')
       onSaved?.(asset)
     } catch (err) {
-      setError(completed ? 'partial' : err instanceof ApiClientError && err.code === 'FORBIDDEN' ? 'forbidden' : 'failed')
+      setError(completed ? 'partial' : captureError(err))
     } finally {
       setBusy(false)
     }
@@ -177,7 +200,7 @@ export function CaptureWorkbench({ initialSource = null, defaultSpace = 'PERSONA
       else setError('invalid')
     }}>
     <div className="capture-source">
-      <input type="file" hidden accept="image/*,video/*" ref={fileInput} onChange={e => {
+      <input type="file" hidden accept={supported.join(',')} ref={fileInput} onChange={e => {
         const value = e.currentTarget.files?.[0]
         if (value) change(value)
         e.currentTarget.value = ''
@@ -211,7 +234,7 @@ export function CaptureWorkbench({ initialSource = null, defaultSpace = 'PERSONA
           <option value="PERSONAL_DRAFT">{t.draft}</option><option value="TEAM_PUBLIC">{t.team}</option>
         </select>
       </label>
-      <LicenseBadge license={license} />
+      <LicenseSelect value={license} disabled={disabled} onChange={setOverride} />
       {offerNotes && <div className="capture-note">
         {trim && <p>{t.rangeHint}</p>}
         <select className="input" aria-label={t.technique} disabled={disabled} value={techniqueId}

@@ -1,4 +1,5 @@
 import {
+  ProposedTechniquesResponseSchema, TestAiEngineConnectionRequestSchema, TestAiEngineConnectionResponseSchema,
   AiEngineSettingsDtoSchema, CreateInviteRequestSchema, CreateInviteResponseSchema,
   CreatePasswordResetResponseSchema, UpdateAiEngineSettingsRequestSchema, UserDtoSchema, UserInviteDtoSchema,
   type AiEngineMode, type AuditAction, type AuditOutcome, type CreateInviteRequest,
@@ -37,6 +38,19 @@ export function settingsUpdate(mode: AiEngineMode, data: FormData): UpdateAiEngi
 }
 
 export const adminApi = {
+  proposals: async (signal: AbortSignal) =>
+    ProposedTechniquesResponseSchema.parse(await request('/techniques/proposals', 'GET', undefined, signal)),
+  decide: ({ id, action }: { id: string; action: 'approve' | 'reject' }) =>
+    request('/techniques/' + encodeURIComponent(id) + '/' + action, 'POST', {}),
+  testConnection: async (mode: Exclude<AiEngineMode, 'DISABLED'>, data: FormData) => {
+    const apiKey = String(data.get('apiKey') ?? '').trim()
+    const input = TestAiEngineConnectionRequestSchema.safeParse({
+      mode, endpoint: String(data.get('endpoint') ?? '').trim(), model: String(data.get('model') ?? '').trim(),
+      ...(apiKey && !data.has('clearKey') ? { apiKey } : {}),
+    })
+    if (!input.success) throw new Error('INVALID_SETTINGS')
+    return TestAiEngineConnectionResponseSchema.parse(await request('/admin/ai/test', 'POST', input.data))
+  },
   users: async (signal: AbortSignal) => {
     const result = await request('/admin/users', 'GET', undefined, signal) as { items: unknown }
     return UserDtoSchema.array().parse(result.items)

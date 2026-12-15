@@ -1,12 +1,13 @@
-import { AuditActionSchema, AuditOutcomeSchema } from '@glim/contracts'
+import { AuditActionSchema, AuditOutcomeSchema, type UserRole } from '@glim/contracts'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { Cpu, KeyRound, ScrollText, Users } from 'lucide-react'
+import { Cpu, KeyRound, ScrollText, Tags, Users } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '../../components/ui/Button.js'
 import { useLocale } from '../../i18n/locale.js'
 import { ActivityTable, Grants, QueryState } from '../agents/Access.js'
-import { useAgentCopy } from '../agents/copy.js'
+import { auditActionLabel, useAgentCopy } from '../agents/copy.js'
 import { AiEngine } from './AiEngine.js'
+import { TaxonomyProposals } from './TaxonomyProposals.js'
 import { Members } from './Members.js'
 import { loadAudit, type AuditFilters } from './api.js'
 import { useAdminCopy } from './copy.js'
@@ -15,7 +16,7 @@ import './admin.css'
 function AuditLog() {
   const c = useAdminCopy()
   const a = useAgentCopy()
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const [filters, setFilters] = useState<AuditFilters>({ action: '', outcome: '' })
   const log = useInfiniteQuery({
     queryKey: ['admin', 'audit', filters], initialPageParam: null as string | null,
@@ -30,7 +31,7 @@ function AuditLog() {
         <select className="input" value={filters.action} onChange={e =>
           setFilters({ ...filters, action: AuditActionSchema.safeParse(e.target.value).data ?? '' })}>
           <option value="">{c.anyAction}</option>
-          {AuditActionSchema.options.map(action => <option key={action}>{action}</option>)}
+          {AuditActionSchema.options.map(action => <option key={action} value={action} title={action}>{auditActionLabel(action, locale)}</option>)}
         </select>
       </label>
       <label className="field">{a.outcome}
@@ -49,22 +50,29 @@ function AuditLog() {
   </section>
 }
 
-const tabs = { members: Users, grants: KeyRound, audit: ScrollText, ai: Cpu }
+const tabs = { members: Users, taxonomy: Tags, grants: KeyRound, audit: ScrollText, ai: Cpu }
+type Tab = keyof typeof tabs
+const allTabs = Object.keys(tabs) as Tab[]
 
-export function AdminPage({ currentUserId }: { currentUserId: string }) {
+export function AdminPage({ currentUserId, role }: { currentUserId: string; role: UserRole }) {
   const { t } = useLocale()
   const c = useAdminCopy()
-  const [tab, select] = useState<keyof typeof tabs>('members')
+  const [selected, select] = useState<Tab>('members')
+  if (role !== 'ADMIN' && role !== 'CURATOR') return null
+  const tab = role === 'CURATOR' ? 'taxonomy' : selected
+  const title = t(role === 'CURATOR' ? 'taxonomy' : 'admin')
+  const visible: Tab[] = role === 'CURATOR' ? ['taxonomy'] : allTabs
   return <div className="page access-page">
-    <h1>{t('admin')}</h1>
-    <div className="access-tabs" role="group" aria-label={t('admin')}>
-      {(Object.keys(tabs) as (keyof typeof tabs)[]).map(name => {
+    <h1>{title}</h1>
+    <div className="access-tabs" role="group" aria-label={title}>
+      {visible.map(name => {
         const Icon = tabs[name]
         return <button type="button" key={name} aria-pressed={name === tab}
           onClick={() => select(name)}><Icon />{c[name]}</button>
       })}
     </div>
     {tab === 'members' && <Members currentUserId={currentUserId} />}
+    {tab === 'taxonomy' && <TaxonomyProposals />}
     {tab === 'grants' && <section className="access-card"><h2><KeyRound />{c.grants}</h2><Grants team /></section>}
     {tab === 'audit' && <AuditLog />}
     {tab === 'ai' && <AiEngine />}

@@ -144,6 +144,13 @@ describe('OAuth 2.1 consent helpers & screen', () => {
     expect(resolveLoginReturnTarget('?next=' + encodeURIComponent('/oauth/consent' + validQuery))).toEqual({
       kind: 'redirect', url: '/oauth/consent' + validQuery,
     })
+    for (const url of ['/library?pick=A-1001,A-1002', '/assets/b694f970-5067-484e-aab4-8ba86e7eb9c1']) {
+      expect(resolveLoginReturnTarget('?next=' + encodeURIComponent(url))).toEqual({ kind: 'redirect', url })
+    }
+    for (const url of ['/\\evil', '/%5Cevil', '/%2Fevil', '/login?next=/library', '/invite/token', '/reset-password/token',
+      '/q/../login', '/javascript:alert(1)', '/\nevil', '/https://evil.example']) {
+      expect(resolveLoginReturnTarget('?next=' + encodeURIComponent(url))).toEqual({ kind: 'default' })
+    }
     expect(resolveLoginReturnTarget('?next=https://evil.example/steal')).toEqual({ kind: 'default' })
     expect(resolveLoginReturnTarget('?next=//evil.example/steal')).toEqual({ kind: 'default' })
   })

@@ -27,6 +27,8 @@
   "collections": "Shared Collections",
   "workspace": "Workspace",
   "agents": "Agent Grants",
+  "taxonomy": "Taxonomy",
+  "license_type": "License",
   "admin": "Admin Console",
   "search": "Global Search",
   "search_hint": "Search inspiration, techniques or pages…",

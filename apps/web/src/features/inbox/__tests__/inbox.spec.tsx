@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../../i18n/locale.js'
 import { AnnotationTimeline } from '../AnnotationTimeline.js'
 import { inboxApi, type InboxItem } from '../api.js'
-import { InboxPreview, withAnnotations } from '../InboxPage.js'
+import { changes, InboxPreview, withAnnotations } from '../InboxPage.js'
 import { inboxStep, preloadNeighbors } from '../navigation.js'
 import { snapRange, snapToShot } from '../snapping.js'
 
@@ -66,11 +66,13 @@ describe('inbox triage', () => {
       createdAt: item.createdAt, updatedAt: item.updatedAt }
     item.annotations.push(ai)
     const render = (asset: InboxItem) => renderToStaticMarkup(<LocaleProvider>
-      <AnnotationTimeline asset={asset} techniques={[]} onAdd={vi.fn()} onConfirm={vi.fn()} onReject={vi.fn()} onSeek={vi.fn()} />
+      <AnnotationTimeline asset={asset} techniques={[]} onAdd={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onConfirm={vi.fn()} onReject={vi.fn()} onSeek={vi.fn()} />
     </LocaleProvider>)
     const dashed = render(item)
     expect(dashed).toContain('border-style:dashed')
     expect(dashed).toContain('拒绝')
+    expect(dashed).toContain('编辑')
+    expect(dashed).toContain('删除')
     const fetcher = vi.fn(async () => Response.json({ ...ai, state: 'CONFIRMED' }))
     vi.stubGlobal('fetch', fetcher)
     const confirmed = await inboxApi.confirm(item.id, ai.id)
@@ -78,6 +80,8 @@ describe('inbox triage', () => {
       expect.objectContaining({ method: 'POST' }))
     const updated = withAnnotations(item, [confirmed])
     expect(render(updated)).toContain('border-style:solid')
+    expect(render(updated)).toContain('编辑')
+    expect(render(updated)).toContain('删除')
     expect(render(updated)).not.toContain('拒绝')
     expect(updated.completeness).toBe(65)
     expect(withAnnotations(updated, [confirmed, confirmed]).completeness).toBe(65)
@@ -98,4 +102,20 @@ describe('inbox triage', () => {
     expect(fetcher).toHaveBeenCalledWith(`/api/v1/assets/${item.id}/retry-processing`, expect.objectContaining({ method: 'POST' }))
     expect(item.whySaved).toBe('The light')
   })
+})
+
+it('saves license and both tag sets and supports annotation PATCH and DELETE', async () => {
+  const asset = fixture()
+  const patch = changes(asset, { title: '', whySaved: asset.whySaved!, licenseType: 'CONFIDENTIAL',
+    useTags: '反馈交互, button', styleTags: '平缓沉稳，smooth' }, 'zh-CN')
+  expect(patch).toEqual({ licenseType: 'CONFIDENTIAL', useTags: ['feedback', 'button'], styleTags: ['calm', 'smooth'] })
+  const annotation = { id: randomUUID(), techniqueId: randomUUID(), assetId: asset.id, scopeType: 'WHOLE',
+    state: 'AI', confidence: 0.5, createdAt: asset.createdAt, updatedAt: asset.updatedAt, note: 'edited' }
+  const fetcher = vi.fn(async (_url: string, options: RequestInit) =>
+    options.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json(annotation))
+  vi.stubGlobal('fetch', fetcher)
+  expect(await inboxApi.updateAnnotation(asset.id, annotation.id, { note: 'edited' })).toEqual(annotation)
+  await inboxApi.deleteAnnotation(asset.id, annotation.id)
+  const path = '/api/v1/assets/' + asset.id + '/annotations/' + annotation.id
+  expect(fetcher.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[path, 'PATCH'], [path, 'DELETE']])
 })

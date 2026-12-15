@@ -79,7 +79,6 @@
   border: 1px solid var(--line-2);
   background: var(--bg-2);
   cursor: pointer;
-  transition: border-color .14s var(--ease-out), background .14s var(--ease-out);
 }
 .consent-scope-row[data-checked="true"] {
   border-color: color-mix(in srgb, var(--brand-fg) 45%, transparent);

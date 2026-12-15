@@ -28,9 +28,10 @@
 .access-snippet { background: var(--bg-2); border-radius: var(--r-md); border: 1px solid var(--line-2); }
 .access-snippet .access-row { justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line-2); color: var(--text-2); }
 .access-snippet pre { padding: 16px; white-space: pre-wrap; color: var(--brand-fg); }
-.access-scroll { overflow-x: auto; }
-.access-table { width: 100%; text-align: left; font-size: 13px; }
-.access-table :is(th, td) { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--line); min-width: 76px; overflow-wrap: anywhere; }
+.access-scroll { min-width: 0; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.audit-details { display: flex; gap: 6px; flex-wrap: wrap; min-width: 144px; }
+.access-table { min-width: 680px; width: 100%; text-align: left; font-size: 13px; }
+.access-table :is(th, td) { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--line); min-width: 76px; white-space: nowrap; overflow-wrap: normal; }
 .access-table th { font-weight: 500; color: var(--text-2); white-space: nowrap; }
 .access-table td:last-child { padding-right: 0; }
 .access-table tr:last-child td { border: none; }

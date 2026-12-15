@@ -35,6 +35,7 @@
 .ms-tpl-select { width: auto; height: 28px; padding: 0 24px 0 9px; font-size: 12.5px; }
 .ms-split { height: clamp(300px, 43dvh, 540px); border: 1px solid var(--line-2); border-radius: var(--r-md); overflow: hidden; }
 .ms-editor, .ms-preview { height: 100%; }
+.ms-editor, .ms-editor .cm-editor, .ms-editor .cm-scroller { min-width: 0; max-width: 100%; overflow-x: auto; }
 .ms-handle { flex: 0 0 7px; background: var(--surface-3); }
 .ms-handle:is(:hover, :focus-visible, [data-separator="active"]) { background: var(--brand-fg); }
 .ms-preview {

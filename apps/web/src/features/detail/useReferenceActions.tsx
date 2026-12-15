@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { useBasket } from '../basket/basket-store.js'
 import { CollectionPickerDialog } from '../collections/FavoriteButton.js'
+import { isBookmark } from './AssetPreview.js'
 import { AssetDetailDrawer } from './AssetDetailDrawer.js'
 import { useQuickCopy } from './QuickCopyButton.js'
 import { useCopy } from './copy.js'
@@ -47,7 +48,7 @@ export function useReferenceActions(userId: string) {
         licenseType: asset.licenseType,
         title: asset.title,
         mediaType: asset.mediaType,
-        currentVersion: asset.currentVersion,
+        currentVersion: isBookmark(asset) ? undefined : asset.currentVersion,
       })
       notify(added ? t('added') : t('full'))
     } catch { notify(t('unavailable')) }

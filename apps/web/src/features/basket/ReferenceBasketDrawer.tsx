@@ -129,7 +129,7 @@ export function ReferenceBasketDrawer({
           {t('combined')}
         </Button>
         <Button onClick={() => {
-          const defaultName = basket.taskDescription.trim() ? `${basket.taskDescription.trim().slice(0, 24)} · 参考` : ''
+          const defaultName = basket.taskDescription.trim() ? `${basket.taskDescription.trim().slice(0, 24)} · ${locale === 'en' ? 'Ref' : '参考'}` : ''
           setSaveShared(true)
           setSaveName(defaultName)
         }}>

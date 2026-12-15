@@ -9,7 +9,7 @@ import { navigation, validateFilters } from '../navigation.js'
 describe('studio shell', () => {
   it.each(UserRoleSchema.options)('exposes the controlled navigation for %s', role => {
     const links = navigation(role).flatMap(section => section.links)
-    expect(links.some(link => link.to === '/admin')).toBe(role === 'ADMIN')
+    expect(links.some(link => link.to === '/admin')).toBe(role === 'ADMIN' || role === 'CURATOR')
     expect(links.flatMap(link => link.search?.domain ?? [])).toEqual(DomainSlugSchema.options)
     expect(links.flatMap(link => link.search?.media ?? []).sort()).toEqual([...MediaTypeSchema.options].sort())
     for (const { search } of links) {

@@ -11,7 +11,7 @@ import { AssetDetailDrawer } from '../AssetDetailDrawer.js'
 import { AssetTombstoneView } from '../AssetTombstoneView.js'
 import { ClipboardCopyFallbackDialog, copyTextWithFallback } from '../ClipboardCopyFallbackDialog.js'
 import { ConflictWarnings, normalizeAvoidKey, resolveDoNotBorrow } from '../reference-ui.js'
-import { ArchivedError, citeCopies, referenceApi } from '../reference-api.js'
+import { ArchivedError, citeCopies, referenceApi, type AssetDetail } from '../reference-api.js'
 
 // Vitest uses Node in this workspace. Flush the captured React layout callbacks
 // explicitly and render portal contents inline to inspect the fallback controls.
@@ -145,4 +145,35 @@ describe('detail and basket', () => {
     expect(resolveDoNotBorrow(['branding', 'palette', 'composition'], 'en')).toEqual(['Branding', 'Color palette', 'Composition'])
     expect(resolveDoNotBorrow(['主体形象', 'Original copy'], 'en')).toEqual(['Subject', 'Copy & type'])
   })
+})
+
+it.each(['zh-CN', 'en'] as const)('renders a single color swatch, localized tags, loop and motion labels in %s', locale => {
+  vi.stubGlobal('localStorage', { getItem: () => locale })
+  const now = new Date().toISOString()
+  const annotation = { id: randomUUID(), assetId: id, techniqueId: randomUUID(), scopeType: 'TIME_RANGE' as const,
+    startMs: 0, endMs: 500, state: 'CONFIRMED' as const, confidence: null, createdAt: now, updatedAt: now }
+  const detail: AssetDetail = {
+    kind: 'asset', markdownSpec: '', sameTechniqueClips: [], citations: [],
+    annotationsWithTechniques: [{ annotation, domainSlug: 'editing', technique: { code: 'T-1', nameZh: '剪辑', nameEn: 'Cut' } }],
+    capabilities: { canView: true, canReadMedia: true, canEdit: false, canArchive: false, canExportPrompt: false,
+      canReadViaAgent: false, canSendToCloudAI: false },
+    asset: {
+      id, code: 'A-22', title: 'Demo', ownerId: 'me', mediaType: 'VIDEO', licenseType: 'COMMERCIAL', licenseInfo: null,
+      processState: 'READY', processError: null, currentVersion: 1, durationMs: 1000, width: 640, height: 480,
+      sha256: 'a'.repeat(64), phash: null, thumbHash: null, dominantColors: ['#445566', '#445566'],
+      useTags: ['feedback'], styleTags: ['beat-sync'], sourceUrl: null, sourceDomain: null, motionCode: null,
+      motionIdea: null, motionKind: null, motionParams: { durationMs: 500, delayMs: 100, easing: 'linear',
+        spring: { stiffness: 20 }, displacement: { x: 1, y: 2 } }, status: 'ACTIVE', whySaved: null,
+      annotations: [annotation], completeness: 80, isFeatured: false, citationCount: 0, spaceType: 'TEAM_PUBLIC',
+      spaceId: null, createdAt: now, updatedAt: now,
+    },
+  }
+  const markup = html(<AssetDetailDrawer assetId={id} initialDetail={detail} onClose={vi.fn()} />)
+  expect(markup.match(/class="detail-swatch"/g)).toHaveLength(1)
+  for (const label of locale === 'en' ? ['Duration', 'Delay', 'Easing', 'Spring', 'Displacement', 'Loop', 'Feedback', 'Beat-sync']
+    : ['时长', '延迟', '缓动', '弹簧', '位移', '循环', '反馈交互', '卡点节奏']) expect(markup).toContain(label)
+  const link = { ...detail, asset: { ...detail.asset, sourceUrl: 'https://example.org/page', width: null, sha256: null } }
+  const bookmark = html(<AssetDetailDrawer assetId={id} initialDetail={link} onClose={vi.fn()} />)
+  expect(bookmark).toContain('rel="noopener noreferrer"')
+  expect(bookmark).not.toContain('/media/')
 })

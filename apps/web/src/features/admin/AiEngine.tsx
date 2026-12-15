@@ -9,6 +9,17 @@ import { QueryState } from '../agents/Access.js'
 import { adminApi, settingsUpdate } from './api.js'
 import { useAdminCopy } from './copy.js'
 
+function aiError(error: unknown) {
+  if (error instanceof Error && error.message === 'ENCRYPTION_KEY_MISSING') return 'encryption'
+  if (error instanceof Error && error.message === 'INVALID_SETTINGS') return 'validation'
+  if (error instanceof ApiClientError) {
+    if (error.code === 'SSRF_BLOCKED') return 'blocked'
+    if (error.code === 'VALIDATION_ERROR') return 'validation'
+    if (error.code === 'INTERNAL_ERROR') return 'internal'
+  }
+  return 'failed'
+}
+
 const key = ['admin', 'ai'] as const
 
 export function AiEngine() {
@@ -30,25 +41,38 @@ export function EngineForm({ settings, saved, onSaved }: {
   const [clear, setClear] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<'failed' | 'invalid' | 'disabled'>()
+  const [error, setError] = useState<ReturnType<typeof aiError> | 'baseUrl' | 'DISABLED'>()
+  const [connection, setConnection] = useState<Awaited<ReturnType<typeof adminApi.testConnection>>>()
   const [result, setResult] = useState<Awaited<ReturnType<typeof adminApi.backfill>>>()
   const disabled = mode === 'DISABLED'
   const canRun = !disabled && settings.mode === mode && !dirty && !busy
 
   function edit() {
+    setConnection(undefined)
     setDirty(true)
     setError(undefined)
     onSaved?.(false)
     setResult(undefined)
   }
+  async function testConnection(form: HTMLFormElement) {
+    if (mode === 'DISABLED' || busy) return
+    setBusy(true)
+    setConnection(undefined)
+    setError(undefined)
+    try { setConnection(await adminApi.testConnection(mode, new FormData(form))) }
+    catch (err) { setError(aiError(err)) }
+    finally { setBusy(false) }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
     const form = event.currentTarget
-    // Read the key only on submit. Never retain it in React state, query data or mutation variables.
+    // Keep the key out of React state, query data and mutation variables.
     let update
-    try { update = settingsUpdate(mode, new FormData(form)) } catch { return setError('invalid') }
+    try { update = settingsUpdate(mode, new FormData(form)) } catch { return setError('baseUrl') }
     setBusy(true)
+    setConnection(undefined)
     setError(undefined)
     try {
       await client.cancelQueries({ queryKey: key })
@@ -58,7 +82,7 @@ export function EngineForm({ settings, saved, onSaved }: {
       setDirty(false)
       onSaved?.(true)
       client.setQueryData(key, next)
-    } catch { setError('failed') }
+    } catch (err) { setError(aiError(err)) }
     finally { setBusy(false) }
   }
 
@@ -70,9 +94,9 @@ export function EngineForm({ settings, saved, onSaved }: {
     try { setResult(await adminApi.backfill()) }
     catch (err) {
       if (err instanceof ApiClientError && err.code === 'AI_ENGINE_DISABLED') {
-        setError('disabled')
+        setError('DISABLED')
         void client.invalidateQueries({ queryKey: key })
-      } else setError('failed')
+      } else setError(aiError(err))
     } finally { setBusy(false) }
   }
 
@@ -124,12 +148,19 @@ export function EngineForm({ settings, saved, onSaved }: {
         </>}
         <div className="access-row">
           <Button type="submit" variant="primary" disabled={busy || !dirty}>{c.save}</Button>
+          {!disabled && <Button type="button" disabled={busy}
+            onClick={event => void testConnection(event.currentTarget.form!)}>{c.test}</Button>}
+          {connection && <span role="status" className={connection.ok ? '' : 'error'}>
+            {connection.ok ? c.connected : connection.errorCode === 'TIMEOUT' ? c.timeout : c.provider}
+            {connection.status && ` · HTTP ${connection.status}`} · {connection.latencyMs} ms
+          </span>}
+          {clear && <small className="access-muted">{c.reuse}</small>}
           {saved && <span role="status">{c.saved}</span>}
         </div>
       </fieldset>
     </form>
     {error && <p role="alert" className="error">
-      {error === 'invalid' ? c.baseUrl : error === 'disabled' ? c.DISABLED : t('request_failed')}
+      {error === 'failed' ? t('request_failed') : c[error]}
     </p>}
     <div className="access-row admin-backfill">
       <Button disabled={!canRun} onClick={() => void backfill()}>{c.backfill}</Button>

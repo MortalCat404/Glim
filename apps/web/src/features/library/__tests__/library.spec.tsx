@@ -12,7 +12,8 @@ import { DiscoverPage } from '../../discover/DiscoverPage.js'
 import type { DiscoverFeed, TechniqueDetail } from '../../search/api.js'
 import { invalidateDiscovery, subscribeDomainEvents } from '../../search/useDomainEventsInvalidation.js'
 import { filterTechniques } from '../../search/useTaxonomySnapshot.js'
-import { AssetCard, decodeThumbHash, filmstripFrame, type GalleryAsset } from '../AssetCard.js'
+import { formatFacetTag, stylePresets, usePresets } from '../../search/copy.js'
+import { AssetCard, bindCardShortcuts, decodeThumbHash, filmstripFrame, type GalleryAsset } from '../AssetCard.js'
 import { GalleryControls, galleryShortcut } from '../GalleryControls.js'
 import { InlineSmartTagBar, toggleDrawer } from '../InlineSmartTagBar.js'
 import { applicableDomains, LibraryPage } from '../LibraryPage.js'
@@ -182,4 +183,89 @@ it('accepts only invalidation hints, rechecks the session on restore and focus, 
   target.dispatchEvent(new Event('focus'))
   expect(me).toHaveBeenCalledTimes(2)
   expect(close).toHaveBeenCalledOnce()
+})
+
+describe('gallery pilot regressions', () => {
+  it('uses canonical seeded facets for both languages and preserves custom labels', () => {
+    expect(usePresets.map(tag => tag.slug)).toEqual(['feedback', 'button', 'card', 'transition', 'loading', 'camera_movement'])
+    expect(stylePresets.map(tag => tag.slug)).toEqual(['restrained', 'playful', 'punchy', 'calm', 'geometric', 'beat-sync'])
+    for (const { slug, zh, en } of [...usePresets, ...stylePresets]) {
+      expect(formatFacetTag(slug, 'zh-CN')).toBe(zh)
+      expect(formatFacetTag(slug, 'en')).toBe(en)
+    }
+    for (const tag of ['interaction', 'navigation', 'scroll', 'headline', 'emphasis', 'celebration', 'data', 'lighting',
+      'color', 'composition', 'editing', 'typography', 'motion', 'icon', 'message', 'speed', 'deliberate', 'energetic',
+      'fast', 'hard-cut', 'slow', 'smooth']) {
+      expect(formatFacetTag(tag, 'zh-CN')).toMatch(/[一-龥]/)
+      expect(formatFacetTag(tag, 'en')).toMatch(/^[A-Z]/)
+    }
+    expect(formatFacetTag('custom', 'zh-CN')).toBe('custom')
+    const client = new QueryClient()
+    const html = render(<LibraryPage filters={{ useTags: ['feedback'], styleTags: ['beat-sync'] }} />, client)
+    expect(html).toContain('反馈交互')
+    expect(html).toContain('卡点节奏')
+    expect(client.getQueryCache().find({ queryKey: ['search'], exact: false })?.queryKey[2])
+      .toContain('useTags=feedback&styleTags=beat-sync')
+    client.clear()
+  })
+
+  it('handles hovered C/S/B in capture phase while an external filter button has focus', () => {
+    class Element {
+      constructor(readonly tagName: string) {}
+      closest(selector: string) { return selector.includes(this.tagName.toLowerCase()) ? this : null }
+    }
+    const button = new Element('BUTTON')
+    const doc = { activeElement: button, querySelector: vi.fn((): Element | null => null) }
+    const win = { addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    vi.stubGlobal('HTMLElement', Element)
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('window', win)
+    const actions = { onQuickCopy: vi.fn(), onToggleFavorite: vi.fn(), onToggleBasket: vi.fn() }
+    const leave = bindCardShortcuts(asset, actions)
+    const handler = win.addEventListener.mock.calls[0]![1]
+    expect(win.addEventListener).toHaveBeenCalledWith('keydown', handler, true)
+    for (const [key, action] of [['c', actions.onQuickCopy], ['s', actions.onToggleFavorite], ['b', actions.onToggleBasket]] as const) {
+      const event = { key, target: button, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+      handler(event)
+      expect(action).toHaveBeenCalledWith(asset.id, asset)
+      expect(event.preventDefault).toHaveBeenCalledOnce()
+      expect(event.stopPropagation).toHaveBeenCalledOnce()
+      handler({ ...event, target: new Element('INPUT') })
+      handler({ ...event, altKey: true })
+      doc.querySelector.mockReturnValueOnce(new Element('DIALOG'))
+      handler(event)
+      expect(action).toHaveBeenCalledOnce()
+    }
+    leave()
+    expect(win.removeEventListener).toHaveBeenCalledWith('keydown', handler, true)
+  })
+
+  it('never probes bookmark or ambiguous summary media and retains credited uploads', () => {
+    const bare = { ...asset, width: null, height: null, thumbHash: null, durationMs: null }
+    const link = { ...bare, sourceUrl: 'https://example.org/page', sha256: null }
+    const html = render(<AssetCard asset={link} />)
+    expect(html).toContain('example.org')
+    expect(html).toContain('rel="noopener noreferrer"')
+    expect(html).not.toContain('/media/')
+    expect(render(<AssetCard asset={bare} />)).not.toContain('/media/')
+    expect(render(<AssetCard asset={{ ...link, sha256: 'a'.repeat(64) }} />)).toContain('/media/video/thumb_480')
+  })
+
+  it('compares just the selected relation with two visual demos', () => {
+    const client = new QueryClient()
+    const other = { ...zoom, id: 'other', nameZh: '横移', summaryZh: '第二段摘要' }
+    client.setQueryData(['technique', push.id], {
+      technique: push, demoAsset: asset, examples: [], canManageTaxonomy: true,
+      relations: [zoom, other].map(target => ({ type: 'CONFUSABLE', target, comparisonNoteZh: '对比' + target.id })),
+    })
+    client.setQueryData(['technique', zoom.id], { demoAsset: { ...asset, id: 'zoom-demo' } })
+    const html = render(<InlineSmartTagBar technique={push} techniques={[push, zoom, other]} domains={[]}
+      onSelectTechnique={vi.fn()} initialDrawer="compare" />, client)
+    expect(html).toContain('横移')
+    expect(html).toContain('对比zoom')
+    expect(html).not.toContain('第二段摘要')
+    expect(html).toContain('/media/video/thumb_480')
+    expect(html).toContain('/media/zoom-demo/thumb_480')
+    client.clear()
+  })
 })

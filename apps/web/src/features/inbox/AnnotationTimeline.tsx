@@ -17,16 +17,25 @@ interface TimelineProps {
   onSeek: (ms: number) => void
   onConfirm: (note: AnnotationDto) => void
   onReject: (note: AnnotationDto) => void
+  onEdit: (note: AnnotationDto, patch: CreateAnnotationRequest) => Promise<boolean>
+  onDelete: (note: AnnotationDto) => Promise<boolean>
   onAdd: (note: CreateAnnotationRequest) => Promise<boolean>
 }
 
 export function AnnotationTimeline({ asset, techniques, thresholdMs = 300, disabled, onSeek,
-  onConfirm, onReject, onAdd }: TimelineProps) {
+  onConfirm, onReject, onAdd, onEdit, onDelete }: TimelineProps) {
   const t = useInboxCopy()
   const { locale } = useLocale()
+  const [editing, setEditing] = useState<AnnotationDto>()
   const [scope, setScope] = useState<AnnotationScopeType>(asset.durationMs ? 'TIME_RANGE' : 'WHOLE')
   const [snapping, setSnapping] = useState(true)
   const [invalid, setInvalid] = useState(false)
+  function startEdit(note?: AnnotationDto) {
+    setEditing(note)
+    setScope(note?.scopeType ?? (asset.durationMs ? 'TIME_RANGE' : 'WHOLE'))
+    setSnapping(!note)
+    setInvalid(false)
+  }
   const name = (technique: TechniqueDto) => locale === 'zh-CN' ? technique.nameZh : technique.nameEn
   const labels = new Map(techniques.map(row => [row.id, name(row)]))
   const duration = asset.durationMs || Math.max(1, ...asset.annotations.map(n => n.endMs ?? 0))
@@ -40,7 +49,7 @@ export function AnnotationTimeline({ asset, techniques, thresholdMs = 300, disab
     const data = new FormData(form)
     const number = (key: string) => Number(data.get(key))
     const range = snapRange(number('start'), number('end'), snapping ? cuts : [], thresholdMs)
-    const region = { x: number('x') / 100, y: number('y') / 100,
+    const region = { ...editing?.region, x: number('x') / 100, y: number('y') / 100,
       width: number('width') / 100, height: number('height') / 100 }
     const result = CreateAnnotationRequestSchema.safeParse({
       techniqueId: data.get('technique'), scopeType: scope, note: String(data.get('note')).trim() || null,
@@ -53,7 +62,9 @@ export function AnnotationTimeline({ asset, techniques, thresholdMs = 300, disab
       return
     }
     setInvalid(false)
-    if (await onAdd(result.data)) {
+    if (editing) {
+      if (await onEdit(editing, result.data)) startEdit()
+    } else if (await onAdd(result.data)) {
       const field = form.elements.namedItem('note') as HTMLInputElement
       field.value = ''
     }
@@ -79,18 +90,24 @@ export function AnnotationTimeline({ asset, techniques, thresholdMs = 300, disab
               borderStyle: suggested ? 'dashed' : 'solid' }} />
           </button>
           <div className="inbox-actions">
+            <Button size="sm" disabled={disabled} aria-pressed={editing?.id === note.id}
+              onClick={() => startEdit(note)}>{t.edit}</Button>
+            <Button size="sm" variant="danger" disabled={disabled} onClick={async () => {
+              if (await onDelete(note) && editing?.id === note.id) startEdit()
+            }}>{t.remove}</Button>
             {suggested ? <>
-              <Button size="sm" disabled={disabled} onClick={() => onConfirm(note)}><Check />{t.confirm}</Button>
-              <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onReject(note)}><X />{t.reject}</Button>
+              <Button size="sm" disabled={disabled || editing?.id === note.id} onClick={() => onConfirm(note)}><Check />{t.confirm}</Button>
+              <Button size="sm" variant="ghost" disabled={disabled || editing?.id === note.id} onClick={() => onReject(note)}><X />{t.reject}</Button>
             </> : <span className="inbox-confirmed"><Check />{t.confirmed}</span>}
           </div>
         </div>
       })}
     </div>
-    <form onSubmit={e => void submit(e)}>
+    <form key={editing?.id ?? 'new'} onSubmit={e => void submit(e)}>
       <fieldset disabled={disabled}>
-        <select name="technique" required defaultValue="" className="input" aria-label={t.technique}>
+        <select name="technique" required defaultValue={editing?.techniqueId ?? ''} className="input" aria-label={t.technique}>
           <option value="" disabled>{techniques.length ? t.technique : t.unavailable}</option>
+          {editing && !labels.has(editing.techniqueId) && <option value={editing.techniqueId}>{editing.techniqueId}</option>}
           {techniques.map(row => <option value={row.id} key={row.id}>{name(row)}</option>)}
         </select>
         <select className="input" value={scope} aria-label={t.notes}
@@ -100,9 +117,9 @@ export function AnnotationTimeline({ asset, techniques, thresholdMs = 300, disab
         </select>
         {timed && <>
           <label>{t.start}<input className="input" required type="number" min={0} max={asset.durationMs ?? undefined}
-            defaultValue={0} name="start" /></label>
+            defaultValue={editing?.startMs ?? 0} name="start" /></label>
           <label>{t.end}<input className="input" required type="number" min={1} max={asset.durationMs ?? undefined}
-            defaultValue={asset.durationMs || 1000} name="end" /></label>
+            defaultValue={editing?.endMs ?? (asset.durationMs || 1000)} name="end" /></label>
           {!!cuts.length && <label className="inbox-check">
             <input type="checkbox" checked={snapping} onChange={e => setSnapping(e.target.checked)} />
             {t.cuts} ±{thresholdMs} ms
@@ -112,9 +129,12 @@ export function AnnotationTimeline({ asset, techniques, thresholdMs = 300, disab
           ['x', t.left, 0], ['y', t.top, 0], ['width', t.width, 50], ['height', t.height, 50],
         ] as const).map(([key, label, initial]) =>
           <label key={key}>{label} %<input className="input" type="number" min={initial ? 1 : 0} max={100}
-            name={key} required defaultValue={initial} /></label>)}
-        <input className="input" name="note" placeholder={t.note} aria-label={t.note} />
-        <Button type="submit" disabled={!techniques.length}><Plus />{timed ? t.segment : t.add}</Button>
+            name={key} required step="any" defaultValue={editing?.region ? editing.region[key] * 100 : initial} /></label>)}
+        <input className="input" name="note" defaultValue={editing?.note ?? ''} placeholder={t.note} aria-label={t.note} />
+        {editing ? <>
+          <Button type="submit" variant="primary">{t.apply}</Button>
+          <Button onClick={() => startEdit()}>{t.cancel}</Button>
+        </> : <Button type="submit" disabled={!techniques.length}><Plus />{timed ? t.segment : t.add}</Button>}
       </fieldset>
       {invalid && <p className="error" role="alert">{t.invalid}</p>}
     </form>

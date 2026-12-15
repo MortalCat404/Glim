@@ -1,7 +1,7 @@
 import { lazy } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
-  createRootRoute, createRoute, createRouter, lazyRouteComponent, Navigate, Outlet, RouterProvider,
+  createRootRoute, createRoute, createRouter, defaultStringifySearch, lazyRouteComponent, Navigate, Outlet, RouterProvider,
 } from '@tanstack/react-router'
 import { ToastProvider } from './components/ui/Toast.js'
 import { LocaleProvider } from './i18n/locale.js'
@@ -46,8 +46,22 @@ const pages = (['discover', 'library', 'inbox', 'collections', 'agents', 'admin'
     validateSearch: validateFilters,
     component: () => <WorkspacePage page={page} />,
   }))
-const routeTree = root.addChildren([index, login, invite, reset, oauthConsent, workspace.addChildren(pages)])
-const router = createRouter({ routeTree, defaultGcTime: 0, defaultPreload: false })
+const asset = createRoute({
+  getParentRoute: () => workspace, path: 'assets/$assetId',
+  component: lazyRouteComponent(() => import('./routes/AssetDeepLinkPage.js'), 'AssetDeepLinkPage'),
+})
+const routeTree = root.addChildren([index, login, invite, reset, oauthConsent, workspace.addChildren([...pages, asset])])
+const router = createRouter({
+  routeTree, defaultGcTime: 0, defaultPreload: false,
+  stringifySearch(search) {
+    // Keep shared filter URLs readable and accept TanStack's array format on input.
+    const params = { ...search }
+    for (const key of ['domain', 'exclude', 'useTags', 'styleTags']) {
+      if (Array.isArray(params[key])) params[key] = params[key].join(',')
+    }
+    return defaultStringifySearch(params)
+  },
+})
 
 declare module '@tanstack/react-router' {
   interface Register { router: typeof router }

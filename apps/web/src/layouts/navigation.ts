@@ -1,6 +1,6 @@
 import {
-  DomainSlugSchema, MediaTypeSchema, SharePickQuerySchema, TechniqueDtoSchema,
-  type DomainSlug, type MediaType, type UserRole,
+  CollectionDtoSchema, DomainSlugSchema, LicenseTypeSchema, MediaTypeSchema, SharePickQuerySchema, TechniqueDtoSchema,
+  type DomainSlug, type LicenseType, type MediaType, type UserRole,
 } from '@glim/contracts'
 import {
   Bookmark, Bot, Camera, Compass, Folder, Frame, Image, Inbox, LayoutGrid, Lightbulb,
@@ -9,9 +9,16 @@ import {
 import type { MessageKey } from '../i18n/locale.js'
 
 export type Page = 'discover' | 'library' | 'inbox' | 'collections' | 'agents' | 'admin'
+export const sorts = ['featured', 'citations', 'newest', 'relevance'] as const
 export interface Filters {
+  collectionId?: string
+  exclude?: string[]
+  sort?: typeof sorts[number]
+  useTags?: string[]
+  styleTags?: string[]
+  licenseType?: LicenseType
   media?: MediaType
-  domain?: DomainSlug
+  domain?: DomainSlug | DomainSlug[]
   view?: 'favorites'
   q?: string
   technique?: string
@@ -24,14 +31,36 @@ export interface Destination {
   search?: Filters
 }
 
+function list(value: unknown) {
+  return [...new Set((Array.isArray(value) ? value : [value])
+    .flatMap(item => typeof item === 'string' ? item.split(/[,，]/) : [])
+    .map(item => item.trim()).filter(Boolean))]
+}
+
+export function domainList(domain: Filters['domain']): DomainSlug[] {
+  return Array.isArray(domain) ? domain : domain ? [domain] : []
+}
+
 export function validateFilters(input: Record<string, unknown>): Filters {
   const filters: Filters = {}
-  const domain = DomainSlugSchema.safeParse(input.domain)
+  const domains = list(input.domain).filter((slug): slug is DomainSlug => DomainSlugSchema.safeParse(slug).success)
+  const collection = CollectionDtoSchema.shape.id.safeParse(input.collectionId)
+  const license = LicenseTypeSchema.safeParse(input.licenseType)
+  const sort = sorts.find(key => key === input.sort)
+  const exclude = list(input.exclude).filter(id => TechniqueDtoSchema.shape.id.safeParse(id).success).slice(0, 100)
+  if (collection.success) filters.collectionId = collection.data
+  if (license.success) filters.licenseType = license.data
+  if (sort) filters.sort = sort
+  if (exclude.length) filters.exclude = exclude
+  for (const key of ['useTags', 'styleTags'] as const) {
+    const tags = list(input[key]).filter(tag => tag.length <= 128 && !tag.includes('\0')).slice(0, 50)
+    if (tags.length) filters[key] = tags
+  }
   const media = MediaTypeSchema.safeParse(input.media)
   const technique = TechniqueDtoSchema.shape.id.safeParse(input.technique)
   const pick = SharePickQuerySchema.safeParse({ pick: input.pick })
   const term = typeof input.q === 'string' ? input.q.trim() : ''
-  if (domain.success) filters.domain = domain.data
+  if (domains.length) filters.domain = domains.length === 1 ? domains[0]! : domains
   if (media.success) filters.media = media.data
   if (input.view === 'favorites') filters.view = 'favorites'
   if (term && term.length <= 256 && !term.includes('\0')) filters.q = term
@@ -65,7 +94,7 @@ const personal: Destination[] = [
 
 export function navigation(role: UserRole): { title?: MessageKey; links: Destination[] }[] {
   const workspace: Destination[] = [{ label: 'agents', icon: Bot, to: '/agents' }]
-  if (role === 'ADMIN') workspace.push({ label: 'admin', icon: Shield, to: '/admin' })
+  if (role === 'ADMIN' || role === 'CURATOR') workspace.push({ label: role === 'ADMIN' ? 'admin' : 'taxonomy', icon: Shield, to: '/admin' })
   return [
     { links: primary },
     { title: 'domains', links: domains },

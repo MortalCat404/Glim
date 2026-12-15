@@ -1,8 +1,13 @@
 import type { CollectionDto, UserDto } from '@glim/contracts'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { Bookmark, Folder, FolderPlus, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '../../components/ui/Button.js'
 import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
+import { MediaCanvas } from '../library/AssetCard.js'
+import { AssetPreview } from '../detail/AssetPreview.js'
+import { validateFilters } from '../../layouts/navigation.js'
 import { AssetDetailDrawer } from '../detail/AssetDetailDrawer.js'
 import { useCopy } from '../detail/copy.js'
 import { referenceApi, type CollectionDetail } from '../detail/reference-api.js'
@@ -18,44 +23,48 @@ export interface CollectionsPageProps {
 export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPageProps) {
   const { t } = useCopy()
   const { notify, feedback } = useFeedback()
-  const [data, setData] = useState<{ rows: CollectionDto[]; owner: string }>()
-  const [revision, setRevision] = useState(0)
-  const [failed, setFailed] = useState(false)
-  const [selection, setSelection] = useState<string>()
-  const [detail, setDetail] = useState<CollectionDetail>()
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const { collectionId } = validateFilters(useLocation().search)
+  const listKey = ['collections', 'page', userId] as const
+  const list = useQuery({
+    queryKey: listKey, retry: false, gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const get = <T,>(path: string) => referenceApi<T>(path, 'GET', undefined, signal)
+      const [rows, owner] = await Promise.all([get<CollectionDto[]>('collections'), userId ?? get<UserDto>('auth/me').then(user => user.id)])
+      return { rows, owner }
+    },
+  })
+  const data = list.data
   const [assetId, setAssetId] = useState<string>()
   const [edit, setEdit] = useState<'create' | 'rename' | 'delete'>()
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
-  const refresh = () => setRevision(n => n + 1)
-  useEffect(() => { setSelection(undefined) }, [view, userId])
-  useEffect(() => {
-    const ctrl = new AbortController()
-    const get = <T,>(path: string) => referenceApi<T>(path, 'GET', undefined, ctrl.signal)
-    setFailed(false)
-    void Promise.all([get<CollectionDto[]>('collections'), userId ?? get<UserDto>('auth/me').then(user => user.id)])
-      .then(([rows, owner]) => {
-        if (!ctrl.signal.aborted) setData({ rows, owner })
-      }).catch(() => { if (!ctrl.signal.aborted) { setFailed(true); setData(undefined) } })
-    return () => ctrl.abort()
-  }, [userId, revision])
+  function select(row?: CollectionDto, replace = false) {
+    return navigate({
+      to: '/collections', replace,
+      search: row?.isFavorite ? { view: 'favorites' } : row ? { collectionId: row.id } : {},
+    })
+  }
+  useEffect(() => { setEdit(undefined) }, [collectionId, view, userId])
   const rows = data?.rows ?? []
   const favorite = rows.find(row => row.isFavorite)
   const mine = rows.filter(row => row.ownerId === data?.owner && !row.isFavorite)
   const shared = rows.filter(row => row.isShared && row.ownerId !== data?.owner)
-  const selected = selection === 'favorites' || (!selection && view === 'favorites') ? favorite :
-    rows.find(row => row.id === selection) ?? mine[0] ?? shared[0] ?? favorite
+  const selected = view === 'favorites' ? favorite :
+    rows.find(row => row.id === collectionId) ?? mine[0] ?? shared[0] ?? favorite
   const id = selected?.id
   const owned = selected && selected.ownerId === data?.owner
-  useEffect(() => {
-    setDetail(undefined)
-    if (!id) return
-    const ctrl = new AbortController()
-    void referenceApi<CollectionDetail>('collections/' + id, 'GET', undefined, ctrl.signal)
-      .then(result => { if (!ctrl.signal.aborted) setDetail(result) })
-      .catch(() => { if (!ctrl.signal.aborted) setFailed(true) })
-    return () => ctrl.abort()
-  }, [id, revision])
+  const detailQuery = useQuery({
+    queryKey: ['collection', id], enabled: !!id, retry: false, gcTime: 0,
+    queryFn: ({ signal }) => referenceApi<CollectionDetail>('collections/' + id, 'GET', undefined, signal),
+  })
+  const detail = detailQuery.data
+  const failed = list.isError || detailQuery.isError
+  function refresh() {
+    void client.invalidateQueries({ queryKey: ['collections'] })
+    if (id && edit !== 'delete' && edit !== 'create') void client.invalidateQueries({ queryKey: ['collection', id] })
+  }
   async function mutate(action: () => Promise<void>) {
     if (busy) return
     setBusy(true)
@@ -69,18 +78,26 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
     void mutate(async () => {
       if (edit === 'create') {
         const created = await referenceApi<CollectionDto>('collections', 'POST', { name })
-        setSelection(created.id)
+        client.setQueryData(listKey, { owner: created.ownerId, rows: [created, ...rows] })
+        await select(created)
       } else if (edit === 'rename' && id) {
         await referenceApi('collections/' + id, 'PATCH', { name })
       } else if (edit === 'delete' && id) {
         await referenceApi('collections/' + id, 'DELETE')
-        setSelection(undefined)
+        await client.cancelQueries({ queryKey: listKey })
+        const remaining = rows.filter(row => row.id !== id)
+        const next = [...mine, ...shared].find(row => row.id !== id) ?? favorite
+        // The selected ID is derived from the list. Remove the row synchronously
+        // before navigation so even a stale route cannot re-enable this query.
+        client.setQueryData(listKey, { owner: data?.owner, rows: remaining })
+        await select(next, true)
+        client.removeQueries({ queryKey: ['collection', id] })
       }
     })
   }
   function entry(row: CollectionDto) {
     return <button type="button" key={row.id} className="ref-line" aria-current={row.id === id}
-      onClick={() => { setFailed(false); setSelection(row.id) }}>
+      onClick={() => void select(row)}>
       {row.isShared ? <Users /> : <Folder />}<span className="ref-grow">{row.name}</span>{row.itemCount}
     </button>
   }
@@ -94,8 +111,8 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
     {!data && !failed && <p role="status">{t('loading')}</p>}
     {data && <div className="ref-collection-layout">
       <nav aria-label={t('collections')}>
-        <button type="button" className="ref-line" aria-current={selected?.isFavorite || (selection === 'favorites' && !favorite)}
-          onClick={() => setSelection('favorites')}>
+        <button type="button" className="ref-line" aria-current={selected?.isFavorite || (view === 'favorites' && !favorite)}
+          onClick={() => void navigate({ to: '/collections', search: { view: 'favorites' } })}>
           <Bookmark /><span className="ref-grow">{t('favorites')}</span>{favorite?.itemCount ?? 0}
         </button>
         <h3>{t('mine')}</h3>{mine.length ? mine.map(entry) : <p>{t('noFolders')}</p>}
@@ -116,11 +133,12 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
         {(!selected || visible?.length === 0) && <p className="ref-empty">{t('noItems')}</p>}
         <div className="ref-collection-grid">
           {visible?.map(({ asset }) => <article key={asset.id} data-glim-reference={asset.id}>
+            <div className="ref-cover" onClick={event => {
+              if (!(event.target as Element).closest('button, a')) (onOpenAsset ?? setAssetId)(asset.id)
+            }}>
+              <AssetPreview id={asset.id}>{full => <MediaCanvas asset={full} ratio="16 / 10" />}</AssetPreview>
+            </div>
             <button type="button" onClick={() => (onOpenAsset ?? setAssetId)(asset.id)}>
-              <div className="ref-cover">
-                {asset.mediaType === 'UI_MOTION' ? <span>{asset.code}</span> :
-                  <img loading="lazy" alt="" src={`/media/${asset.id}/thumb_480/${asset.currentVersion}`} />}
-              </div>
               <strong>{asset.title ?? asset.code}</strong>
             </button>
             <div className="ref-row ref-split">
@@ -145,7 +163,7 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
         </div>
       </form>
     </ReferencePanel>}
-    {assetId && <AssetDetailDrawer assetId={assetId} onClose={() => { setAssetId(undefined); refresh() }} />}
+    {assetId && <AssetDetailDrawer assetId={assetId} userId={userId} onClose={() => { setAssetId(undefined); refresh() }} />}
     {feedback}
   </section>
 }

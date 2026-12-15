@@ -19,3 +19,7 @@
 .admin-privacy svg { margin-top: 3px; }
 .admin-privacy p { color: var(--text); margin-top: 3px; }
 .admin-backfill { border-top: 1px solid var(--line-2); padding-top: 16px; }
+.admin-proposal { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
+.admin-proposal > div:first-child { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.admin-proposal h3 { font-weight: 600; margin-block: 4px; }
+.admin-proposal p { font-size: 14px; color: var(--text-2); }

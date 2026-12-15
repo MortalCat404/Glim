@@ -10,17 +10,21 @@ import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
 import { playbackCoordinator } from '../../lib/playback/coordinator.js'
 import { basketStore } from '../basket/basket-store.js'
 import { FavoriteButton } from '../collections/FavoriteButton.js'
+import { validLink } from '../capture/shortcuts.js'
+import { formatFacetTag } from '../search/copy.js'
+import { AssetPreview, ExternalReference, isBookmark } from './AssetPreview.js'
 import { AssetTombstoneView } from './AssetTombstoneView.js'
 import { useCopyAction } from './ClipboardCopyFallbackDialog.js'
 import { QuickCopyButton } from './QuickCopyButton.js'
 import { useCopy } from './copy.js'
-import { ArchivedError, referenceApi, usePromptPreview, type AssetDetail } from './reference-api.js'
+import { ArchivedError, loadAssetDetail, referenceApi, usePromptPreview, type AssetDetail } from './reference-api.js'
 import {
   ConflictWarnings, DimensionFields, ReferencePanel, resolveDoNotBorrow, TargetField, useShortcut,
 } from './reference-ui.js'
 
 export type AssetDetailDrawerProps = ({ assetId: string } | { asset: Pick<AssetDto, 'id'> }) & {
   userId?: string | undefined
+  initialDetail?: AssetDetail
   open?: boolean
   onClose: () => void
   onOpenAsset?: (assetId: string) => void
@@ -40,25 +44,27 @@ export function AssetDetailDrawer(props: AssetDetailDrawerProps) {
 }
 
 function MountedDrawer({
-  initialId, userId, onClose, onOpenAsset, onArchived,
+  initialId, initialDetail, userId, onClose, onOpenAsset, onArchived,
 }: AssetDetailDrawerProps & { initialId: string }) {
   const { t } = useCopy()
   const [assetId, setAssetId] = useState(initialId)
-  const [detail, setDetail] = useState<AssetDetail | AssetTombstoneDto | 'error'>()
+  const [localDetail, setDetail] = useState<AssetDetail | AssetTombstoneDto | 'error'>()
+  const detail = localDetail ?? (initialDetail?.asset.id === assetId ? initialDetail : undefined)
   const [specOpen, setSpecOpen] = useState(false)
   useLayoutEffect(() => {
     playbackCoordinator.enterDetailMutex(assetId)
     return () => playbackCoordinator.exitDetailMutex(assetId)
   }, [assetId])
   useEffect(() => {
+    if (initialDetail?.asset.id === assetId) return
     const controller = new AbortController()
-    void referenceApi<AssetDetail>('assets/' + encodeURIComponent(assetId), 'GET', undefined, controller.signal)
+    void loadAssetDetail(assetId, controller.signal)
       .then(data => { if (!controller.signal.aborted) setDetail(data) })
       .catch(error => {
         if (!controller.signal.aborted) setDetail(error instanceof ArchivedError ? error.tombstone : 'error')
       })
     return () => controller.abort()
-  }, [assetId])
+  }, [assetId, initialDetail])
 
   function archived(tombstone: AssetTombstoneDto) {
     basketStore.remove(tombstone.id)
@@ -82,7 +88,7 @@ function MountedDrawer({
             <LicenseBadge license={loaded.asset.licenseType} />
             {spaceLabel && <span className="ref-space-pill">{spaceLabel}</span>}
             <FavoriteButton assetId={loaded.asset.id} userId={userId} unified />
-            {loaded.capabilities.canExportPrompt && (
+            {loaded.capabilities.canExportPrompt && loaded.markdownSpec != null && (
               <Button size="sm" variant="ghost" onClick={() => setSpecOpen(true)}>
                 <FileCode2 />{t('md')}
               </Button>
@@ -101,7 +107,7 @@ function MountedDrawer({
             select={onOpenAsset ?? (next => { setDetail(undefined); setAssetId(next) })} />
         )}
       </ReferencePanel>
-      {specOpen && loaded && (
+      {specOpen && loaded?.capabilities.canExportPrompt && loaded.markdownSpec != null && (
         <MarkdownSpecModal asset={loaded.asset} markdownSpec={loaded.markdownSpec} onClose={() => setSpecOpen(false)} />
       )}
     </>
@@ -116,7 +122,7 @@ function AssetMedia({
   timeRanges: AssetDetail['annotationsWithTechniques']
   onSelectSegment: (row: AssetDetail['annotationsWithTechniques'][number] | undefined) => void
 }) {
-  const { locale } = useCopy()
+  const { locale, t } = useCopy()
   const video = useRef<HTMLVideoElement>(null)
   const [imgFallback, setImgFallback] = useState(false)
   const [playheadPct, setPlayheadPct] = useState(0)
@@ -175,6 +181,9 @@ function AssetMedia({
     else player.pause()
   }, asset.mediaType === 'VIDEO', asset.id)
 
+  if (isBookmark(asset)) {
+    return <div className="detail-stage-wrap"><ExternalReference asset={asset} /></div>
+  }
   if (asset.mediaType === 'IMAGE') {
     return (
       <div className="detail-stage-wrap">
@@ -197,7 +206,7 @@ function AssetMedia({
   return (
     <div className="detail-stage-wrap">
       {segment?.startMs != null && segment.endMs != null && (
-        <span className="detail-loop-pill">Loop {fmtClock(segment.startMs)}–{fmtClock(segment.endMs)}</span>
+        <span className="detail-loop-pill">{t('loop')} {fmtClock(segment.startMs)}–{fmtClock(segment.endMs)}</span>
       )}
       <video ref={video} className="ref-media" muted controls playsInline preload="metadata"
         aria-label={asset.title ?? asset.code} poster={path('poster')} src={path('original')} />
@@ -316,7 +325,7 @@ function DetailContent({ detail, userId, select, archived }: {
       licenseType: asset.licenseType,
       title: asset.title,
       mediaType: asset.mediaType,
-      currentVersion: asset.currentVersion,
+      currentVersion: isBookmark(asset) ? undefined : asset.currentVersion,
       segmentLabel: activeSegLabel,
     })
     notify(ok ? t('added') : t('full'))
@@ -331,15 +340,15 @@ function DetailContent({ detail, userId, select, archived }: {
   const motionEntries: [string, string][] = []
   if (asset.motionParams) {
     const p = asset.motionParams
-    if (p.durationMs != null) motionEntries.push(['Duration', `${p.durationMs} ms`])
-    if (p.delayMs != null) motionEntries.push(['Delay', `${p.delayMs} ms`])
-    if (p.easing) motionEntries.push(['Easing', p.easing])
+    if (p.durationMs != null) motionEntries.push([t('duration'), `${p.durationMs} ms`])
+    if (p.delayMs != null) motionEntries.push([t('delay'), `${p.delayMs} ms`])
+    if (p.easing) motionEntries.push([t('easing'), p.easing])
     if (p.spring) {
       const vals = (['stiffness', 'damping', 'mass'] as const)
-        .filter(k => p.spring?.[k] != null).map(k => `${k} ${p.spring?.[k]}`)
-      if (vals.length) motionEntries.push(['Spring', vals.join(' · ')])
+        .filter(k => p.spring?.[k] != null).map(k => `${t(k)} ${p.spring?.[k]}`)
+      if (vals.length) motionEntries.push([t('spring'), vals.join(' · ')])
     }
-    if (p.displacement) motionEntries.push(['Displacement', `x ${p.displacement.x} · y ${p.displacement.y}`])
+    if (p.displacement) motionEntries.push([t('displacement'), `x ${p.displacement.x} · y ${p.displacement.y}`])
   }
 
   return (
@@ -397,7 +406,7 @@ function DetailContent({ detail, userId, select, archived }: {
               <>
                 <dt>{t('metaSource')}</dt>
                 <dd>
-                  {asset.sourceUrl
+                  {asset.sourceUrl && validLink(asset.sourceUrl)
                     ? <a href={asset.sourceUrl} target="_blank" rel="noopener noreferrer">{asset.sourceDomain || asset.sourceUrl}</a>
                     : asset.sourceDomain}
                 </dd>
@@ -413,8 +422,8 @@ function DetailContent({ detail, userId, select, archived }: {
               <>
                 <dt>{t('metaTags')}</dt>
                 <dd>
-                  {[...asset.useTags, ...asset.styleTags].map(tag => (
-                    <span key={tag} className="ref-space-pill">{tag}</span>
+                  {[...new Set([...asset.useTags, ...asset.styleTags])].map(tag => (
+                    <span key={tag} className="ref-space-pill">{formatFacetTag(tag, locale)}</span>
                   ))}
                 </dd>
               </>
@@ -423,7 +432,7 @@ function DetailContent({ detail, userId, select, archived }: {
               <>
                 <dt>{t('metaColors')}</dt>
                 <dd>
-                  {asset.dominantColors.map(hex => (
+                  {[...new Set(asset.dominantColors)].map(hex => (
                     <span key={hex} className="detail-swatch" style={{ background: hex }} title={hex} />
                   ))}
                 </dd>
@@ -447,8 +456,11 @@ function DetailContent({ detail, userId, select, archived }: {
                         <span>{clip.code}</span>
                       </div>
                     ) : (
-                      <img src={`/media/${encodeURIComponent(clip.id)}/thumb_480/${clip.currentVersion}`}
-                        alt={clip.title || clip.code} loading="lazy" />
+                      <AssetPreview id={clip.id}>{other =>
+                        isBookmark(other) || other.processState !== 'READY'
+                          ? <span className="detail-clip-motion"><Link />{other.sourceDomain || other.code}</span>
+                          : <img src={`/media/${encodeURIComponent(other.id)}/thumb_480/${other.currentVersion}`}
+                              alt={other.title || other.code} loading="lazy" />}</AssetPreview>
                     )}
                     {clip.startMs != null && clip.endMs != null && (
                       <span className="detail-clip-tm">{fmtClock(clip.startMs)}–{fmtClock(clip.endMs)}</span>

@@ -7,6 +7,12 @@ import { AuthLayout } from '../layouts/AuthLayout.js'
 import { ApiClientError, authApi } from '../lib/api-client.js'
 import { authErrorKey } from './auth/validators.js'
 
+function LoginRedirect() {
+  // Snapshot the requested URL, without subscribing to the pending login navigation.
+  const { pathname, search } = window.location
+  return <Navigate to="/login" search={pathname === '/' ? {} : { next: pathname + search }} replace />
+}
+
 export function Workspace() {
   const { t } = useLocale()
   const adminPage = useMatches({ select: matches => matches.some(match => match.fullPath === '/admin') })
@@ -20,7 +26,7 @@ export function Workspace() {
   if (session.isPending) return <div className="session-check" role="status">{t('session_check')}</div>
   if (session.isError) {
     if (session.error instanceof ApiClientError && session.error.status === 401) {
-      return <Navigate to="/login" replace />
+      return <LoginRedirect />
     }
     return (
       <AuthLayout>
@@ -31,7 +37,7 @@ export function Workspace() {
     )
   }
   const user = session.data
-  if (user.status !== 'ACTIVE') return <Navigate to="/login" replace />
-  if (adminPage && user.role !== 'ADMIN') return <Navigate to="/discover" replace />
+  if (user.status !== 'ACTIVE') return <LoginRedirect />
+  if (adminPage && user.role !== 'ADMIN' && user.role !== 'CURATOR') return <Navigate to="/discover" replace />
   return <AppShell key={user.id} user={user}><Outlet /></AppShell>
 }

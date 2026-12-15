@@ -39,5 +39,5 @@ export const inboxApi = {
   confirm: async (id: string, annotationId: string, patch: ConfirmAnnotationRequest = {}) =>
     AnnotationDtoSchema.parse(await request(note(id, annotationId) + '/confirm', 'POST', patch)),
   reject: (id: string, annotationId: string) => request(note(id, annotationId) + '/reject', 'POST'),
-  remove: (id: string, annotationId: string) => request(note(id, annotationId), 'DELETE'),
+  deleteAnnotation: (id: string, annotationId: string) => request(note(id, annotationId), 'DELETE'),
 }

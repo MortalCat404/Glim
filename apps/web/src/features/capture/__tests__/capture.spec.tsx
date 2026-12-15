@@ -67,3 +67,31 @@ describe('capture workbench', () => {
     }))
   })
 })
+
+it('stages a file without reading it into memory or prechecking SHA on an insecure LAN', async () => {
+  const sessionId = randomUUID()
+  const file = new File(['abc'], 'photo.png', { type: 'image/png' })
+  const read = vi.spyOn(file, 'arrayBuffer')
+  vi.stubGlobal('location', { origin: 'http://lan.example.org' })
+  vi.stubGlobal('crypto', {})
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => init.method === 'PUT'
+    ? new Response(null, { status: 204 })
+    : Response.json({ sessionId, method: 'PUT', headers: {}, expiresAt: new Date().toISOString(),
+      uploadUrl: '/api/v1/uploads/' + sessionId + '/binary' }))
+  vi.stubGlobal('fetch', fetcher)
+  expect(await captureApi.stage(file, new AbortController().signal)).toEqual({ sessionId, duplicates: [] })
+  expect(read).not.toHaveBeenCalled()
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls[1]![1].body).toBe(file)
+})
+
+it.each([['art.svg', 'image/png'], ['art.png', 'image/svg+xml'], ['art.html', 'text/html']])(
+  'rejects unsafe initial files before staging or previewing %s (%s)', (name, type) => {
+    const markup = renderToStaticMarkup(<LocaleProvider>
+      <CaptureWorkbench initialSource={new File(['bytes'], name, { type })} />
+    </LocaleProvider>)
+    expect(markup).toContain('role="alert"')
+    expect(markup).toContain('不支持')
+    expect(markup).not.toContain('capture-name')
+    expect(markup).toContain('name="licenseType"')
+  })

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type { AiEngineSettingsDto } from '@glim/contracts'
+import { AuditActionSchema, AuditEventInputSchema, type AiEngineSettingsDto } from '@glim/contracts'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../../i18n/locale.js'
+import { auditActionLabel, resourceLabel } from '../../agents/copy.js'
 import { ActivityTable, Grants } from '../../agents/Access.js'
 import { loadGrants, revokeGrant } from '../../agents/api.js'
 import { AdminPage } from '../AdminPage.js'
@@ -69,7 +70,7 @@ describe('Admin console', () => {
     const signal = new AbortController().signal
     client.setQueryData(['admin', 'users'], await adminApi.users(signal))
     client.setQueryData(['admin', 'invites'], await adminApi.invites(signal))
-    const html = render(<AdminPage currentUserId={me.id} />, client)
+    const html = render(<AdminPage currentUserId={me.id} role="ADMIN" />, client)
     expect(html).toContain('Pending user')
     expect(html).not.toContain('Removed user')
     expect(html).toContain('Role · Eli')
@@ -105,7 +106,7 @@ describe('Admin console', () => {
 
   it('retains audit filters across cursors and excludes untrusted details from query data', async () => {
     const cursor = now + '|' + randomUUID()
-    const event = { id: randomUUID(), createdAt: now, actorUserId: user.id, requestId: 'req', action: 'MCP_TOOL_CALL',
+    const event = { id: randomUUID(), createdAt: now, actorUserId: user.id, actorName: user.name, actorEmail: user.email, requestId: 'req', action: 'MCP_TOOL_CALL',
       outcome: 'DENIED', actorType: 'mcp', tool: 'get_asset', resourceType: 'ASSET', resourceId: 'A-1',
       details: { itemCount: 3, password: 'hidden-value', nested: { extra: '/invite/test' } } }
     const calls = mockApi({ items: [event], nextCursor: cursor }, { items: [], nextCursor: null })
@@ -115,6 +116,11 @@ describe('Admin console', () => {
     const html = render(<ActivityTable rows={page.items} audit />)
     expect(html).toContain('get_asset')
     expect(html).toContain('itemCount · 3')
+    expect(html).toContain('Called MCP tool')
+    expect(html).toContain('title="MCP_TOOL_CALL"')
+    expect(html).toContain(user.name)
+    expect(html).toContain(user.email)
+    expect(html).toContain('audit-details')
     expect(html).toContain('[REDACTED]')
     expect(JSON.stringify(page)).not.toMatch(/hidden-value|\/invite\//)
     await loadAudit(filters, page.nextCursor, signal)
@@ -155,4 +161,58 @@ describe('Admin console', () => {
     data.set('minConfidence', '0.01')
     expect(() => settingsUpdate('CLOUD_API', data)).toThrow()
   })
+})
+
+it('mounts only the proposal queue for curators and sends decisions outside admin routes', async () => {
+  const id = randomUUID()
+  const domainId = randomUUID()
+  const proposal = { id, domainId, code: 'T-123', status: 'PROPOSED', nameZh: '缓推', nameEn: 'Slow push',
+    summaryZh: '向前', summaryEn: 'Move forward', demoAssetId: null, mergedIntoId: null,
+    promptSnippetZh: '', promptSnippetEn: '', implementationGuideZh: '', implementationGuideEn: '',
+    aliasesZh: [], aliasesEn: [], rhythmTags: [] }
+  const calls = mockApi({ items: [proposal] }, null, null)
+  const client = new QueryClient()
+  client.setQueryData(['taxonomy', 'proposals'], await adminApi.proposals(new AbortController().signal))
+  client.setQueryData(['taxonomy'], { domains: [{ id: domainId, nameEn: 'Camera', nameZh: '运镜' }] })
+  const html = render(<AdminPage currentUserId={user.id} role="CURATOR" />, client)
+  for (const text of ['Taxonomy', 'T-123', 'Camera', '缓推', 'Slow push', 'Move forward', 'Approve', 'Reject']) {
+    expect(html).toContain(text)
+  }
+  expect(html).not.toMatch(/Members|Agent grants|Audit log|AI engine/)
+  expect(client.getQueryCache().findAll({ queryKey: ['admin'] })).toHaveLength(0)
+  expect(render(<AdminPage currentUserId={user.id} role="MEMBER" />, client)).toBe('')
+  await adminApi.decide({ id, action: 'approve' })
+  await adminApi.decide({ id, action: 'reject' })
+  expect(calls().map(call => call.slice(0, 2))).toEqual([
+    ['GET', '/api/v1/techniques/proposals'], ['POST', '/api/v1/techniques/' + id + '/approve'],
+    ['POST', '/api/v1/techniques/' + id + '/reject'],
+  ])
+  client.clear()
+})
+
+it('labels every contracted audit action and resource in both languages', () => {
+  for (const action of AuditActionSchema.options) {
+    expect(auditActionLabel(action, 'zh-CN')).toMatch(/[一-龥]/)
+    expect(auditActionLabel(action, 'en')).not.toBe(action)
+  }
+  for (const resource of AuditEventInputSchema.shape.resourceType.unwrap().options) {
+    expect(resourceLabel(resource, 'zh-CN')).toMatch(/[一-龥]/)
+    expect(resourceLabel(resource, 'en')).not.toBe(resource)
+  }
+})
+
+it('tests unsaved AI form values, omitting an empty or cleared key and accepting sanitized failures', async () => {
+  const ok = { ok: true, latencyMs: 180, status: 200 }
+  const failed = { ok: false, latencyMs: 500, errorCode: 'TIMEOUT' }
+  const calls = mockApi(ok, failed, ok)
+  const form = new FormData()
+  const input = { endpoint: 'https://api.example.org', mode: 'CLOUD_API', model: 'vision' } as const
+  form.set('endpoint', input.endpoint)
+  form.set('model', input.model)
+  expect(await adminApi.testConnection(input.mode, form)).toEqual(ok)
+  form.set('apiKey', 'typed')
+  expect(await adminApi.testConnection(input.mode, form)).toEqual(failed)
+  form.set('clearKey', 'on')
+  await adminApi.testConnection(input.mode, form)
+  expect(calls()).toEqual([input, { ...input, apiKey: 'typed' }, input].map(body => ['POST', '/api/v1/admin/ai/test', body]))
 })

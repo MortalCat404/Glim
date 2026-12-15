@@ -231,7 +231,6 @@
   border-radius: 4px;
   background: color-mix(in srgb, var(--brand) 55%, transparent);
   border: 1px solid color-mix(in srgb, var(--brand-fg) 60%, transparent);
-  transition: background .14s var(--ease-out);
 }
 .detail-tl-seg:hover, .detail-tl-seg[data-active="true"] {
   background: var(--brand);
@@ -296,7 +295,7 @@
   border: 1px solid var(--line);
   overflow: hidden;
   text-align: start;
-  transition: transform .16s var(--ease-out), border-color .16s var(--ease-out);
+  transition: transform .16s var(--ease-out);
 }
 .detail-clip-card:hover { transform: translateY(-2px); border-color: var(--line-3); }
 .detail-clip-thumb { width: 100%; aspect-ratio: 16 / 10; background: var(--media-bg); overflow: hidden; position: relative; }
@@ -575,7 +574,7 @@ button.ref-line:hover { color: var(--brand-fg); }
 .btn.saved-btn { color: var(--accent-fg); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 
 @media (max-width: 1100px) {
-  .detail-split { grid-template-columns: 1fr; overflow-y: auto; }
+  .detail-split { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
   .detail-main { overflow: visible; padding: 16px 18px 24px; }
   .detail-side { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
   .detail-side-scroll { overflow: visible; }
@@ -583,4 +582,21 @@ button.ref-line:hover { color: var(--brand-fg); }
 @media (max-width: 680px) {
   .ref-sheet { top: 0; width: 100%; border-radius: 0; border: 0; }
   .basket-top-grid { grid-template-columns: 1fr; }
+  .ref-heading { flex-wrap: wrap; gap: 6px; padding: 12px; }
+  .ref-heading-extra { order: 1; flex-basis: 100%; gap: 5px; }
 }
+
+.asset-link-page {
+  max-width: 560px;
+  margin: 12vh auto;
+  padding: 24px;
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.asset-link-page .ref-tomb-wrap { padding: 0; }
+.detail-stage-wrap > .external-reference { min-height: min(36vh, 320px); }
+.ref-heading-main .ref-heading-sub { white-space: nowrap; flex-shrink: 0; }

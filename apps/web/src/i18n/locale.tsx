@@ -16,6 +16,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   const [locale, setLocale] = useState<Locale>(() => readPreference('glim.locale') === 'en' ? 'en' : 'zh-CN')
   useLayoutEffect(() => {
     document.documentElement.lang = locale
+    document.title = locale === 'zh-CN' ? '拾灵 · Glim' : 'Glim · Visual Memory'
     savePreference('glim.locale', locale)
   }, [locale])
   // Pass the locale per call so changing language never reloads a one-time link.

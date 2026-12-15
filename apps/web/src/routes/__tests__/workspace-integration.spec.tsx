@@ -30,6 +30,15 @@ describe('Workspace route integration', () => {
     expect(validateFilters({ q: ['ignored'], pick: ['A-1'] })).toStrictEqual({})
   })
 
+  it('retains bounded, validated collection, sorting and multi-select search values', () => {
+    const id = randomUUID(), other = randomUUID()
+    const filters = { collectionId: id, exclude: [id, other], sort: 'newest',
+      domain: ['motion', 'color'], useTags: ['feedback', 'custom'], styleTags: ['beat-sync'], licenseType: 'COMMERCIAL' }
+    expect(validateFilters(filters)).toEqual(filters)
+    expect(validateFilters({ ...filters, exclude: [id, 'bad', other, id].join(','), useTags: 'feedback, custom' })).toEqual(filters)
+    expect(validateFilters({ collectionId: 'bad', sort: 'bad', exclude: 'bad', styleTags: [' ', null] })).toEqual({})
+  })
+
   it.each([
     ['discover', 'gl-discover'], ['library', 'gl-library'], ['inbox', 'inbox-toolbar'],
     ['collections', 'ref-collections'], ['agents', 'PKCE S256'], ['admin', 'admin-form'],

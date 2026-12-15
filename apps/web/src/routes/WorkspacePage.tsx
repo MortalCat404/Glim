@@ -13,18 +13,13 @@ function Gallery({ page, filters }: { page: 'discover' | 'library'; filters: Fil
   const { user, onSelectTechnique, onSearch, openCapture, openSearch } = useAppShell()
   const navigate = useNavigate()
   const { actions, overlays } = useReferenceActions(user.id)
-  const { media, domain, technique, q } = filters
-  // Library controls are initialized from the route. Reset them on a new
-  // search or sidebar destination even when the pathname stays /library.
   return <>
     {page === 'discover'
       ? <DiscoverPage {...actions} onSelectTechnique={onSelectTechnique} onSearch={onSearch}
           onCapture={() => openCapture('media')} onOpenSearch={openSearch}
           onOpenInbox={() => void navigate({ to: '/inbox', search: {} })} />
-      : <LibraryPage key={JSON.stringify([media, domain, technique, q])} {...actions}
-          onCapture={() => openCapture('media')}
-          {...(media && { initialMedia: media })} {...(domain && { initialDomain: domain })}
-          {...(technique && { initialTechniqueId: technique })} {...(q && { initialQuery: q })} />}
+      : <LibraryPage filters={filters} {...actions} onCapture={() => openCapture('media')}
+          onFiltersChange={search => void navigate({ to: '/library', search, replace: true, resetScroll: false })} />}
     {overlays}
   </>
 }
@@ -38,6 +33,6 @@ export function WorkspacePage({ page }: { page: Page }) {
     case 'inbox': return <InboxPage />
     case 'collections': return <CollectionsPage userId={user.id} view={filters.view} />
     case 'agents': return <AgentsPage />
-    case 'admin': return <AdminPage currentUserId={user.id} />
+    case 'admin': return <AdminPage currentUserId={user.id} role={user.role} />
   }
 }

@@ -1,6 +1,56 @@
 import type { Locale, TechniqueDto } from '@glim/contracts'
 import { useLocale } from '../../i18n/locale.js'
 
+export const usePresets = [
+  { slug: 'feedback', zh: '反馈交互', en: 'Feedback' },
+  { slug: 'button', zh: '按钮', en: 'Button' },
+  { slug: 'card', zh: '卡片', en: 'Card' },
+  { slug: 'transition', zh: '转场', en: 'Transition' },
+  { slug: 'loading', zh: '加载', en: 'Loading' },
+  { slug: 'camera_movement', zh: '运镜', en: 'Camera' },
+]
+export const stylePresets = [
+  { slug: 'restrained', zh: '克制高级', en: 'Restrained' },
+  { slug: 'playful', zh: '轻快灵动', en: 'Playful' },
+  { slug: 'punchy', zh: '干脆有力', en: 'Punchy' },
+  { slug: 'calm', zh: '平缓沉稳', en: 'Calm' },
+  { slug: 'geometric', zh: '几何极简', en: 'Geometric' },
+  { slug: 'beat-sync', zh: '卡点节奏', en: 'Beat-sync' },
+]
+const facetTags = [...usePresets, ...stylePresets,
+  { slug: 'interaction', zh: '交互', en: 'Interaction' },
+  { slug: 'navigation', zh: '导航', en: 'Navigation' },
+  { slug: 'scroll', zh: '滚动', en: 'Scroll' },
+  { slug: 'headline', zh: '标题', en: 'Headline' },
+  { slug: 'emphasis', zh: '强调', en: 'Emphasis' },
+  { slug: 'celebration', zh: '庆祝', en: 'Celebration' },
+  { slug: 'data', zh: '数据', en: 'Data' },
+  { slug: 'lighting', zh: '打光', en: 'Lighting' },
+  { slug: 'color', zh: '色彩', en: 'Color' },
+  { slug: 'composition', zh: '构图', en: 'Composition' },
+  { slug: 'editing', zh: '剪辑', en: 'Editing' },
+  { slug: 'typography', zh: '排版', en: 'Typography' },
+  { slug: 'motion', zh: '动效', en: 'Motion' },
+  { slug: 'icon', zh: '图标', en: 'Icon' },
+  { slug: 'message', zh: '消息', en: 'Message' },
+  { slug: 'speed', zh: '速度', en: 'Speed' },
+  { slug: 'deliberate', zh: '沉着有序', en: 'Deliberate' },
+  { slug: 'energetic', zh: '活力十足', en: 'Energetic' },
+  { slug: 'fast', zh: '快速', en: 'Fast' },
+  { slug: 'hard-cut', zh: '硬切', en: 'Hard cut' },
+  { slug: 'slow', zh: '缓慢', en: 'Slow' },
+  { slug: 'smooth', zh: '流畅', en: 'Smooth' },
+]
+const bySlug = new Map(facetTags.map(item => [item.slug, item]))
+const byLabel = new Map(facetTags.flatMap(item => [[item.zh, item.slug], [item.en, item.slug]] as const))
+export function parseFacetTags(input: string) {
+  return input.split(/[,，]/).map(value => value.trim()).filter(Boolean).map(value => byLabel.get(value) ?? value)
+}
+
+export function formatFacetTag(slug: string, locale: Locale) {
+  return bySlug.get(slug)?.[locale === 'en' ? 'en' : 'zh'] ?? slug
+}
+
 const zh = {
   all: '全部', standard: '标准', pure: '简约看图', filters: '筛选', reset: '清空',
   uses: '用途', styles: '风格', license: '授权', tagsHint: '自定义标签，逗号分隔',
@@ -19,8 +69,7 @@ const zh = {
   dictTitle: '视觉技法词典', dictUnit: '项智能知识条', dictDesc: '查看团队共用的受控词表、易混技法对比与实拍/代码提示词。',
   specMedia: '媒介与规格', specMoodUse: '风格与用途', specDefault: '团队精选参考',
   inspiration: ['镜头慢慢靠近', '柔和的侧光', '按钮轻轻回弹', '节奏感硬切', '低饱和胶片'],
-  usePresets: ['开场', '产品展示', '情感叙事', '界面过渡', '信息图', '品牌片'],
-  stylePresets: ['克制高级', '赛博霓虹', '自然胶片', '轻盈灵动', '高能节奏', '极简留白'],
+  usePresets, stylePresets,
   today: '今天', yesterday: '昨天', daysAgo: '天前',
   propose: '提议新技法', submit: '提交提案', submitted: '提案已提交，等待审核', nameZh: '中文名称',
   nameEn: '英文名称', description: '简要描述', languageHint: '中英文名称至少填写一项',
@@ -49,8 +98,7 @@ const en: typeof zh = {
   dictTitle: 'Visual Taxonomy', dictUnit: 'smart tag entries', dictDesc: 'Explore controlled techniques, confusable comparisons & reusable prompt specs.',
   specMedia: 'Media & Specs', specMoodUse: 'Mood & Use', specDefault: 'Team curated spotlight',
   inspiration: ['Camera slowly moves closer', 'Soft side lighting', 'Button springs back', 'Beat hard cut', 'Muted film palette'],
-  usePresets: ['Opening', 'Product Demo', 'Storytelling', 'UI Transition', 'Infographic', 'Brand Film'],
-  stylePresets: ['Minimal Luxury', 'Cyber Neon', 'Natural Film', 'Playful Light', 'High Energy', 'Clean Airy'],
+  usePresets, stylePresets,
   today: 'Today', yesterday: 'Yesterday', daysAgo: 'd ago',
   propose: 'Propose a technique', submit: 'Submit proposal', submitted: 'Submitted for review', nameZh: 'Chinese name',
   nameEn: 'English name', description: 'Short description', languageHint: 'Enter a name in at least one language.',

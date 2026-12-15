@@ -80,7 +80,7 @@ export type LoginReturnTarget =
   | { kind: 'default' }
   | { kind: 'redirect'; url: string }
 
-/** Safe post-login continuation for OAuth 2.1 authorize & /oauth/consent redirects. */
+/** Preserve local app destinations without accepting network paths or auth loops. */
 export function resolveLoginReturnTarget(search: string): LoginReturnTarget {
   const raw = search.startsWith('?') ? search.slice(1) : search
   if (!raw) return { kind: 'default' }
@@ -89,10 +89,18 @@ export function resolveLoginReturnTarget(search: string): LoginReturnTarget {
   // Case 1: Consent page redirected an unauthenticated user via /login?next=/oauth/consent?...
   const next = params.get('next')
   if (next) {
-    if (next.startsWith('/oauth/consent?') && !next.startsWith('//') && !/[\r\n\\]/.test(next)) {
+    if (!next.startsWith('/') || next.startsWith('//') || /[\\\x00-\x1f\x7f]/.test(next)) return { kind: 'default' }
+    // OAuth has a signed query including an encoded loopback URI. Keep it byte-for-byte.
+    if (next.startsWith('/oauth/consent?')) return { kind: 'redirect', url: next }
+    try {
+      const decoded = decodeURIComponent(next)
+      if (/^\/\/|[\\\x00-\x1f\x7f]|[a-z][a-z0-9+.-]*:/i.test(decoded)) return { kind: 'default' }
+      const url = new URL(decoded, 'https://app.invalid')
+      if (url.origin !== 'https://app.invalid' || /^\/(?:login|invite|reset-password)(?:\/|$)/i.test(url.pathname)) {
+        return { kind: 'default' }
+      }
       return { kind: 'redirect', url: next }
-    }
-    return { kind: 'default' }
+    } catch { return { kind: 'default' } }
   }
 
   // Case 2: Better Auth redirected an unauthenticated /api/auth/oauth2/authorize request to /login?...&sig=...&exp=...
