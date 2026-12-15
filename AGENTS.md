@@ -105,6 +105,7 @@ pnpm run test:ops                            # Run 48 backup/restore/PITR/Webhoo
 pnpm run bench:50k                           # Run 50k high-entropy PG17 search & Hamming <= 10 SLO benchmark
 node apps/sandbox/scripts/check-browser.mjs  # Real Playwright Chromium cross-site sandbox & parent frame-src CSP test
 pnpm --filter @glim/api bootstrap:admin --email admin@example.org --name Admin
+pnpm --filter @glim/api register:mcp-client --client-id glim-codex --name "Codex CLI" --redirect-uri http://127.0.0.1:8765/callback
 ```
 
 ### Local Infrastructure (Docker Compose)
@@ -137,7 +138,7 @@ Default local origins: `http://glim.localhost:8080` and `http://glim-sandbox.loc
 - **Wave 2 (Frozen, Commit `4480a73`)**: Full 4-track business loop (Capture/Inbox/Annotations, Discover/Library/Search/SSE, Prompt Compiler/`.md`/Basket/Collections/Tombstones, MCP 10 Tools + Official Skill + Motion 3-Start + Optional AI + Admin). Gate G2 passed.
 - **Wave 3 (Completed, Gate G3 Passed)**:
   - **Track 3A (Clean OSS Bilingual Seed Pack)**: `packages/db/seed/public/*` (7 domains, 86 bilingual techniques, 120 bidirectional confusable/related pairs, 58 runnable MIT/Apache React+Canvas `UI_MOTION/CODE` demos including the full `#01–#48` Motion Prompt catalog with verbatim MIT notice in `NOTICE`, and 21 procedural FFmpeg WebP/MP4 media demos with 192×108 filmstrips).
-  - **Post-G3 Interactive OAuth 2.1 Consent & Studio Gallery Polish**: Added bilingual `/oauth/consent` SPA screen (`apps/web/src/routes/auth/OAuthConsentPage.tsx`, `oauth-consent.ts`), post-login OAuth continuation (`AuthPage.tsx`), authenticated client metadata endpoint (`GET /api/v1/oauth/clients/:clientId`), Studio Gallery polish, bounded `ViewportSandboxPool(24)` live in-list motion previews, Detail Drawer stage/basket/toast fixes, and bidirectional taxonomy relation deduplication.
+  - **Post-G3 Interactive OAuth 2.1 Consent & Studio Gallery Polish**: Added bilingual `/oauth/consent` SPA screen (`apps/web/src/routes/auth/OAuthConsentPage.tsx`, `oauth-consent.ts`), post-login OAuth continuation (`AuthPage.tsx`), authenticated client metadata endpoint (`GET /api/v1/oauth/clients/:clientId`), MCP `ToolAnnotations` (`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`) + 60s-throttled `agent_grants.last_used_at` tracking, `register:mcp-client` CLI + Codex CLI quick-connect snippet, Studio Gallery polish, bounded `ViewportSandboxPool(24)` live in-list motion previews, Detail Drawer stage/basket/toast fixes, and bidirectional taxonomy relation deduplication.
   - **Track 3B (Security Red-Team & Instant Revocation Suite)**: `tests/security/*` (137 live PG17 zero-leak, zero-oracle, fail-closed CSRF, instant revocation, SSRF, and AI boundary tests).
   - **Track 3C (50k High-Entropy, CDP & 4-vCPU Concurrency Benchmarks)**: `scripts/bench-{50k,cdp,concurrency}.mjs` + indexed `BitmapOr` PG17 search optimization (`packages/core/src/search/search-service.ts`).
   - **Track 3D (Production Ops, Multi-Storage & Bilingual Docs)**: `deploy/{docker-compose.dev.yml,docker-compose.s3.yml,docker-compose.aliyun-oss.yml,nginx/nginx.prod.conf,ops/*}`, `docs/{deployment.md,deployment.zh-CN.md,backup-restore.md,security-model.md,mcp-guide.md}`.

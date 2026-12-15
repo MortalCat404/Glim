@@ -10,29 +10,28 @@ Use `https://glim.example.com/mcp` with Streamable HTTP. Replace the example ori
 
 Glim accepts pre-registered public clients with PKCE. First determine the exact callback emitted by the client. The [registration code](../apps/api/src/mcp/clients.ts) requires HTTP loopback with literal `127.0.0.1` or `[::1]`, an explicit port and a matching path and query. The port may vary between authorizations. `localhost`, custom schemes and hosted callback pages do not qualify.
 
-A trusted operator can run the following once from the repository root against a migrated database, with `APP_ORIGIN` and `DATABASE_URL` supplied securely. Change the client ID, display name and callback together for other clients. Do not expose provisioning as a public endpoint.
+A trusted operator can provision a public client from the repository root against a migrated database using the [register:mcp-client CLI](../apps/api/src/cli/register-mcp-client.ts), with `APP_ORIGIN` and `DATABASE_URL` supplied securely. Repeat `--redirect-uri` to allow both IPv4 and IPv6 loopback callbacks. Do not expose provisioning as a public endpoint.
 
 ```sh
-node --conditions=@glim/source --import tsx --input-type=module <<'JS'
-import { createDb } from '@glim/db'
-import { registerMcpClient } from './apps/api/src/mcp/clients.ts'
-const db = createDb()
-try {
-  await registerMcpClient(db, process.env.APP_ORIGIN, {
-    clientId: 'glim-gemini',
-    name: 'Gemini CLI',
-    redirectUris: ['http://127.0.0.1:8765/oauth/callback'],
-  })
-} catch {
-  console.error('Registration failed. Check client ID, callback and database access.')
-  process.exitCode = 1
-} finally {
-  await db.$client.end()
-}
-JS
+pnpm --filter @glim/api register:mcp-client \
+  --client-id glim-codex \
+  --name "Codex CLI" \
+  --redirect-uri http://127.0.0.1:8765/callback
 ```
 
+Change `--client-id`, `--name`, and `--redirect-uri` together for other clients (for example `--client-id glim-gemini --name "Gemini CLI" --redirect-uri http://127.0.0.1:8765/oauth/callback`).
+
 ## Configure your client
+
+### Codex CLI
+
+Codex CLI natively binds a literal `127.0.0.1` ephemeral loopback port on `/callback` and discovers the RFC 9728 resource automatically. After registering `glim-codex` above, run:
+
+```sh
+codex mcp add glim --url https://glim.example.com/mcp --oauth-client-id glim-codex
+```
+
+Do not pass `--oauth-resource` simultaneously when Codex CLI auto-discovers RFC 9728 metadata, as duplicate `resource` query parameters are rejected with `invalid_request`. Read-only Glim tools advertise MCP `readOnlyHint: true` annotations.
 
 ### Claude Code
 
@@ -125,7 +124,7 @@ In **Agents → Grants**, locate the client and click **Revoke**. The next reque
 
 **交互式 OAuth 授权确认**：API 强制要求用户显式授权并跳转至同源 `/oauth/consent`（已在 [App.tsx](../apps/web/src/App.tsx) 注册 [OAuthConsentPage](../apps/web/src/routes/auth/OAuthConsentPage.tsx)）。未登录浏览器会自动跳转 `/login` 并在登录后无缝回到授权确认页，展示已登记客户端名称、本机回环回调地址、可勾选的权限范围与保密素材隔离提示。不要绕过用户同意，也不要将网页登录凭据交给 Agent。
 
-1. 管理员先核对客户端实际回调地址，按[注册示例](#provision-a-native-client)登记公开客户端。回调只接受带端口的 `127.0.0.1` 或 `[::1]`，并校验路径和查询参数。只支持 `localhost`、托管回调或匿名动态注册的客户端无法直接完成授权。
-2. 参考上文的 [Claude Code](#claude-code)、[Cursor](#cursor) 或 [Gemini CLI](#gemini-cli) 配置。授权、换取令牌和刷新时均使用同一主站的完整 `/mcp` 地址作为资源标识。使用 PKCE S256，避免并发刷新同一个令牌。
+1. 管理员先核对客户端实际回调地址，使用 `pnpm --filter @glim/api register:mcp-client --client-id <id> --name "<名称>" --redirect-uri http://127.0.0.1:8765/callback`（见[注册示例](#provision-a-native-client)）登记公开客户端。回调只接受带端口的 `127.0.0.1` 或 `[::1]`，并校验路径和查询参数。只支持 `localhost`、托管回调或匿名动态注册的客户端无法直接完成授权。
+2. 参考上文的 [Codex CLI](#codex-cli)、[Claude Code](#claude-code)、[Cursor](#cursor) 或 [Gemini CLI](#gemini-cli) 配置（Codex CLI 原生使用 `127.0.0.1/callback` 并自动发现资源，切勿重复传入 `--oauth-resource`）。授权、换取令牌和刷新时均使用同一主站的完整 `/mcp` 地址作为资源标识。使用 PKCE S256，避免并发刷新同一个令牌。
 3. 先授予 `glim:read`，调用 `list_taxonomy` 验证检索。实际使用参考时才申请 `glim:cite` 并用稳定的幂等键登记引用。仅需管理本人草稿时使用 `glim:inbox:write`。完整十个工具及其权限见上表。
 4. 将官方 `@glim/skill` 包里的 `SKILL.md` 和 `references` 一起安装到客户端技能目录。技能本身不增加权限。在 Agent 授权列表中单击撤销，检查下一次调用是否被拒绝。再次连接需重新授权。

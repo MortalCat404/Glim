@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createApp, type ApiApp } from '../../app.js'
 import { bootstrapAdmin } from '../../cli/bootstrap-admin.js'
+import { parseRegisterMcpClientArgs, registerMcpClientCli } from '../../cli/register-mcp-client.js'
 import { resolveMcpActor } from '../../mcp/auth.js'
 import {
   isLoopbackRedirectUri, matchesRedirectUri, oauthScopes, registeredClientSchema,
@@ -543,5 +544,31 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 auth and immediate rev
     expect(issuedBody.scope.split(' ')).toEqual(['glim:read'])
     const actor = await resolveMcpActor(rpc('ping', issuedBody.access_token), db, config)
     expect(actor.scopes).toEqual(['glim:read'])
+  })
+
+  it('parses and provisions a public MCP client via register:mcp-client CLI helper', async () => {
+    const parsed = parseRegisterMcpClientArgs([
+      '--client-id', 'glim-codex-cli',
+      '--name', 'Codex CLI',
+      '--redirect-uri', 'http://127.0.0.1:8765/callback',
+      '--redirect-uri', 'http://[::1]:8765/callback',
+    ], { APP_ORIGIN: origin })
+    expect(parsed).toEqual({
+      appOrigin: origin,
+      clientId: 'glim-codex-cli',
+      name: 'Codex CLI',
+      redirectUris: ['http://127.0.0.1:8765/callback', 'http://[::1]:8765/callback'],
+    })
+    expect(() => parseRegisterMcpClientArgs([
+      '--client-id', 'bad-localhost',
+      '--name', 'Bad',
+      '--redirect-uri', 'http://localhost:8765/callback',
+    ], { APP_ORIGIN: origin })).toThrow()
+    const summary = await registerMcpClientCli(db, parsed)
+    expect(summary).toBe(`Registered MCP client glim-codex-cli (Codex CLI) for ${resource}`)
+    const { cookie } = await member()
+    const lookup = await app.request('/api/v1/oauth/clients/glim-codex-cli', { headers: { cookie } })
+    expect(lookup.status).toBe(200)
+    expect(await lookup.json()).toEqual({ clientId: 'glim-codex-cli', name: 'Codex CLI' })
   })
 })

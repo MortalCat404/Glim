@@ -11,6 +11,7 @@ export function clientSnippets(origin: string) {
   const json = (glim: object) => JSON.stringify({ mcpServers: { glim } }, null, 2)
   return {
     'Claude Code': { file: 'CLI', text: 'claude mcp add --transport http glim ' + url },
+    'Codex CLI': { file: 'CLI', text: 'codex mcp add glim --url ' + url + ' --oauth-client-id glim-codex' },
     Cursor: { file: '.cursor/mcp.json', text: json({ url }) },
     'Gemini CLI': { file: 'settings.json', text: json({ httpUrl: url }) },
   }

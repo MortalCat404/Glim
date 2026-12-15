@@ -19,6 +19,7 @@ describe('Agent self-service', () => {
     const snippets = clientSnippets(origin)
     const url = origin + '/mcp'
     expect(snippets['Claude Code'].text).toBe('claude mcp add --transport http glim ' + url)
+    expect(snippets['Codex CLI'].text).toBe('codex mcp add glim --url ' + url + ' --oauth-client-id glim-codex')
     expect(JSON.parse(snippets.Cursor.text)).toEqual({ mcpServers: { glim: { url } } })
     expect(JSON.parse(snippets['Gemini CLI'].text)).toEqual({ mcpServers: { glim: { httpUrl: url } } })
     const writeText = vi.fn(async (_value: string) => {})

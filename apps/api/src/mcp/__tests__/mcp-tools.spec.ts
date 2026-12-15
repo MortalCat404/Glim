@@ -44,9 +44,16 @@ async function connect(dispatch: (request: Request) => Promise<Response>, token:
 async function list(client: Client) {
   const { tools } = await client.listTools()
   expect(tools.map(t => t.name).sort()).toEqual([...McpToolNameSchema.options].sort())
+  const writes = new Set<McpToolName>(['record_citation', 'submit_draft', 'suggest_annotations'])
   for (const tool of tools) {
     const name = McpToolNameSchema.parse(tool.name)
     expect(tool.description).toContain(MCP_TOOL_SCOPES[name])
+    expect(tool.annotations).toEqual({
+      readOnlyHint: !writes.has(name),
+      destructiveHint: false,
+      idempotentHint: name === 'record_citation' || !writes.has(name),
+      openWorldHint: false,
+    })
     expect(tool.inputSchema.type).toBe('object')
     expect(tool.outputSchema?.type).toBe('object')
     expect(Object.keys(tool.inputSchema.properties ?? {}).sort()).toEqual(Object.keys(MCP_TOOL_SCHEMAS[name].input.shape).sort())
@@ -74,9 +81,11 @@ it('negotiates all schemas with the v2 client, enforces scopes before input and 
     scopes: ['glim:read'], grantId: randomUUID(), grantExpiresAt: null, grantRevoked: false, allowConfidentialRead: false,
   }
   const logs: (typeof auditLogs.$inferInsert)[] = []
+  const touchedGrants: number[] = []
   const db = {
     transaction: (run: (tx: GlimDb) => unknown) => run(db),
     select: () => ({ from: () => ({ where() { return this }, orderBy: () => [] }) }),
+    update: () => ({ set: () => ({ where: async () => { touchedGrants.push(1); return [] } }) }),
     insert: () => ({ values: (row: typeof auditLogs.$inferInsert) => {
       logs.push(row)
       return { returning: () => [{ ...row, createdAt: new Date(), id: randomUUID() }] }
@@ -92,6 +101,7 @@ it('negotiates all schemas with the v2 client, enforces scopes before input and 
       await failure(client, name, { unexpected: true }, 'INSUFFICIENT_SCOPE')
     }
     expect(logs.map(row => row.outcome)).toEqual(['SUCCESS', 'FAILED', 'DENIED', 'DENIED', 'DENIED', 'DENIED'])
+    expect(touchedGrants).toHaveLength(1)
   } finally { await client.close() }
 })
 
@@ -327,6 +337,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Remote MCP v2 with real PG17, signed
 
   it('rejects the very next tool request upon grant revocation', async () => {
     const [grant] = (await db.select().from(agentGrants)).filter(g => g.scopes.includes('glim:cite'))
+    expect(grant!.lastUsedAt).toBeInstanceOf(Date)
     const revoked = await app.request('/api/v1/agent-grants/' + grant!.id + '/revoke', json({}, cookie))
     expect(revoked.status).toBe(204)
     const previous = statuses.length

@@ -76,3 +76,7 @@ All notable changes to Glim are recorded here following
 - Interactive bilingual OAuth 2.1 consent page (`/oauth/consent`) with loopback redirect anti-open-redirect
   checks, scope subset selection, authenticated client metadata lookup (`GET /api/v1/oauth/clients/:clientId`),
   and post-login OAuth continuation for Remote MCP clients.
+- Remote MCP interoperability polish: MCP standard `ToolAnnotations` (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`) across all 10 tools, 60s-throttled `agent_grants.last_used_at` tracking
+  on successful tool invocations, `pnpm --filter @glim/api register:mcp-client` provisioning CLI, and
+  Codex CLI setup instructions on `/agents` and `docs/mcp-guide.md`.

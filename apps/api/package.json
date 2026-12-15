@@ -16,6 +16,7 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "bootstrap:admin": "tsx src/cli/bootstrap-admin.ts",
+    "register:mcp-client": "tsx src/cli/register-mcp-client.ts",
     "start": "node dist/server.js",
     "clean": "rm -rf dist tsconfig.tsbuildinfo"
   },

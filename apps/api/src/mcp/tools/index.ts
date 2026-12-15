@@ -9,8 +9,9 @@ import { policyService } from '@glim/core/policy'
 import { compileReferencePrompt, ReferenceServiceError } from '@glim/core/prompts'
 import { searchAssets } from '@glim/core/search'
 import { getTaxonomySnapshot, getTechniqueDetail, searchTechniques, TaxonomyError } from '@glim/core/taxonomy'
-import type { GlimDb, GlimTx } from '@glim/db'
+import { agentGrants, type GlimDb, type GlimTx } from '@glim/db'
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AuthConfig } from '../../config.js'
 
@@ -33,6 +34,19 @@ const descriptions: Record<McpToolName, string> = {
   suggest_annotations: 'Suggest AI annotations on your draft / 为本人草稿建议 AI 标注',
 }
 
+const annotations: Record<McpToolName, NonNullable<Tool['annotations']>> = {
+  search_assets: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_asset: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  search_techniques: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_technique: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  list_taxonomy: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  compose_reference_prompt: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  record_citation: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  submit_draft: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  list_inbox: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  suggest_annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+}
+
 function jsonSchema(schema: z.ZodObject, io: 'input' | 'output'): Tool['inputSchema'] {
   // Keep local definitions for recursive motionParams.extra. Input defaults
   // must remain optional even though parsed outputs always contain them.
@@ -42,6 +56,7 @@ function jsonSchema(schema: z.ZodObject, io: 'input' | 'output'): Tool['inputSch
 
 export const tools: Tool[] = McpToolNameSchema.options.map(name => ({
   name, description: `${descriptions[name]} (${MCP_TOOL_SCOPES[name]})`,
+  annotations: annotations[name],
   inputSchema: jsonSchema(MCP_TOOL_SCHEMAS[name].input, 'input'),
   outputSchema: jsonSchema(MCP_TOOL_SCHEMAS[name].output, 'output'),
 }))
@@ -133,6 +148,12 @@ export async function invokeTool(actor: McpActorContext, params: { name: string;
       const result = await execute(tx, actor, call, config.appOrigin, requestId)
       const output = schemas.output.parse(result)
       await auditService.record(tx, { ...audit, requestId, outcome: 'SUCCESS' })
+      // Refresh last_used_at at most once per minute so parallel tool bursts do not contend on the grant row.
+      await tx.update(agentGrants).set({ lastUsedAt: sql`now()` }).where(and(
+        eq(agentGrants.id, actor.grantId),
+        isNull(agentGrants.revokedAt),
+        sql`(${agentGrants.lastUsedAt} IS NULL OR ${agentGrants.lastUsedAt} < now() - interval '60 seconds')`,
+      ))
       return { structuredContent: output, content: [{ type: 'text' as const, text: JSON.stringify(output) }] }
     })
   } catch (error) {
