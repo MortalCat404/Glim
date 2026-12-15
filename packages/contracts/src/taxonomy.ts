@@ -49,9 +49,15 @@ export const ProposeTechniqueRequestSchema = z.strictObject({
   demoAssetId: id.optional(),
 }).refine(value => value.nameZh || value.nameEn, 'Provide a name in at least one language')
 
-export const MergeTechniqueRequestSchema = z.strictObject({
-  sourceId: id,
+export const ProposedTechniquesResponseSchema = z.strictObject({
+  items: z.array(TechniqueDtoSchema.extend({ status: z.literal('PROPOSED') })),
+})
+
+export const MergeTechniqueTargetRequestSchema = z.strictObject({
   targetId: id,
+})
+export const MergeTechniqueRequestSchema = MergeTechniqueTargetRequestSchema.extend({
+  sourceId: id,
 }).refine(value => value.sourceId !== value.targetId, 'Cannot merge a technique into itself')
 
 export const TaxonomySnapshotDtoSchema = z.strictObject({
@@ -65,5 +71,7 @@ export type DomainDto = z.infer<typeof DomainDtoSchema>
 export type TechniqueDto = z.infer<typeof TechniqueDtoSchema>
 export type TechniqueRelationDto = z.infer<typeof TechniqueRelationDtoSchema>
 export type ProposeTechniqueRequest = z.infer<typeof ProposeTechniqueRequestSchema>
+export type ProposedTechniquesResponse = z.infer<typeof ProposedTechniquesResponseSchema>
+export type MergeTechniqueTargetRequest = z.infer<typeof MergeTechniqueTargetRequestSchema>
 export type MergeTechniqueRequest = z.infer<typeof MergeTechniqueRequestSchema>
 export type TaxonomySnapshotDto = z.infer<typeof TaxonomySnapshotDtoSchema>

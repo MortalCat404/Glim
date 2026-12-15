@@ -135,6 +135,9 @@ describe('gateway without PostgreSQL', () => {
         expect(result.status).toBe(415)
       }
       row.status = 'UPLOADED'
+      const blocked = await app.request(completeUrl(sessionId), json('', { sourceUrl: 'http://localhost/x' }))
+      expect(blocked.status).toBe(400)
+      expect(await blocked.json()).toMatchObject({ code: 'SSRF_BLOCKED' })
       for (const bytes of [Buffer.from('<svg/>'), Buffer.from('7f454c46', 'hex'), Buffer.from('feedfacf', 'hex'),
         Buffer.from('504b0304', 'hex'), Buffer.from('<html>'), png]) {
         if (bytes === png) row.fileName = 'spoofed.html'
@@ -308,7 +311,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
     const results = await Promise.all([complete(), complete()])
     expect(results.filter(r => r.status === 201)).toHaveLength(1)
     const { asset } = CompleteUploadResponseSchema.parse(await results.find(r => r.status === 201)!.json())
-    expect(asset).toMatchObject({ processState: 'PENDING', sha256: sha256(png), title: 'Test',
+    expect(asset).toMatchObject({ code: 'A-1001', processState: 'PENDING', sha256: sha256(png), title: 'Test',
       spaceType: 'PERSONAL_DRAFT', licenseType: 'INTERNAL_ORIGINAL' })
     const [session] = await db.select().from(uploadSessions).where(eq(uploadSessions.id, p.sessionId))
     expect(session).toMatchObject({ status: 'COMPLETED', assetId: asset.id, actualSizeBytes: png.length, detectedMimeType: 'image/png' })
@@ -427,7 +430,8 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
       [{ sourceUrl, spaceId, spaceType: 'PROJECT_SPACE' }, 'PROJECT_SPACE', 'CONFIDENTIAL'],
     ] as const) {
       const result = await create(png, {}, metadata)
-      expect(result.asset).toMatchObject({ spaceType, licenseType, sourceUrl: clean })
+      expect(result.asset).toMatchObject({ spaceType, licenseType, sourceUrl: clean, processState: 'PENDING' })
+      expect(result.asset.code).toMatch(/^A-[0-9]{4,7}$/)
       expect(JSON.stringify(result)).not.toMatch(/deadbeef|secret123|X-Amz-Signature|#frag/)
       expect((await getAsset(result.asset.id)).sourceUrl).toBe(sourceUrl.split('#')[0])
       await run(result.asset.id)

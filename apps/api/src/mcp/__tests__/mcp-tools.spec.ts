@@ -101,6 +101,13 @@ it('negotiates all schemas with the v2 client, enforces scopes before input and 
       await failure(client, name, { unexpected: true }, 'INSUFFICIENT_SCOPE')
     }
     expect(logs.map(row => row.outcome)).toEqual(['SUCCESS', 'FAILED', 'DENIED', 'DENIED', 'DENIED', 'DENIED'])
+    const writer = { ...actor, scopes: ['glim:inbox:write'] } satisfies McpActorContext
+    for (const sourceUrl of ['http://localhost/x', 'http://127.0.0.1/secret', 'file:///private']) {
+      const result = await invokeTool(writer, { name: 'submit_draft', arguments: { sourceUrl } },
+        { db, config, requestId: randomUUID() })
+      expect(result).toMatchObject({ isError: true, content: [{ text: 'SSRF_BLOCKED' }] })
+      expect(logs.at(-1)).toMatchObject({ tool: 'submit_draft', outcome: 'DENIED', errorCode: 'SSRF_BLOCKED' })
+    }
     expect(touchedGrants).toHaveLength(1)
   } finally { await client.close() }
 })

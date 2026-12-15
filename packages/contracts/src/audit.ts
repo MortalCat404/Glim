@@ -36,6 +36,8 @@ export const AuditEventInputSchema = z.strictObject({
 
 export const AuditLogDtoSchema = AuditEventInputSchema.extend({
   id,
+  actorName: z.string().nullable().optional(),
+  actorEmail: z.string().nullable().optional(),
   createdAt: timestamp,
 })
 

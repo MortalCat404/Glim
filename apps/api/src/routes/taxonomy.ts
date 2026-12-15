@@ -1,9 +1,10 @@
 import {
-  DomainSlugSchema, LocaleSchema, MergeTechniqueRequestSchema, ProposeTechniqueRequestSchema, type WebActorContext,
+  DomainSlugSchema, LocaleSchema, MergeTechniqueRequestSchema, MergeTechniqueTargetRequestSchema,
+  ProposeTechniqueRequestSchema, type WebActorContext,
 } from '@glim/contracts'
 import {
-  approveTechnique, getTaxonomySnapshot, getTechniqueDetail, mergeTechnique, proposeTechnique,
-  searchTechniques, TaxonomyError,
+  approveTechnique, getTaxonomySnapshot, getTechniqueDetail, listProposedTechniques, mergeTechnique, proposeTechnique,
+  rejectTechnique, searchTechniques, TaxonomyError,
 } from '@glim/core/taxonomy'
 import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -49,6 +50,8 @@ export function registerTaxonomyRoutes(app: ApiApp, deps: ApiDeps) {
     const input = params.parse({ ...c.req.query(), query: c.req.query('query') ?? c.req.query('q') })
     return c.json(await searchTechniques(db, input))
   }))
+  app.get('/api/v1/techniques/proposals', c => discoveryRequest(c, deps, async actor =>
+    c.json(await listProposedTechniques(db, actor))))
   app.get('/api/v1/techniques/:id', c => discoveryRequest(c, deps, async actor =>
     c.json(await getTechniqueDetail(db, actor, z.uuid().parse(c.req.param('id'))))))
   app.post('/api/v1/techniques/propose', small, c => discoveryRequest(c, deps, async actor => {
@@ -57,6 +60,12 @@ export function registerTaxonomyRoutes(app: ApiApp, deps: ApiDeps) {
   }))
   app.post('/api/v1/techniques/:id/approve', small, c => discoveryRequest(c, deps, async actor =>
     c.json(await approveTechnique(db, actor, z.uuid().parse(c.req.param('id')), c.get('requestId')))))
+  app.post('/api/v1/techniques/:id/reject', small, c => discoveryRequest(c, deps, async actor =>
+    c.json(await rejectTechnique(db, actor, z.uuid().parse(c.req.param('id')), c.get('requestId')))))
+  app.post('/api/v1/techniques/:id/merge', small, c => discoveryRequest(c, deps, async actor => {
+    const { targetId } = MergeTechniqueTargetRequestSchema.parse(await c.req.json().catch(() => null))
+    return c.json(await mergeTechnique(db, actor, { sourceId: c.req.param('id'), targetId }, c.get('requestId')))
+  }))
   app.post('/api/v1/techniques/merge', small, c => discoveryRequest(c, deps, async actor => {
     const body = MergeTechniqueRequestSchema.parse(await c.req.json().catch(() => null))
     return c.json(await mergeTechnique(db, actor, body, c.get('requestId')))

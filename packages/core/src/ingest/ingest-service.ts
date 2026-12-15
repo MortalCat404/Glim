@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import {
   AssetDtoSchema, CreateAnnotationRequestSchema, CreateAssetRequestSchema, McpListInboxInputSchema,
   McpSubmitDraftInputSchema, UpdateAssetRequestSchema, type ActorContext, type AnnotationDto, type AssetDto,
@@ -12,8 +12,9 @@ import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
 import { buildMcpInboxAssetsWhere, buildReadableAssetsWhere, policyService } from '../policy/index.js'
 import { publicSource } from '../prompts/markdown-spec.js'
 import { activeAnnotations, audit, currentActor, insertNotes, readAsset, type Suggestion } from './annotations-service.js'
+import { nextAssetCode } from './asset-code.js'
 import { computeCompleteness, extractBasicSearchTokens, inferDefaultLicense } from './completeness.js'
-import { findVisibleDuplicates, IngestError, normalizeSourceUrl } from './dedupe.js'
+import { findVisibleDuplicates, IngestError, normalizeSourceUrl, validateSourceUrlInput } from './dedupe.js'
 
 type Asset = typeof assets.$inferSelect
 export type CaptureInput = CreateAssetRequest & { annotations?: Suggestion[] | undefined }
@@ -98,6 +99,7 @@ async function completedUpload(tx: GlimTx, actor: ActorContext, sessionId: strin
 
 export async function createAsset(db: GlimDbOrTx, actor: ActorContext, input: CaptureInput,
   requestId: string): Promise<CompleteUploadResponse> {
+  validateSourceUrlInput(input)
   const { annotations: initial, ...fields } = input
   const data = CreateAssetRequestSchema.parse(fields)
   const suggestions = McpSubmitDraftInputSchema.shape.annotations.parse(initial) ?? []
@@ -122,9 +124,9 @@ export async function createAsset(db: GlimDbOrTx, actor: ActorContext, input: Ca
       const { motionCode, motionIdea, motionParams, motionKind } = data
       const inline = Boolean(motionCode || motionIdea)
       const mediaType = data.mediaType ?? (inline || motionKind || motionParams ? 'UI_MOTION' : 'IMAGE')
-      const processState = inline ? 'READY' : 'PENDING'
+      const processState = (inline || Boolean(data.sourceUrl)) ? 'READY' : 'PENDING'
       const [row] = await tx.insert(assets).values({
-        id: target.id, code: `A-${randomBytes(8).readBigUInt64BE()}`, ownerId: current.userId,
+        id: target.id, code: await nextAssetCode(tx), ownerId: current.userId,
         spaceType, spaceId, licenseType, licenseInfo: data.licenseInfo ?? null, mediaType,
         motionKind: motionCode ? 'CODE' : motionIdea ? 'IDEA' : mediaType === 'UI_MOTION' ? 'RECORDING' : null,
         motionCode: motionCode ?? null, motionIdea: motionIdea ?? null, motionParams: motionParams ?? null,
@@ -167,6 +169,7 @@ function preparePatch(asset: Asset, patch: UpdateAssetRequest): UpdateAssetReque
 
 export async function updateAsset(db: GlimDbOrTx, actor: ActorContext, assetId: string,
   patch: UpdateAssetRequest, requestId: string): Promise<AssetDto> {
+  validateSourceUrlInput(patch)
   const data = UpdateAssetRequestSchema.parse(patch)
   return db.transaction(async tx => {
     const current = await currentActor(tx, actor)

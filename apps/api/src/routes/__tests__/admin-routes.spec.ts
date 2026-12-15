@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import type { ClientRequest, IncomingMessage } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { readFile } from 'node:fs/promises'
 import { runAssetAiTagging } from '@glim/ai'
 import {
@@ -20,6 +23,10 @@ import { bootstrapAdmin } from '../../cli/bootstrap-admin.js'
 import { registerAdminRoutes } from '../admin.js'
 import { registerBusinessRoutes } from '../index.js'
 
+vi.mock('node:https', async importOriginal => ({
+  ...await importOriginal<typeof import('node:https')>(), request: vi.fn(),
+}))
+
 const config = {
   appOrigin: 'https://glim.example.org', authSecret: newToken(), masterEncryptionKey: newToken(),
   sandboxOrigin: 'https://sandbox.example.net', storageDriver: 's3' as const,
@@ -27,7 +34,7 @@ const config = {
 const member: WebActorContext = { type: 'web', userId: 'member', role: 'MEMBER', status: 'ACTIVE', projectSpaceIds: [] }
 const routes = [
   ['GET', 'users'], ['GET', 'audit'], ['GET', 'grants'], ['PATCH', 'users/member/role'],
-  ['GET', 'ai'], ['PUT', 'ai'], ['POST', 'ai/backfill'],
+  ['GET', 'ai'], ['PUT', 'ai'], ['POST', 'ai/test'], ['POST', 'ai/backfill'],
 ] as const
 const makeRequest = (app: ApiApp, cookie: string, path: string, method = 'GET', data?: unknown) =>
   app.request('/api/v1/' + path, {
@@ -46,6 +53,38 @@ describe('admin route boundaries', () => {
       expect(response.status, tail).toBe(403)
       expect(await response.json()).toMatchObject({ code: 'INSUFFICIENT_ROLE' })
     }
+  })
+
+  it('validates AI tests before egress, enforces CSRF and returns only sanitized probe results', async () => {
+    vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue({ ...member, role: 'ADMIN' })
+    const app = createApp({ db: {} as GlimDb, config, registerRoutes: registerAdminRoutes })
+    const apiKey = newToken()
+    const probe = (endpoint: string, mode = 'CLOUD_API') => makeRequest(app, '', 'admin/ai/test', 'POST',
+      { mode, endpoint, model: 'vision', apiKey })
+    const path = '/api/v1/admin/ai/test'
+    expect((await app.request(path, { method: 'POST' })).status).toBe(403)
+    expect((await app.request(path, { method: 'POST', headers: { origin: 'https://other.example.org' } })).status).toBe(403)
+    for (const [endpoint, mode] of [['http://1.1.1.1', 'CLOUD_API'], ['https://127.0.0.1', 'CLOUD_API'],
+      ['http://169.254.169.254', 'SELF_HOSTED']] as const) {
+      const res = await probe(endpoint, mode)
+      expect(res.status).toBe(400)
+      const body = await res.json()
+      expect(body).toMatchObject({ code: 'SSRF_BLOCKED' })
+      expect(JSON.stringify(body)).not.toContain(apiKey)
+    }
+    expect(httpsRequest).not.toHaveBeenCalled()
+    const endpoint = 'https://1.1.1.1/v1/'
+    vi.mocked(httpsRequest).mockImplementationOnce((_url, _options, done?: (msg: IncomingMessage) => void) =>
+      Object.assign(new EventEmitter(), { end() {
+        done!({ statusCode: 200, destroy() {} } as IncomingMessage)
+      } }) as unknown as ClientRequest)
+    const ok = await probe(endpoint)
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('cache-control')).toBe('private, no-store')
+    expect(await ok.json()).toEqual({ ok: true, status: 200, latencyMs: expect.any(Number) })
+    vi.mocked(httpsRequest).mockImplementationOnce(() => { throw new Error('Authorization: Bearer ' + apiKey) })
+    const failure = await probe(endpoint)
+    expect(await failure.json()).toEqual({ ok: false, errorCode: 'AI_PROVIDER_ERROR', latencyMs: expect.any(Number) })
   })
 
   function lockedDb(caller: Pick<WebActorContext, 'role' | 'status'> | undefined) {
@@ -120,6 +159,32 @@ describe('admin route boundaries', () => {
     const response = await makeRequest(app, 'session=test', 'agents/activity')
     expect(await response.json()).toEqual({ items: [{ ...log, createdAt: log.createdAt.toISOString(),
       errorCode: 'NOT_FOUND', details: undefined }] })
+  })
+
+  it('applies the actor-scoped activity predicate and joins profile fields only on admin audit reads', async () => {
+    const offline = createDb('postgresql://localhost/test')
+    const resolve = vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue(member)
+    const queries: Array<{ text: string; params: unknown[] }> = []
+    const now = new Date().toISOString()
+    const log = [randomUUID(), 'test', 'GRANT_CREATE', 'SUCCESS', 'web', member.userId,
+      null, null, null, null, null, null, now]
+    offline.$client.query = (async ({ text }: { text: string }, params: unknown[]) => {
+      queries.push({ text, params })
+      return { rows: text.includes('left join') ? [[...log, now, 'Contributor', 'u@example.org']] : [log] }
+    }) as unknown as typeof offline.$client.query
+    try {
+      const app = createApp({ db: offline, config, auth: {} as ApiDeps['auth'], registerRoutes: registerAdminRoutes })
+      const activity = await makeRequest(app, '', 'agents/activity?actorUserId=another')
+      expect(await activity.json()).toMatchObject({ items: [{ action: 'GRANT_CREATE' }] })
+      const [first] = queries
+      expect(first!.text).toContain('"audit_logs"."actor_user_id" = $1 and ("audit_logs"."actor_type" = $2 or "audit_logs"."action" in')
+      expect(first!.params).toEqual([member.userId, 'mcp', 'GRANT_CREATE', 'GRANT_REVOKE', 30])
+      expect(first!.text).not.toContain('join "users"')
+      resolve.mockResolvedValue({ ...member, role: 'ADMIN' })
+      const admin = await makeRequest(app, '', 'admin/audit')
+      expect(await admin.json()).toMatchObject({ items: [{ actorName: 'Contributor', actorEmail: 'u@example.org' }] })
+      expect(queries[1]!.text).toContain('left join "users" on "audit_logs"."actor_user_id" = "users"."id"')
+    } finally { await offline.$client.end() }
   })
 
   it('uses safe empty-instance defaults and rejects cross-origin requests and invalid pagination', async () => {
@@ -271,21 +336,33 @@ describe.skipIf(!process.env.DATABASE_URL)('admin and self-service routes with P
   })
 
   it('isolates activity by actor and action and pages filtered audit logs without duplicates', async () => {
-    for (const userId of [admin.id, other.id, other.id]) {
-      await auditService.record(db, { requestId: randomUUID(), actorType: 'web', actorUserId: userId,
-        action: 'CITATION_RECORD', outcome: 'SUCCESS' })
+    for (const [actorUserId, actorType, action] of [
+      [admin.id, 'mcp', 'MCP_TOOL_CALL'], [other.id, 'web', 'CITATION_RECORD'],
+      [other.id, 'web', 'MEDIA_READ'], [other.id, 'web', 'PROMPT_COMPILE'],
+      [other.id, 'web', 'GRANT_CREATE'], [other.id, 'web', 'GRANT_REVOKE'],
+      [other.id, 'mcp', 'CITATION_RECORD'], [other.id, 'mcp', 'PROMPT_COMPILE'],
+    ] as const) {
+      await auditService.record(db, { requestId: randomUUID(), actorType, actorUserId, action, outcome: 'SUCCESS' })
     }
     const activity = await makeRequest(app, other.cookie, 'agents/activity?actorUserId=' + admin.id)
     const { items } = z.object({ items: AuditLogDtoSchema.array() }).parse(await activity.json())
-    expect(items).toHaveLength(2)
-    expect(items.every(i => i.actorUserId === other.id && i.action === 'CITATION_RECORD')).toBe(true)
+    expect(items.map(i => i.action).sort()).toEqual(['CITATION_RECORD', 'GRANT_CREATE', 'GRANT_REVOKE', 'PROMPT_COMPILE'])
+    expect(items.every(i => i.actorUserId === other.id && !i.actorEmail &&
+      (i.actorType === 'mcp' || i.action.startsWith('GRANT_')))).toBe(true)
     const query = 'audit?limit=1&action=CITATION_RECORD&outcome=SUCCESS&actorUserId=' + other.id
     const page = z.object({ items: AuditLogDtoSchema.array(), nextCursor: z.string().nullable() })
     const first = page.parse(await (await request(query)).json())
     expect(first.nextCursor).toBeTruthy()
     const second = page.parse(await (await request(query + '&cursor=' + encodeURIComponent(first.nextCursor!))).json())
     expect(second.nextCursor).toBeNull()
-    expect([first.items[0]?.id, second.items[0]?.id]).toEqual(items.map(row => row.id))
+    const [profile] = await db.select().from(users).where(eq(users.id, other.id))
+    const logs = [...first.items, ...second.items]
+    expect(logs[0]?.id).not.toBe(logs[1]?.id)
+    expect(logs.map(row => row.actorType).sort()).toEqual(['mcp', 'web'])
+    for (const log of logs) expect(log).toMatchObject({ actorName: 'Contributor', actorEmail: profile!.email })
+    await auditService.record(db, { requestId: randomUUID(), actorType: 'system', action: 'AI_INFERENCE', outcome: 'SUCCESS' })
+    const system = page.parse(await (await request('audit?action=AI_INFERENCE')).json())
+    expect(system.items[0]).toMatchObject({ actorName: null, actorEmail: null })
   })
 
   it.each(['demoted', 'disabled'])('rechecks all writes when the admin is %s after session resolution', async state => {

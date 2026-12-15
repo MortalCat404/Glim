@@ -411,6 +411,21 @@ describe('credentials, settings and invalidation events', () => {
     }
   })
 
+  it('limits connectivity tests to configured modes, valid models and a write-only key', () => {
+    const input = { mode: 'CLOUD_API', endpoint: 'https://example.org/v1', model: 'vision' }
+    const request = C.TestAiEngineConnectionRequestSchema
+    expect(request.parse(input)).toEqual(input)
+    for (const change of [{ mode: 'DISABLED' }, { model: ' ' }, { apiKey: 'key\r\nx' },
+      { endpoint: 'https://user:pass@example.org' }, { endpoint: 'https://example.org?key=private' }]) {
+      expect(request.safeParse({ ...input, ...change }).success).toBe(false)
+    }
+    const result = { ok: true, status: 200, latencyMs: 14 }
+    expect(C.TestAiEngineConnectionResponseSchema.parse(result)).toEqual(result)
+    for (const key of ['apiKey', 'headers', 'body']) {
+      expect(C.TestAiEngineConnectionResponseSchema.safeParse({ ...result, [key]: 'x' }).success).toBe(false)
+    }
+  })
+
   it('keeps the AI key write-only and rejects invalid or credential-bearing base URLs', () => {
     const update = C.UpdateAiEngineSettingsRequestSchema
     for (const apiKey of ['example', null]) {
@@ -436,6 +451,10 @@ describe('credentials, settings and invalidation events', () => {
     const log = { ...audit, details, id, createdAt: now }
     expect(C.AuditEventInputSchema.parse({ ...audit, details }).details).toEqual(details)
     expect(C.AuditLogDtoSchema.parse(log)).toEqual(log)
+    for (const profile of [{ actorName: 'Contributor', actorEmail: 'u@example.org' }, { actorName: null, actorEmail: null }]) {
+      expect(C.AuditLogDtoSchema.parse({ ...log, ...profile })).toMatchObject(profile)
+      expect(C.AuditEventInputSchema.safeParse({ ...audit, ...profile }).success).toBe(false)
+    }
     for (const invalid of [null, [], 'raw', { nested: { value: 1n } }]) {
       expect(C.AuditEventInputSchema.safeParse({ ...audit, details: invalid }).success).toBe(false)
       expect(C.AuditLogDtoSchema.safeParse({ ...log, details: invalid }).success).toBe(false)

@@ -93,12 +93,17 @@ export async function getSearchSuggestions(db: GlimDbOrTx, actor: ActorContext,
 export async function getDiscoverFeed(db: GlimDbOrTx, actor: ActorContext, mediaType?: MediaType) {
   const readable = catalogWhere(actor, new Date())
   const order = [...featured, desc(assets.completeness), desc(assets.citationCount), ...newest]
+  // Interleave equal ranks across types. Sparse groups drop out naturally, without extra gallery queries.
+  const curatedOrder = mediaType ? order : [
+    sql`row_number() over (partition by ${assets.mediaType} order by ${sql.join(order, sql`, `)})`,
+    sql`case ${assets.mediaType} when 'VIDEO' then 1 when 'IMAGE' then 2 else 3 end`,
+  ]
   const [hero] = await db.select(cards).from(assets).where(readable).orderBy(...order).limit(1)
   const heroAsset = hero ?? null
   const frequency = countDistinct(assets.id)
   const [curatedAssets, frequent, recentActivity] = await Promise.all([
     db.select(cards).from(assets).where(and(readable, hero && ne(assets.id, hero.id),
-      mediaType && eq(assets.mediaType, mediaType))).orderBy(...order).limit(8),
+      mediaType && eq(assets.mediaType, mediaType))).orderBy(...curatedOrder).limit(8),
     db.select({ technique: techniques, frequency }).from(assets)
       .innerJoin(annotations, eq(annotations.assetId, assets.id))
       .innerJoin(techniques, eq(annotations.techniqueId, techniques.id))
@@ -106,7 +111,7 @@ export async function getDiscoverFeed(db: GlimDbOrTx, actor: ActorContext, media
         isNull(annotations.rejectedAt)))
       .groupBy(techniques.id).orderBy(desc(frequency), techniques.id).limit(12),
     db.select({ id: assets.id, code: assets.code, title: assets.title, mediaType: assets.mediaType,
-      updatedAt: assets.updatedAt }).from(assets).where(readable)
+      updatedAt: assets.updatedAt }).from(assets).where(and(readable, eq(assets.spaceType, 'TEAM_PUBLIC')))
       .orderBy(desc(assets.updatedAt), assets.id).limit(6),
   ])
   return { heroAsset, curatedAssets, recentActivity, coldStart: !heroAsset,

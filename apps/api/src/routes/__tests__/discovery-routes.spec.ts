@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import {
-  DomainEventSchema, TaxonomySnapshotDtoSchema, TechniqueDtoSchema, type McpActorContext, type WebActorContext,
+  DomainEventSchema, ProposedTechniquesResponseSchema, TaxonomySnapshotDtoSchema, TechniqueDtoSchema, type McpActorContext, type WebActorContext,
 } from '@glim/contracts'
 import { getDiscoverFeed, getSearchSuggestions, searchAssets } from '@glim/core/search'
-import { getTechniqueDetail, mergeTechnique } from '@glim/core/taxonomy'
+import { getTechniqueDetail, mergeTechnique, rejectTechnique } from '@glim/core/taxonomy'
 import {
   accounts, annotations, assets, auditLogs, createDb, domainEvents, domains, spaces, techniqueRelations,
-  techniques, users, type GlimTx,
+  techniques, users, type GlimDb, type GlimTx,
 } from '@glim/db'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -47,8 +47,9 @@ function fixture(run: (tx: GlimTx, app: ApiApp, login: (id: string) => Promise<s
       await tx.execute(sql`create temp table ${sql.identifier(table)}
         (like public.${sql.identifier(table)} including all) on commit drop`)
     }
-    await tx.insert(users).values(['member', 'curator', 'owner'].map(id => ({
-      id, email: id + '@example.org', name: id, role: id === 'curator' ? 'CURATOR' as const : 'MEMBER' as const,
+    await tx.insert(users).values(['member', 'curator', 'admin', 'owner'].map(id => ({
+      id, email: id + '@example.org', name: id, role: id === 'curator' ? 'CURATOR' as const :
+        id === 'admin' ? 'ADMIN' as const : 'MEMBER' as const,
     })))
     await tx.insert(domains).values({ id: camera, slug: 'camera_movement', nameZh: '运镜', nameEn: 'Camera' })
     await tx.insert(spaces).values({ id: project, name: 'Sealed', slug: 'sealed', type: 'PROJECT_SPACE',
@@ -152,6 +153,73 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
       expect((await getDiscoverFeed(tx, { ...mcp, grantRevoked: true })).coldStart).toBe(true)
     }))
 
+  it('balances the curated grid, fills sparse groups and excludes even the owner’s draft from team activity', () =>
+    fixture(async (tx, app, login) => {
+      const headers = { cookie: await login('owner') }
+      const types = ['UI_MOTION', 'IMAGE', 'VIDEO'] as const
+      await tx.insert(assets).values(types.flatMap((mediaType, i) =>
+        Array.from({ length: i === 2 ? 1 : 10 }, (_, n) => ({
+          ownerId: 'owner', mediaType, code: 'A-' + (100 + i * 10 + n), isFeatured: true, featuredRank: i * 10 + n,
+        }))))
+      await tx.update(assets).set({ updatedAt: new Date(Date.now() + 60_000) }).where(eq(assets.id, draft))
+      const feed = await (await app.request('/api/v1/discover', { headers })).json() as Awaited<ReturnType<typeof getDiscoverFeed>>
+      expect(feed.curatedAssets.map(row => row.mediaType)).toEqual([
+        'VIDEO', 'IMAGE', 'UI_MOTION', 'VIDEO', 'IMAGE', 'UI_MOTION', 'VIDEO', 'IMAGE',
+      ])
+      expect(feed.curatedAssets.some(row => row.id === feed.heroAsset?.id)).toBe(false)
+      expect(feed.recentActivity).toHaveLength(6)
+      expect(feed.recentActivity.map(row => row.id)).not.toContain(draft)
+      const sparse = await getDiscoverFeed(tx, mcp)
+      expect(sparse.curatedAssets.map(row => row.mediaType)).toEqual([
+        'VIDEO', 'IMAGE', 'UI_MOTION', 'VIDEO', 'IMAGE', 'UI_MOTION', 'IMAGE', 'UI_MOTION',
+      ])
+      const images = await getDiscoverFeed(tx, { ...web, userId: 'owner' }, 'IMAGE')
+      expect(images.curatedAssets.map(row => row.mediaType)).toEqual(Array(8).fill('IMAGE'))
+      expect(images.recentActivity.map(row => row.id)).not.toContain(draft)
+    }))
+
+  it.each(['curator', 'admin'] as const)('allows %s to list, approve, reject and merge proposals', role =>
+    fixture(async (tx, app, login) => {
+      const member = await login('member')
+      const reviewer = await login(role)
+      const root = '/api/v1/techniques/'
+      const list = (cookie: string) => app.request(root + 'proposals', { headers: { cookie } })
+      const propose = async (nameZh: string) => TechniqueDtoSchema.parse(await (await app.request(
+        root + 'propose', json({ domainId: camera, nameZh }, member))).json())
+      const first = await propose('慢推')
+      const second = await propose('拉远')
+      // PostgreSQL now() is constant inside this fixture's enclosing transaction.
+      await tx.update(techniques).set({ createdAt: new Date(0) }).where(eq(techniques.id, first.id))
+      const denied = await list(member)
+      expect(denied.status).toBe(403)
+      expect(await denied.json()).toMatchObject({ code: 'FORBIDDEN' })
+      for (const action of ['approve', 'reject', 'merge']) {
+        const body = action === 'merge' ? { targetId: push } : {}
+        const res = await app.request(root + first.id + '/' + action, json(body, member))
+        expect(res.status).toBe(403)
+        expect(await res.json()).toMatchObject({ code: 'FORBIDDEN' })
+      }
+      const queue = async () => ProposedTechniquesResponseSchema.parse(await (await list(reviewer)).json())
+      expect((await queue()).items.map(t => t.id)).toEqual([second.id, first.id])
+      const review = (id: string, action: string, body = {}) => app.request(root + id + '/' + action, json(body, reviewer))
+      expect(await (await review(first.id, 'approve')).json()).toMatchObject({ id: first.id, status: 'ACTIVE' })
+      expect((await review(first.id, 'reject')).status).toBe(409)
+      expect((await review(randomUUID(), 'reject')).status).toBe(404)
+      const actor = { ...web, userId: role, role: role === 'admin' ? 'ADMIN' as const : 'CURATOR' as const }
+      await expect(rejectTechnique(tx, actor, second.id, '')).rejects.toThrow()
+      expect((await queue()).items.map(t => t.id)).toEqual([second.id])
+      expect(await (await review(second.id, 'reject')).json()).toMatchObject({ id: second.id, status: 'DEPRECATED' })
+      expect((await review(second.id, 'reject')).status).toBe(409)
+      const third = await propose('慢速推镜')
+      expect(await (await review(third.id, 'merge', { targetId: first.id })).json()).toMatchObject({ id: first.id })
+      expect(await queue()).toEqual({ items: [] })
+      const audit = await tx.select().from(auditLogs).where(eq(auditLogs.resourceId, second.id))
+      expect(audit).toContainEqual(expect.objectContaining({
+        action: 'TECHNIQUE_PROPOSE', actorUserId: role, details: { operation: 'reject' },
+      }))
+      expect(await tx.select().from(domainEvents).where(eq(domainEvents.resourceId, second.id))).toHaveLength(2)
+    }))
+
   it('rejects members for approval and merge, rolls back on audit failure and merges both languages', () =>
     fixture(async (tx, app, login) => {
       const member = await login('member')
@@ -209,6 +277,27 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
 })
 
 describe('discovery boundaries without PostgreSQL', () => {
+  it('requires a current manager on every proposal operation before loading a technique', async () => {
+    const lock = vi.fn(() => [web])
+    const select = () => ({ from: () => ({ where: () => ({ for: lock }) }) })
+    const db = { select, transaction: (fn: (tx: unknown) => unknown) => fn(db) } as unknown as GlimDb
+    const app = createApp({ db, config, registerRoutes: registerTaxonomyRoutes })
+    const resolve = vi.spyOn(middleware, 'resolveWebActor')
+    try {
+      for (const role of ['MEMBER', 'CURATOR', 'ADMIN'] as const) {
+        resolve.mockResolvedValue({ ...web, role })
+        for (const action of ['proposals', push + '/approve', push + '/reject', push + '/merge']) {
+          const response = await app.request('/api/v1/techniques/' + action, action === 'proposals' ? {} :
+            json(action.endsWith('/merge') ? { targetId: zoom } : {}))
+          expect(response.status).toBe(403)
+          expect(await response.json()).toMatchObject({ code: 'FORBIDDEN' })
+        }
+      }
+      expect(lock).toHaveBeenCalledTimes(8)
+      expect(lock).toHaveBeenCalledWith('share')
+    } finally { resolve.mockRestore() }
+  })
+
   it('skips private SSE activity and checks identity again before delivery', async () => {
     const offline = createDb('postgresql://localhost/test')
     const resolve = vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue(web)
@@ -260,8 +349,9 @@ describe('discovery boundaries without PostgreSQL', () => {
         registerTaxonomyRoutes(app, deps)
       } })
       for (const route of ['events', 'search', 'discover', 'taxonomy', 'techniques/search', 'techniques/' + push,
-        'techniques/propose', 'techniques/merge', 'techniques/' + push + '/approve']) {
-        const method = /propose|merge|approve/.test(route) ? 'POST' : 'GET'
+        'techniques/proposals', 'techniques/propose', 'techniques/merge', 'techniques/' + push + '/approve',
+        'techniques/' + push + '/reject', 'techniques/' + push + '/merge']) {
+        const method = /propose|merge|approve|reject/.test(route) ? 'POST' : 'GET'
         const path = '/api/v1/' + route
         const response = await app.request(path, { method, headers: { origin: config.appOrigin } })
         expect(response.status, path).toBe(401)
@@ -286,6 +376,9 @@ describe('discovery boundaries without PostgreSQL', () => {
       await getDiscoverFeed(offline, mcp)
       const queries = statements.filter(query => query.includes('from "assets"'))
       expect(queries).toHaveLength(8)
+      expect(queries.find(q => q.includes('row_number() over'))).toContain('partition by "assets"."media_type"')
+      const recent = queries.find(q => q.includes('order by "assets"."updated_at" desc'))
+      expect(recent).toMatch(/and "assets"\."space_type" = \$\d+\) order by/)
       for (const query of queries) {
         expect(query).not.toContain(input)
         expect(query).toContain('"assets"."status" = \'ACTIVE\'')

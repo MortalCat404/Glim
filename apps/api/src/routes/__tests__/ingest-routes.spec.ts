@@ -70,6 +70,23 @@ it('returns structured validation errors for malformed input before starting a m
   } finally { auth.mockRestore() }
 })
 
+it('maps literal SSRF denials to HTTP 400 on create, edit and duplicate checks', async () => {
+  const app = createApp({ db: {} as GlimDb, config, registerRoutes })
+  const auth = vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue({
+    type: 'web', userId: 'tester', role: 'MEMBER', status: 'ACTIVE', projectSpaceIds: [],
+  })
+  try {
+    for (const [method, path] of [['POST', root], ['PATCH', one(randomUUID())], ['POST', root + '/check-duplicates']] as const) {
+      for (const sourceUrl of ['http://127.0.0.1/secret', 'http://localhost/x', 'file:///etc', 'https://u:p@example.org']) {
+        const response = await app.request(path, { method, body: JSON.stringify({ sourceUrl }),
+          headers: { origin: config.appOrigin, 'content-type': 'application/json' } })
+        expect(response.status).toBe(400)
+        expect(ApiErrorSchema.parse(await response.json()).code).toBe('SSRF_BLOCKED')
+      }
+    }
+  } finally { auth.mockRestore() }
+})
+
 describe.skipIf(!process.env.DATABASE_URL)('ingest with live PostgreSQL 17 and Better Auth', () => {
   const schema = 'ingest_' + randomUUID().replaceAll('-', '')
   let db: ReturnType<typeof createDb>
@@ -153,7 +170,7 @@ describe.skipIf(!process.env.DATABASE_URL)('ingest with live PostgreSQL 17 and B
 
   it('infers licenses with no description, indexes immediately and rejects credential URLs and unverified uploads', async () => {
     const link = await capture({ sourceUrl: 'https://example.org/test' })
-    expect(link).toMatchObject({ title: null, whySaved: null, licenseType: 'EXTERNAL_INSPIRATION' })
+    expect(link).toMatchObject({ processState: 'READY', title: null, whySaved: null, licenseType: 'EXTERNAL_INSPIRATION' })
     expect(await capture({ motionCode: 'move()' })).toMatchObject({ licenseType: 'INTERNAL_ORIGINAL', completeness: 10 })
     const scoped = { sourceUrl: 'https://example.org/secret', spaceType: 'PROJECT_SPACE', spaceId: project }
     expect(await capture(scoped)).toMatchObject({ licenseType: 'CONFIDENTIAL' })
@@ -162,11 +179,23 @@ describe.skipIf(!process.env.DATABASE_URL)('ingest with live PostgreSQL 17 and B
     await request(owner, root, 'POST', { uploadSessionId: randomUUID() }, 400)
     await request(owner, root, 'POST', { sourceUrl: 'https://u:p@example.org' }, 400)
     const updated = AssetDtoSchema.parse(await request(owner, one(link.id), 'PATCH', { title: '镜头', whySaved: 'Spring' }))
-    expect(updated.completeness).toBe(45)
+    expect(updated.completeness).toBe(55)
     const [match] = await db.select({ found: sql<boolean>`${assets.searchVector} @@ plainto_tsquery('simple', 'spring')` })
       .from(assets).where(eq(assets.id, link.id))
     expect(match?.found).toBe(true)
     await request(member, one(link.id), 'PATCH', { title: 'hidden' }, 404)
+  })
+
+  it('serializes concurrent bookmarks above the short seed range without creating versions', async () => {
+    await db.insert(assets).values(['A-1079', 'A-18446744073709551615'].map(code =>
+      ({ code, ownerId, mediaType: 'IMAGE' as const, spaceType: 'TEAM_PUBLIC' as const })))
+    const bookmarks = await Promise.all(['one', 'two'].map(path => capture({ sourceUrl: 'https://example.com/' + path })))
+    expect(bookmarks.map(asset => asset.code).sort()).toEqual(['A-1080', 'A-1081'])
+    for (const bookmark of bookmarks) {
+      expect(bookmark.processState).toBe('READY')
+      expect(bookmark.code).toMatch(/^A-[0-9]{4,7}$/)
+      expect(await db.select().from(assetVersions).where(eq(assetVersions.assetId, bookmark.id))).toHaveLength(0)
+    }
   })
 
   it('enriches only the owner’s completed upload and retains its verified asset identity', async () => {

@@ -4,6 +4,7 @@ import {
 } from '@glim/contracts'
 import {
   createAsset, findVisibleDuplicates, IngestError, listInbox, mergeContribution, publishDraft, updateAsset,
+  validateSourceUrlInput,
 } from '@glim/core/ingest'
 import type { Context, Handler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -58,12 +59,16 @@ export function ingestHandler(deps: ApiDeps, action: Action): Handler<ApiEnv> {
 export function registerAssetIngestRoutes(app: ApiApp, deps: ApiDeps): void {
   const { db } = deps
   const handle = (action: Action) => ingestHandler(deps, action)
+  const withSource = (action: Action) => handle((c, actor, input, requestId) => {
+    validateSourceUrlInput(input)
+    return action(c, actor, input, requestId)
+  })
   const id = (c: IngestContext) => z.uuid().parse(c.req.param('assetId'))
-  app.post('/api/v1/assets', handle(async (c, actor, input, requestId) =>
+  app.post('/api/v1/assets', withSource(async (c, actor, input, requestId) =>
     c.json(await createAsset(db, actor, capture.parse(input), requestId), 201)))
-  app.post('/api/v1/assets/check-duplicates', handle(async (c, actor, input) =>
+  app.post('/api/v1/assets/check-duplicates', withSource(async (c, actor, input) =>
     c.json({ duplicates: await findVisibleDuplicates(db, actor, criteria.parse(input)) })))
-  app.patch('/api/v1/assets/:assetId', handle(async (c, actor, input, requestId) =>
+  app.patch('/api/v1/assets/:assetId', withSource(async (c, actor, input, requestId) =>
     c.json(await updateAsset(db, actor, id(c), UpdateAssetRequestSchema.parse(input), requestId))))
   app.post('/api/v1/assets/:assetId/publish', handle(async (c, actor, _, requestId) =>
     c.json(await publishDraft(db, actor, id(c), requestId))))

@@ -4,7 +4,7 @@ import {
 } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
 import { getAssetDetailOrTombstone, recordCitation } from '@glim/core/collections'
-import { createAsset, IngestError, listInbox, suggestAnnotationsForInbox } from '@glim/core/ingest'
+import { createAsset, IngestError, listInbox, suggestAnnotationsForInbox, validateSourceUrlInput } from '@glim/core/ingest'
 import { policyService } from '@glim/core/policy'
 import { compileReferencePrompt, ReferenceServiceError } from '@glim/core/prompts'
 import { searchAssets } from '@glim/core/search'
@@ -139,11 +139,15 @@ export async function invokeTool(actor: McpActorContext, params: { name: string;
   if (!deps) return failure('NOT_FOUND')
   const { db, config, requestId } = deps
   const schemas = MCP_TOOL_SCHEMAS[name.data]
-  const parsed = schemas.input.safeParse(params.arguments ?? {})
-  if (!parsed.success) return reject('VALIDATION_ERROR', 'FAILED')
-  // Reunite the validated discriminant and its indexed schema for exhaustive dispatch.
-  const call = { name: name.data, input: parsed.data } as Call
   try {
+    const parsed = schemas.input.safeParse(params.arguments ?? {})
+    if (!parsed.success) {
+      // Preserve SSRF_BLOCKED for disallowed schemes rejected by the HTTP-only input contract.
+      if (name.data === 'submit_draft') validateSourceUrlInput(params.arguments)
+      return reject('VALIDATION_ERROR', 'FAILED')
+    }
+    // Reunite the validated discriminant and its indexed schema for exhaustive dispatch.
+    const call = { name: name.data, input: parsed.data } as Call
     return await db.transaction(async tx => {
       const result = await execute(tx, actor, call, config.appOrigin, requestId)
       const output = schemas.output.parse(result)

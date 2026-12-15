@@ -1,5 +1,6 @@
 import {
-  AiSettingsError, assertAssetAiEligible, getAiEngineSettings, getInstanceSettings, lockAiEngineEnabled, updateAiEngineSettings,
+  AiSettingsError, assertAssetAiEligible, getAiEngineSettings, getInstanceSettings, lockAiEngineEnabled,
+  testAiEngineConnection, updateAiEngineSettings,
 } from '@glim/ai'
 import {
   AgentGrantDtoSchema, AuditActionSchema, AuditLogDtoSchema, AuditOutcomeSchema, UserDtoSchema, UserRoleSchema,
@@ -7,7 +8,7 @@ import {
 import { auditService } from '@glim/core/audit'
 import { agentGrants, annotations, assets, auditLogs, domainEvents, users } from '@glim/db'
 import { enqueueAiTagJob } from '@glim/storage'
-import { and, desc, eq, inArray, isNull, notExists, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, notExists, or, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { fromDrizzle, type PgBoss } from 'pg-boss'
 import { z } from 'zod'
@@ -26,7 +27,7 @@ const roleInput = z.strictObject({ role: UserRoleSchema })
 // A JS Date loses the microseconds required for a stable PG keyset cursor.
 const cursorTime = sql<string>`to_char(${auditLogs.createdAt} at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
 
-function auditDto(row: typeof auditLogs.$inferSelect) {
+function auditDto(row: typeof auditLogs.$inferSelect & { actorName?: string | null; actorEmail?: string | null }) {
   return AuditLogDtoSchema.parse({
     ...row, createdAt: row.createdAt.toISOString(), tool: row.tool ?? undefined,
     resourceType: row.resourceType ?? undefined, resourceId: row.resourceId ?? undefined,
@@ -104,14 +105,18 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
     await admin(c)
     const { action, outcome, actorUserId, cursor, limit } = auditQuery.parse(c.req.query())
     const boundary = cursor === undefined ? null : cursorParts.parse(cursor.split('|'))
-    const rows = await db.select({ log: auditLogs, time: cursorTime }).from(auditLogs)
+    const rows = await db.select({
+      log: auditLogs, time: cursorTime, actorName: users.name, actorEmail: users.email,
+    }).from(auditLogs).leftJoin(users, eq(auditLogs.actorUserId, users.id))
       .where(and(action && eq(auditLogs.action, action), outcome && eq(auditLogs.outcome, outcome),
         actorUserId ? eq(auditLogs.actorUserId, actorUserId) : undefined,
         boundary ? sql`(${auditLogs.createdAt}, ${auditLogs.id}) < (${boundary[0]}::timestamptz, ${boundary[1]}::uuid)` : undefined))
       .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(limit + 1)
     const last = rows[limit - 1]
     const nextCursor = last && rows.length > limit ? `${last.time}|${last.log.id}` : null
-    return c.json({ items: rows.slice(0, limit).map(row => auditDto(row.log)), nextCursor })
+    const items = rows.slice(0, limit).map(({ log, actorName, actorEmail }) =>
+      auditDto({ ...log, actorName, actorEmail }))
+    return c.json({ items, nextCursor })
   })
 
   app.get('/api/v1/admin/ai', async c => {
@@ -131,6 +136,16 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
       }))
     } catch (error) {
       if (error instanceof AiSettingsError) throw new AuthError(error.code, error.code === 'INSUFFICIENT_ROLE' ? 403 : 400)
+      throw error
+    }
+  })
+
+  app.post('/api/v1/admin/ai/test', async c => {
+    await admin(c)
+    try {
+      return c.json(await testAiEngineConnection(db, await body(c), { masterKey: config.masterEncryptionKey ?? '' }))
+    } catch (error) {
+      if (error instanceof AiSettingsError) throw new AuthError(error.code, 400)
       throw error
     }
   })
@@ -185,7 +200,7 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
     const actor = await web(c)
     const limit = z.coerce.number().int().min(1).max(100).default(30).parse(c.req.query('limit'))
     const rows = await db.select().from(auditLogs).where(and(eq(auditLogs.actorUserId, actor.userId),
-      inArray(auditLogs.action, ['MCP_TOOL_CALL', 'GRANT_CREATE', 'GRANT_REVOKE', 'CITATION_RECORD'])))
+      or(eq(auditLogs.actorType, 'mcp'), inArray(auditLogs.action, ['GRANT_CREATE', 'GRANT_REVOKE']))))
       .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(limit)
     // Self-service activity must not reveal the internal reason for an invisible reference.
     return c.json({ items: rows.map(row => {

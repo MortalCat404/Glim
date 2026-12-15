@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import type { GlimDb } from '@glim/db'
+import { assets, auditLogs, domainEvents, users, type GlimDb, type GlimTx } from '@glim/db'
 import type { SQL } from 'drizzle-orm'
 import { PgDialect } from 'drizzle-orm/pg-core'
 import { describe, expect, it } from 'vitest'
 import { snapRange, snapToShot } from '../../../../../apps/web/src/features/inbox/snapping.js'
-import { computeCompleteness, extractBasicSearchTokens, findVisibleDuplicates, inferDefaultLicense, normalizeSourceUrl } from '../index.js'
+import {
+  computeCompleteness, createAsset, extractBasicSearchTokens, findVisibleDuplicates, inferDefaultLicense,
+  nextAssetCode, normalizeSourceUrl, updateAsset,
+} from '../index.js'
 
 describe('capture metadata', () => {
   it('scores once per signal, ignoring blanks, suggestions and rejections', () => {
@@ -35,8 +38,9 @@ describe('capture metadata', () => {
     expect(normalizeSourceUrl('HTTPS://EXAMPLE.org:443/A/?UTM_source=a&x=2&fbclid=k&gclid=z&b=3#top'))
       .toBe('https://example.org/A?b=3&x=2')
     expect(normalizeSourceUrl('https://example.org/')).toBe('https://example.org')
-    for (const url of ['https://alice:password@example.org', 'file:///foo', 'javascript:foo', 'bad']) {
-      expect(() => normalizeSourceUrl(url)).toThrow('VALIDATION_ERROR')
+    expect(() => normalizeSourceUrl('bad')).toThrow('VALIDATION_ERROR')
+    for (const url of ['https://cdn.example.org/x', 'http://1.1.1.1:8080/a', 'https://[2606:4700:4700::1111]/x']) {
+      expect(normalizeSourceUrl(url)).toBe(url)
     }
   })
 
@@ -69,4 +73,59 @@ it('binds permission scope, excluded asset and native bit(64) comparison in the 
   const db = { select: () => query } as unknown as GlimDb
   expect(await findVisibleDuplicates(db, actor, { phash, excludeAssetId }))
     .toEqual([{ code: 'A-1', assetId: 'visible', matchType: 'PHASH', hammingDistance: 4 }])
+})
+
+describe('bookmark ingest', () => {
+  const actor = { type: 'web' as const, userId: 'owner', projectSpaceIds: [],
+    status: 'ACTIVE' as const, role: 'MEMBER' as const }
+
+  it.each(['file:///tmp/a', 'javascript:foo', 'ftp://example.org/', 'https://u:p@example.org',
+    ...['localhost', 'localhost.', 'a.localhost.', 'intranet', 'intranet.', '2130706433', '0x7f000001',
+      '0177.0.0.1', '127.1', '0x08080808', '134744072', '010.010.010.010', '0.0.0.0', '127.12.3.4',
+      '10.0.0.3', '172.31.0.1', '192.168.1.2', '169.254.169.254', '168.63.129.16', '100.100.100.200', '224.1.1.1',
+      '[::1]', '[::]', '[fc00::1]', '[fd12::1]', '[fe80::1]', '[ff02::1]', '[::ffff:8.8.8.8]', '[::ffff:7f00:1]', '[::ffff:0:127.0.0.1]']
+      .map(host => 'http://' + host + '/secret'),
+  ])('rejects %s before touching storage or the DB', async sourceUrl => {
+    const db = {} as GlimDb
+    const blocked = { code: 'SSRF_BLOCKED', status: 400 }
+    await expect(createAsset(db, actor, { sourceUrl }, 'request')).rejects.toMatchObject(blocked)
+    await expect(updateAsset(db, actor, randomUUID(), { sourceUrl }, 'request')).rejects.toMatchObject(blocked)
+    await expect(findVisibleDuplicates(db, actor, { sourceUrl })).rejects.toMatchObject(blocked)
+  })
+
+  it('allocates after taking the transaction lock and ignores legacy code lengths', async () => {
+    const statements: string[] = []
+    let maximum: number | null = null
+    const tx = { execute: async (query: SQL) => {
+      statements.push(new PgDialect().sqlToQuery(query).sql)
+      return { rows: [{ maximum }] }
+    } } as unknown as GlimTx
+    expect(await nextAssetCode(tx)).toBe('A-1001')
+    expect(statements[0]).toContain("pg_advisory_xact_lock(hashtext('glim.asset_code'))")
+    expect(statements[1]).toContain("where code ~ '^A-[0-9]{1,9}$'")
+    maximum = 1079
+    expect(await nextAssetCode(tx)).toBe('A-1080')
+    expect(await nextAssetCode({} as GlimTx)).toMatch(/^A-[1-9][0-9]{5}$/)
+  })
+
+  it('creates an immediately ready public URL reference and no media version', async () => {
+    const writes: unknown[] = []
+    const db = {
+      transaction: (fn: (tx: unknown) => unknown) => fn(db),
+      select: () => ({ from: (table: unknown) => ({ where: () => ({
+        for: () => table === users ? [actor] : [], orderBy: () => [],
+      }) }) }),
+      insert: (table: unknown) => ({ values: (row: object) => {
+        writes.push(table)
+        const base = table === assets ? { status: 'ACTIVE', currentVersion: 1, processError: null, width: null,
+          height: null, durationMs: null, sha256: null, phash: null, thumbHash: null, dominantColors: [],
+          isFeatured: false, citationCount: 0, updatedAt: new Date() } : { id: randomUUID() }
+        return { returning: () => [{ ...base, ...row, createdAt: new Date() }] }
+      } }),
+    } as unknown as GlimDb
+    const { asset } = await createAsset(db, actor, { sourceUrl: 'https://example.com/x' }, 'request')
+    expect(asset).toMatchObject({ processState: 'READY', sourceDomain: 'example.com', completeness: 10 })
+    expect(asset.code).toMatch(/^A-[0-9]{4,7}$/)
+    expect(writes).toEqual([assets, domainEvents, auditLogs])
+  })
 })

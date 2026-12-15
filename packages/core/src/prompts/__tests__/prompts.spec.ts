@@ -101,10 +101,24 @@ describe('shared specification', () => {
       motionParams: { extra: { token: 'sensitive', href: 'https://example.org/a?sig=hidden' } } },
     annotationsWithTechniques: [], appOrigin })
     expect(md).not.toMatch(/Guardrail|sensitive|hidden/)
+    expect(md).toContain('| License | INTERNAL_ORIGINAL |')
   })
 })
 
 describe('five-part reference prompts', () => {
+  it.each([
+    ['INTERNAL_ORIGINAL', '内部原创'], ['COMMERCIAL', '可商用素材'],
+    ['EXTERNAL_INSPIRATION', '外部参考·仅灵感'], ['CONFIDENTIAL', '保密'],
+  ] as const)('localizes %s only in Chinese prompts', (licenseType, label) => {
+    const input = { target: 'GENERAL_CHAT' as const, items: [{ assetId: asset.id }], purpose: 'Review' }
+    const refs = [{ ...asset, licenseType }]
+    const result = assemblePrompt(input, refs, [], appOrigin)
+    expect(result.prompt).toContain(label)
+    expect(result.prompt).not.toContain(licenseType)
+    expect(assemblePrompt({ ...input, locale: 'zh-CN' }, refs, [], appOrigin).skeleton.source).toContain(label)
+    expect(assemblePrompt({ ...input, locale: 'en' }, refs, [], appOrigin).skeleton.source).toContain(licenseType)
+  })
+
   it.each(PromptTargetSchema.options)('renders %s with annotated dimensions and mandatory restrictions', target => {
     const result = assemblePrompt({ target, locale: 'en', purpose: 'Prototype', taskDescription: 'A dashboard',
       items: [{ assetId: asset.id, doNotBorrow: ['logo'] }] }, [asset], [row], appOrigin)

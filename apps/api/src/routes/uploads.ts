@@ -5,7 +5,10 @@ import {
   AssetDtoSchema, CompleteUploadRequestSchema, CompleteUploadResponseSchema,
   InitUploadRequestSchema, InitUploadResponseSchema, UPLOAD_LIMITS_BYTES, type MediaType,
 } from '@glim/contracts'
-import { computeCompleteness, extractBasicSearchTokens, inferDefaultLicense, normalizeSourceUrl } from '@glim/core/ingest'
+import {
+  computeCompleteness, extractBasicSearchTokens, inferDefaultLicense, IngestError, nextAssetCode, normalizeSourceUrl,
+  validateSourceUrlInput,
+} from '@glim/core/ingest'
 import { buildReadableAssetsWhere, policyService } from '@glim/core/policy'
 import { publicSource } from '@glim/core/prompts'
 import { assets, assetVersions, spaces, uploadSessions, type GlimDb } from '@glim/db'
@@ -30,11 +33,6 @@ const smallBody = bodyLimit({ maxSize: 64 * 1024, onError: () => { throw tooLarg
 
 const completeBody = CompleteUploadRequestSchema.partial({ sessionId: true })
   .refine(p => (p.spaceType === 'PROJECT_SPACE') === Boolean(p.spaceId))
-  .refine(p => {
-    if (!p.sourceUrl) return true
-    const url = URL.parse(p.sourceUrl)
-    return url && !url.username && !url.password
-  })
 
 async function body(c: Context) {
   const text = await c.req.text()
@@ -177,7 +175,12 @@ export function registerUploads(app: ApiApp, deps: ApiDeps, { storage, boss }: M
     const actor = await resolveWebActor(c, deps)
     const id = c.req.param('sessionId')
     const row = await sessionFor(db, storage, id, actor.userId)
-    const meta = completeBody.parse(await body(c))
+    const input = await body(c)
+    try { validateSourceUrlInput(input) } catch (error) {
+      if (error instanceof IngestError) throw new AuthError(error.code, error.status)
+      throw error
+    }
+    const meta = completeBody.parse(input)
     if ((meta.sessionId && meta.sessionId !== id) || (storage.driver === 'local' && row.status !== 'UPLOADED')) {
       throw invalid()
     }
@@ -218,7 +221,7 @@ export function registerUploads(app: ApiApp, deps: ApiDeps, { storage, boss }: M
         const searchTokens = extractBasicSearchTokens({ title: meta.title ?? null, whySaved: meta.whySaved ?? null, sourceDomain })
         const completeness = computeCompleteness({ title: meta.title ?? null, whySaved: meta.whySaved ?? null, processState: 'PENDING' }, [])
         const [asset] = await tx.insert(assets).values({
-          id: assetId, code: `A-${randomBytes(8).readBigUInt64BE()}`, ownerId: owner.id,
+          id: assetId, code: await nextAssetCode(tx), ownerId: owner.id,
           mediaType: row.mediaType, motionKind: row.mediaType === 'UI_MOTION' ? 'RECORDING' : null,
           title: meta.title ?? null, whySaved: meta.whySaved ?? null, sourceUrl,
           sourceDomain, searchTokens, searchVector: sql`to_tsvector('simple', ${searchTokens})`, completeness,

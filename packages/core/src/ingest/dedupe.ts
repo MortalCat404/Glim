@@ -2,6 +2,7 @@ import { AssetDtoSchema, type ActorContext, type DuplicateMatchDto, type ErrorCo
 import { assets, type GlimDbOrTx } from '@glim/db'
 import { and, asc, eq, ne, or, sql } from 'drizzle-orm'
 import { buildReadableAssetsWhere } from '../policy/index.js'
+import { isPublicHttpUrl } from './ssrf.js'
 
 export class IngestError extends Error {
   constructor(readonly code: ErrorCode, readonly status: 400 | 403 | 404 | 409 = 400) {
@@ -9,11 +10,22 @@ export class IngestError extends Error {
   }
 }
 
-export function normalizeSourceUrl(rawUrl: string): string {
+function parseSourceUrl(rawUrl: string) {
   const url = URL.parse(rawUrl)
-  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-    throw new IngestError('VALIDATION_ERROR')
+  if (!url) throw new IngestError('VALIDATION_ERROR')
+  if (!isPublicHttpUrl(url, rawUrl)) throw new IngestError('SSRF_BLOCKED', 400)
+  return url
+}
+
+// Run before the HTTP-only Zod schema so prohibited schemes get the same error as blocked hosts.
+export function validateSourceUrlInput(input: unknown): void {
+  if (input && typeof input === 'object' && 'sourceUrl' in input && typeof input.sourceUrl === 'string') {
+    parseSourceUrl(input.sourceUrl)
   }
+}
+
+export function normalizeSourceUrl(rawUrl: string): string {
+  const url = parseSourceUrl(rawUrl)
   for (const key of [...url.searchParams.keys()]) {
     if (/^(utm_.*|fbclid|gclid)$/i.test(key)) url.searchParams.delete(key)
   }

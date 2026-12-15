@@ -33,6 +33,20 @@ export const UpdateAiEngineSettingsRequestSchema = aiEngine.partial().extend({
   apiKey: z.string().min(1).nullish(),
 }).refine(value => Object.keys(value).length > 0, 'Provide a settings change')
 
+export const TestAiEngineConnectionRequestSchema = z.strictObject({
+  mode: AiEngineModeSchema.exclude(['DISABLED']),
+  endpoint,
+  model: text,
+  apiKey: z.string().regex(/^[\x21-\x7e]+$/).optional(),
+})
+
+export const TestAiEngineConnectionResponseSchema = z.strictObject({
+  ok: z.boolean(),
+  status: z.int().min(100).max(599).optional(),
+  latencyMs: z.int().nonnegative(),
+  errorCode: z.enum(['AI_PROVIDER_ERROR', 'TIMEOUT']).optional(),
+})
+
 export const InstanceSettingsDtoSchema = z.strictObject({
   appName: text,
   defaultLocale: LocaleSchema,
@@ -47,4 +61,6 @@ export type SystemSettingKey = z.infer<typeof SystemSettingKeySchema>
 export type WebhookProvider = z.infer<typeof WebhookProviderSchema>
 export type AiEngineSettingsDto = z.infer<typeof AiEngineSettingsDtoSchema>
 export type UpdateAiEngineSettingsRequest = z.infer<typeof UpdateAiEngineSettingsRequestSchema>
+export type TestAiEngineConnectionRequest = z.infer<typeof TestAiEngineConnectionRequestSchema>
+export type TestAiEngineConnectionResponse = z.infer<typeof TestAiEngineConnectionResponseSchema>
 export type InstanceSettingsDto = z.infer<typeof InstanceSettingsDtoSchema>

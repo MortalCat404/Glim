@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import {
-  DomainDtoSchema, DomainSlugSchema, MergeTechniqueRequestSchema, ProposeTechniqueRequestSchema,
-  TechniqueDtoSchema, TechniqueRelationDtoSchema, type ActorContext, type DomainDto, type DomainSlug,
+  DomainDtoSchema, DomainSlugSchema, MergeTechniqueRequestSchema, ProposedTechniquesResponseSchema,
+  ProposeTechniqueRequestSchema, TechniqueDtoSchema, TechniqueRelationDtoSchema, type ActorContext, type DomainDto, type DomainSlug,
   type Locale, type MotionParams, type MergeTechniqueRequest, type ProposeTechniqueRequest, type TaxonomySnapshotDto,
   type TechniqueDto,
 } from '@glim/contracts'
@@ -198,8 +199,8 @@ async function requireWriter(tx: GlimTx, actor: ActorContext, manage: boolean) {
 }
 
 async function recordChange(tx: GlimTx, actor: ActorContext, requestId: string, resourceId: string,
-  operation: 'propose' | 'approve' | 'merge', targetId?: string) {
-  // The frozen action enum groups proposal and approval; retain the transition explicitly.
+  operation: 'propose' | 'approve' | 'reject' | 'merge', targetId?: string) {
+  // The frozen action enum groups proposals and review decisions; retain the transition explicitly.
   await auditService.record(tx, {
     actorType: 'web', actorUserId: actor.userId, requestId, outcome: 'SUCCESS',
     action: operation === 'merge' ? 'TECHNIQUE_MERGE' : 'TECHNIQUE_PROPOSE',
@@ -239,6 +240,31 @@ export async function proposeTechnique(db: GlimDbOrTx, actor: ActorContext, inpu
     }).returning()
     if (!row) throw new TaxonomyError('CONFLICT', 409)
     await recordChange(tx, actor, requestId, row.id, 'propose')
+    return publicTechnique(row)
+  })
+}
+
+export async function listProposedTechniques(db: GlimDbOrTx, actor: ActorContext) {
+  return db.transaction(async tx => {
+    await requireWriter(tx, actor, true)
+    const rows = await tx.select().from(techniques).where(eq(techniques.status, 'PROPOSED'))
+      .orderBy(desc(techniques.createdAt), desc(techniques.id))
+    return ProposedTechniquesResponseSchema.parse({ items: rows.map(publicTechnique) })
+  })
+}
+
+export async function rejectTechnique(db: GlimDbOrTx, actor: ActorContext, techniqueId: string,
+  requestId: string = randomUUID()) {
+  return db.transaction(async tx => {
+    await requireWriter(tx, actor, true)
+    const [proposal] = await tx.select({ status: techniques.status }).from(techniques)
+      .where(eq(techniques.id, techniqueId)).for('update')
+    if (!proposal) throw new TaxonomyError('NOT_FOUND', 404)
+    if (proposal.status !== 'PROPOSED') throw new TaxonomyError('CONFLICT', 409)
+    const [row] = await tx.update(techniques).set({ status: 'DEPRECATED', updatedAt: new Date() })
+      .where(eq(techniques.id, techniqueId)).returning()
+    if (!row) throw new TaxonomyError('CONFLICT', 409)
+    await recordChange(tx, actor, requestId, row.id, 'reject')
     return publicTechnique(row)
   })
 }

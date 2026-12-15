@@ -1,11 +1,11 @@
-import { lookup } from 'node:dns/promises'
-import { BlockList, isIP } from 'node:net'
 import {
-  AiEngineSettingsDtoSchema, InstanceSettingsDtoSchema, UpdateAiEngineSettingsRequestSchema,
+  AiEngineSettingsDtoSchema, InstanceSettingsDtoSchema, TestAiEngineConnectionRequestSchema,
+  TestAiEngineConnectionResponseSchema, UpdateAiEngineSettingsRequestSchema, type TestAiEngineConnectionResponse,
   type AiEngineSettingsDto, type InstanceSettingsDto, type StorageDriver, type SystemSettingKey,
   type WebActorContext,
 } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
+import { ExternalUrlBlockedError, fetchExternalUrl, isPublicHttpUrl, validateExternalUrl } from '@glim/core/ingest'
 import { policyService } from '@glim/core/policy'
 import { domainEvents, systemSettings, users, type GlimDbOrTx } from '@glim/db'
 import { eq, inArray, sql } from 'drizzle-orm'
@@ -21,28 +21,7 @@ export class AiSettingsError extends Error {
   constructor(readonly code: 'INSUFFICIENT_ROLE' | 'SSRF_BLOCKED' | 'VALIDATION_ERROR') { super(code) }
 }
 
-// Node also matches IPv4 against IPv4-mapped IPv6 subnets in a mixed BlockList.
-const blockedV4 = new BlockList()
-const blockedV6 = new BlockList()
-for (const cidr of [
-  '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
-  '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.88.99.0/24', '192.168.0.0/16',
-  '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/3',
-  '::/128', '::1/128', '::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48',
-  '100::/64', '2001::/23', '2001:db8::/32', '2002::/16', 'fc00::/7',
-  'fe80::/10', 'fec0::/10', 'ff00::/8',
-]) {
-  const [ip, prefix] = cidr.split('/')
-  if (ip!.includes(':')) blockedV6.addSubnet(ip!, Number(prefix), 'ipv6')
-  else blockedV4.addSubnet(ip!, Number(prefix), 'ipv4')
-}
-
-export function isPrivateOrReservedIp(address: string): boolean {
-  const family = isIP(address)
-  if (family === 4) return blockedV4.check(address, 'ipv4')
-  if (family === 6) return address.includes('%') || blockedV6.check(address, 'ipv6')
-  return true
-}
+export { isPrivateOrReservedIp } from '@glim/core/ingest'
 
 function canonicalEndpoint(endpoint: string | null) {
   if (endpoint === null) return null
@@ -57,14 +36,12 @@ function canonicalEndpoint(endpoint: string | null) {
 // endpoint into a cloud target. The worker independently pins DNS at egress.
 async function validateEndpoint(mode: AiEngineSettingsDto['mode'], endpoint: string | null) {
   if (mode !== 'CLOUD_API' || !endpoint) return
-  const url = new URL(endpoint)
-  if (url.protocol !== 'https:') throw new AiSettingsError('SSRF_BLOCKED')
-  const host = url.hostname.replace(/^\[|\]$|\.$/g, '')
-  if (/(^|\.)(localhost|internal|local|home\.arpa)$/i.test(host)) throw new AiSettingsError('SSRF_BLOCKED')
-  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true }).catch(() => [])
-  if (!addresses.length || addresses.some(({ address }) => isPrivateOrReservedIp(address))) {
-    throw new AiSettingsError('SSRF_BLOCKED')
-  }
+  requireCloudHttps(mode, endpoint)
+  await validateExternalUrl(endpoint).catch(() => { throw new AiSettingsError('SSRF_BLOCKED') })
+}
+
+function requireCloudHttps(mode: AiEngineSettingsDto['mode'], endpoint: string) {
+  if (mode === 'CLOUD_API' && new URL(endpoint).protocol !== 'https:') throw new AiSettingsError('SSRF_BLOCKED')
 }
 
 async function readSettings(db: GlimDbOrTx) {
@@ -98,6 +75,41 @@ export async function getAiRuntimeConfig(db: GlimDbOrTx, masterKey: string) {
     apiKey = decryptApiKey(secret, masterKey, dto.endpoint)
   }
   return { ...dto, apiKey }
+}
+
+// Read-only connectivity check. Never send media, persist input or return provider data.
+export async function testAiEngineConnection(db: GlimDbOrTx, rawInput: unknown,
+  config: { masterKey: string }): Promise<TestAiEngineConnectionResponse> {
+  const parsed = TestAiEngineConnectionRequestSchema.safeParse(rawInput)
+  if (!parsed.success) throw new AiSettingsError('VALIDATION_ERROR')
+  const input = parsed.data
+  const endpoint = canonicalEndpoint(input.endpoint)!
+  requireCloudHttps(input.mode, endpoint)
+  // Manual probes must never become an internal network scanner, even in SELF_HOSTED mode.
+  if (!isPublicHttpUrl(new URL(input.endpoint), input.endpoint)) throw new AiSettingsError('SSRF_BLOCKED')
+  let bearer = input.apiKey
+  if (bearer === undefined) {
+    const { dto, secret } = await readSettings(db)
+    if (dto.hasApiKey && secret && dto.endpoint === endpoint) {
+      try { bearer = decryptApiKey(secret, config.masterKey, endpoint) }
+      catch { throw new AiSettingsError('VALIDATION_ERROR') }
+    }
+  }
+  const start = performance.now()
+  const latencyMs = () => Math.round(performance.now() - start)
+  try {
+    const status = await fetchExternalUrl(endpoint + '/models', {
+      statusOnly: true, timeoutMs: 5_000, ...(bearer && { bearer }),
+    })
+    const ok = status >= 200 && status < 300
+    return TestAiEngineConnectionResponseSchema.parse({
+      ok, status, latencyMs: latencyMs(), ...(!ok && { errorCode: 'AI_PROVIDER_ERROR' }),
+    })
+  } catch (error) {
+    if (error instanceof ExternalUrlBlockedError) throw new AiSettingsError('SSRF_BLOCKED')
+    const timeout = error instanceof DOMException && error.name === 'TimeoutError'
+    return { ok: false, latencyMs: latencyMs(), errorCode: timeout ? 'TIMEOUT' : 'AI_PROVIDER_ERROR' }
+  }
 }
 
 export async function updateAiEngineSettings(db: GlimDbOrTx, actor: WebActorContext, rawInput: unknown,

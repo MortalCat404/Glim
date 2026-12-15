@@ -1,4 +1,4 @@
 export {
-  approveTechnique, getTaxonomySnapshot, getTechniqueDetail, mergeTechnique, proposeTechnique,
-  searchTechniques, TaxonomyError, type TechniqueSearchParams,
+  approveTechnique, getTaxonomySnapshot, getTechniqueDetail, listProposedTechniques, mergeTechnique, proposeTechnique,
+  rejectTechnique, searchTechniques, TaxonomyError, type TechniqueSearchParams,
 } from './taxonomy-service.js'

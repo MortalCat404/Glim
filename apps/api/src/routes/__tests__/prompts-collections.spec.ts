@@ -219,10 +219,18 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     expect(await forbidden.json()).toMatchObject({ code: 'CONFIDENTIAL_BLOCKED' })
     for (const id of [draft, old, project, randomUUID()]) expect((await compile(slow, id)).status).toBe(404)
     const result = CompilePromptResponseSchema.parse(await (await compile(slow, fast)).json())
+    expect(result.skeleton.source).toContain('EXTERNAL_INSPIRATION')
     expect(result.skeleton.borrow).toContain('editing')
     expect(result.skeleton.doNotBorrow).toContain('Inspiration only')
     expect(result.warnings.map(w => w.code)).toEqual(['RHYTHM_CONFLICT', 'INSPIRATION_GUARDRAIL'])
-    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'PROMPT_COMPILE'))).toHaveLength(1)
+    const zh = await api('prompts/compile', member, {
+      items: [{ assetId: slow }, { assetId: fast }], target: 'VIDEO_GEN', purpose: '参考',
+    })
+    const { prompt } = CompilePromptResponseSchema.parse(await zh.json())
+    expect(prompt).toContain('外部参考·仅灵感')
+    expect(prompt).toContain('内部原创')
+    expect(prompt).not.toMatch(/EXTERNAL_INSPIRATION|INTERNAL_ORIGINAL/)
+    expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'PROMPT_COMPILE'))).toHaveLength(2)
   })
 
   it('returns only ordered matches and a count for excluded picks', async () => {

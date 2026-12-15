@@ -62,6 +62,9 @@ const guidance: Record<PromptTarget, [string, string]> = {
     'Draft a visual brief organized by objective, techniques and open questions for discussion.'],
   COLLEAGUE: ['用三句话对齐方向、取舍和下一步。', 'Align the team in three sentences on direction, trade-offs and next steps.'],
 }
+const zhLicenses: Record<AssetDto['licenseType'], string> = {
+  INTERNAL_ORIGINAL: '内部原创', COMMERCIAL: '可商用素材', EXTERNAL_INSPIRATION: '外部参考·仅灵感', CONFIDENTIAL: '保密',
+}
 const zhDomains: Record<DomainSlug, string> = {
   camera_movement: '运镜', lighting: '光线', composition: '构图', color: '色彩', motion: '动效',
   editing: '剪辑', typography: '排版',
@@ -88,7 +91,8 @@ export function assemblePrompt(input: CompilePromptRequest, references: Referenc
     const dimensions = [...new Set(item.borrow ?? relevant.map(row => row.domainSlug))]
     const selected = relevant.filter(row => dimensions.includes(row.domainSlug))
     const label = '#' + asset.code
-    sources.push([label, asset.title, asset.licenseType, code && specUrl(appOrigin, asset.id)].filter(Boolean).join(' · '))
+    const license = english ? asset.licenseType : zhLicenses[asset.licenseType]
+    sources.push([label, asset.title, license, code && specUrl(appOrigin, asset.id)].filter(Boolean).join(' · '))
     const details = dimensions.map(slug => english ? slug.replaceAll('_', ' ') : zhDomains[slug])
     for (const { annotation: a, technique: t } of selected) {
       const en = english || target === 'VIDEO_GEN'
