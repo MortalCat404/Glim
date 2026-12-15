@@ -1,6 +1,6 @@
 import { Dialog as BaseDialog } from '@base-ui/react/dialog'
 import { X } from 'lucide-react'
-import { useId, useLayoutEffect, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useLocale } from '../../i18n/locale.js'
 import { playbackCoordinator } from '../../lib/playback/coordinator.js'
 import { Button } from './Button.js'
@@ -16,6 +16,7 @@ interface DialogProps {
 
 export function Dialog({ title, open, onClose, children, drawer = false, initialFocus }: DialogProps) {
   const { t } = useLocale()
+  const panel = useRef<HTMLDivElement>(null)
   const owner = useId()
   useLayoutEffect(() => {
     if (!open) return
@@ -27,7 +28,7 @@ export function Dialog({ title, open, onClose, children, drawer = false, initial
     <BaseDialog.Root open={open} onOpenChange={next => { if (!next) onClose() }}>
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="dialog-backdrop" />
-        <BaseDialog.Popup className={drawer ? 'drawer' : 'dialog'} initialFocus={initialFocus}>
+        <BaseDialog.Popup className={drawer ? 'drawer' : 'dialog'} ref={panel} tabIndex={-1} initialFocus={initialFocus ?? panel}>
           <div className={drawer ? 'sr-only' : 'dialog-header'}>
             <BaseDialog.Title>{title}</BaseDialog.Title>
             {!drawer && <BaseDialog.Close render={<Button size="icon" variant="ghost" aria-label={t('close')} />}>

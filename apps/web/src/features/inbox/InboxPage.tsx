@@ -1,8 +1,11 @@
 import type { AnnotationDto, AssetDto, Locale, TechniqueDto, UpdateAssetRequest } from '@glim/contracts'
 import { ArrowRight, ChevronLeft, ChevronRight, Inbox, RefreshCw, RotateCw, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { PageHeader, PageShell } from '../../components/ui/PageShell.js'
 import { Button } from '../../components/ui/Button.js'
 import { MotionSandbox } from '../../components/sandbox/index.js'
+import { Input } from '../../components/ui/Input.js'
+import { Textarea } from '../../components/ui/Textarea.js'
 import { useLocale } from '../../i18n/locale.js'
 import { formatFacetTag, parseFacetTags } from '../search/copy.js'
 import { validLink } from '../capture/shortcuts.js'
@@ -71,6 +74,13 @@ export function changes(asset: AssetDto, draft: Edits, locale: Locale): UpdateAs
 export function withAnnotations(item: InboxItem, notes: AnnotationDto[]): InboxItem {
   const credit = (list: AnnotationDto[]) => list.some(n => n.state === 'CONFIRMED') ? 30 : 0
   return { ...item, annotations: notes, completeness: item.completeness - credit(item.annotations) + credit(notes) }
+}
+
+export function InboxSaveButton({ hasNext, busy, onClick }: { hasNext: boolean; busy: boolean; onClick: () => void }) {
+  const t = useInboxCopy()
+  return <Button variant="primary" disabled={busy} onClick={onClick}>
+    {hasNext ? <>{t.save}<ArrowRight /></> : t.saveChanges}
+  </Button>
 }
 
 export function InboxPage() {
@@ -161,30 +171,31 @@ export function InboxPage() {
     return () => window.removeEventListener('keydown', handle)
   })
 
-  const header = <header className="inbox-toolbar">
-    <h1>{t.inbox}</h1>
+  const hasNext = index + 1 < items.length || !!cursor
+  const showQueue = items.length > 1 || !!cursor
+  const header = <PageHeader title={t.inbox} actions={<>
     <label className="inbox-check"><input type="checkbox" checked={team} disabled={busy}
       onChange={e => setTeam(e.target.checked)} />{t.include}</label>
     <Button size="icon" aria-label={t.refresh} disabled={loading || busy} onClick={() => setReload(n => n + 1)}>
       <RefreshCw />
     </Button>
-    {item && <nav>
+    {item && showQueue && <nav className="inbox-nav">
       <Button size="sm" disabled={busy || !index} onClick={() => move(-1)} aria-label={t.prev} aria-keyshortcuts="K">
         <ChevronLeft /><kbd>K</kbd>
       </Button>
       <span>{index + 1} / {items.length}{cursor && '+'}</span>
-      <Button size="sm" disabled={busy || (!cursor && index === items.length - 1)}
+      <Button size="sm" disabled={busy || !hasNext}
         onClick={() => move(1)} aria-label={t.next} aria-keyshortcuts="J"><kbd>J</kbd><ChevronRight /></Button>
     </nav>}
-  </header>
+  </>} />
 
-  if (!item) return <div className="inbox-page">{header}
+  if (!item) return <PageShell className="inbox-page">{header}
     <div className="inbox-empty"><Inbox />
       {feedback === 'error' ? <><p role="alert">{t.error}</p>
         <Button onClick={() => setReload(n => n + 1)}>{t.retry}</Button></> :
         <p role="status">{loading ? t.loading : t.empty}</p>}
     </div>
-  </div>
+  </PageShell>
 
   const draft = edits[item.id] ?? fields(item, locale)
   function edit(patch: Partial<Edits>) {
@@ -220,15 +231,15 @@ export function InboxPage() {
     }
   }
 
-  return <div className="inbox-page" aria-busy={busy}>
+  return <PageShell className="inbox-page" aria-busy={busy}>
     {header}
-    <nav className="inbox-queue" aria-label={t.queue}>
+    {showQueue && <nav className="inbox-queue" aria-label={t.queue}>
       {items.map((entry, position) => <button key={entry.id} type="button"
         ref={entry.id === item.id ? currentDraft : undefined} aria-current={entry.id === item.id} disabled={busy} onClick={() => move(position - index)}>
         <code>{entry.code}</code> {entry.title || entry.sourceDomain || entry.whySaved}
       </button>)}
       {cursor && <Button disabled={busy} onClick={() => void run(nextPage)}>{t.loadMore}</Button>}
-    </nav>
+    </nav>}
     <div className="inbox-editor">
       <InboxPreview key={item.id} asset={item} video={video} busy={busy} retry={() => void run(async () => {
         await inboxApi.retry(item.id)
@@ -244,19 +255,19 @@ export function InboxPage() {
           <div className="inbox-progress" role="progressbar" aria-label={t.complete} aria-valuenow={item.completeness}
             aria-valuemin={0} aria-valuemax={100}><span style={{ transform: `scaleX(${item.completeness / 100})` }} /></div>
         </div>
-        <label>{t.title}<input className="input" value={draft.title} placeholder={t.titleHint} disabled={busy}
+        <label className="field">{t.title}<Input value={draft.title} placeholder={t.titleHint} disabled={busy}
           onChange={e => edit({ title: e.target.value })} /></label>
-        <label>{t.why}<textarea className="input" rows={3} value={draft.whySaved} placeholder={t.whyHint} disabled={busy}
+        <label className="field">{t.why}<Textarea rows={3} value={draft.whySaved} placeholder={t.whyHint} disabled={busy}
           onChange={e => edit({ whySaved: e.target.value })} /></label>
         <LicenseSelect value={draft.licenseType} onChange={licenseType => edit({ licenseType })} disabled={busy} />
         <div className="inbox-tags">
-          <label>{t.useTags}<input className="input" value={draft.useTags} disabled={busy}
+          <label className="field">{t.useTags}<Input value={draft.useTags} disabled={busy}
             onChange={e => edit({ useTags: e.target.value })} /></label>
-          <label>{t.styleTags}<input className="input" value={draft.styleTags} disabled={busy}
+          <label className="field">{t.styleTags}<Input value={draft.styleTags} disabled={busy}
             onChange={e => edit({ styleTags: e.target.value })} /></label>
         </div>
         <div className="inbox-actions">
-          <Button variant="primary" disabled={busy} onClick={() => void run(() => save(false))}>{t.save}<ArrowRight /></Button>
+          <InboxSaveButton hasNext={hasNext} busy={busy} onClick={() => void run(() => save(false))} />
           {item.spaceType === 'PERSONAL_DRAFT' && <Button disabled={busy} onClick={() => void run(() => save(true))}>
             <Users />{t.publish}
           </Button>}
@@ -286,5 +297,5 @@ export function InboxPage() {
         await inboxApi.reject(item.id, note.id)
         replace(withAnnotations(item, item.annotations.filter(n => n.id !== note.id)))
       })} />
-  </div>
+  </PageShell>
 }

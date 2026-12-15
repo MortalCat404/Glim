@@ -2,7 +2,7 @@ import type { UserDto } from '@glim/contracts'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
-  Eye, Keyboard, LogOut, Moon, PanelLeft, Plus, Search, ShoppingBasket, Sun,
+  Eye, Keyboard, LogOut, PanelLeft, Plus, Search, ShoppingBasket,
 } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { BrandMark } from '../components/ui/BrandMark.js'
@@ -11,11 +11,10 @@ import { Menu, MenuItem } from '../components/ui/Menu.js'
 import { useToast } from '../components/ui/Toast.js'
 import { Tooltip } from '../components/ui/Tooltip.js'
 import { useBasket } from '../features/basket/index.js'
-import { useCopy as useSearchCopy } from '../features/search/copy.js'
 import { useLocale } from '../i18n/locale.js'
 import { ApiClientError, authApi } from '../lib/api-client.js'
 import { pureGalleryStore } from '../lib/preferences.js'
-import { useTheme } from '../styles/theme.js'
+import { compactQuery, useMediaQuery } from '../lib/useMediaQuery.js'
 import { Preferences } from './Preferences.js'
 
 export type Panel = 'drawer' | 'search' | 'capture' | 'basket' | 'shortcuts'
@@ -27,7 +26,7 @@ export function AccountMenu({ user, trigger, onOpenShortcuts }: {
   onOpenShortcuts: () => void
 }) {
   const { t, locale } = useLocale()
-  const { theme, toggleTheme } = useTheme()
+  const compact = useMediaQuery(compactQuery)
   const pure = useSyncExternalStore(pureGalleryStore.subscribe, pureGalleryStore.getSnapshot, pureGalleryStore.getServerSnapshot)
   const [pending, setPending] = useState(false)
   const queryClient = useQueryClient()
@@ -54,7 +53,7 @@ export function AccountMenu({ user, trigger, onOpenShortcuts }: {
     pureGalleryStore.set(next)
     notify({
       text: next
-        ? (locale === 'en'
+        ? compact ? t('pure_view') : (locale === 'en'
           ? 'Gallery View enabled — pure visual stream (press V to exit)'
           : '已开启简约看图：仅展示纯视觉内容，悬停可看标题与快捷操作（按 V 切回）')
         : (locale === 'en' ? 'Switched to Standard View' : '已切换回标准视图'),
@@ -68,11 +67,9 @@ export function AccountMenu({ user, trigger, onOpenShortcuts }: {
         <span>{t(roleMessageKeys[user.role])}</span>
       </div>
       <MenuItem onClick={togglePure}>
-        <Eye />{t(pure ? 'exit_pure_view' : 'pure_view')}<kbd>V</kbd>
+        <Eye />{t(pure ? 'exit_pure_view' : 'pure_view')}{!compact && <kbd>V</kbd>}
       </MenuItem>
-      <MenuItem onClick={event => toggleTheme(event.currentTarget)}>
-        {theme === 'dark' ? <Sun /> : <Moon />}{t(theme === 'dark' ? 'light_mode' : 'dark_mode')}
-      </MenuItem>
+      <Preferences menu compact={compact} />
       <MenuItem onClick={onOpenShortcuts}>
         <Keyboard />{t('shortcuts')}<kbd>?</kbd>
       </MenuItem>
@@ -90,7 +87,7 @@ export function Topbar({ user, mobile, collapsed, onExpandSidebar, open }: {
   open: (panel: Panel) => void
 }) {
   const { t } = useLocale()
-  const { copy } = useSearchCopy()
+  const compact = useMediaQuery(compactQuery)
   const { items } = useBasket()
   const [scrolled, setScrolled] = useState(false)
   const [bump, setBump] = useState(false)
@@ -125,7 +122,7 @@ export function Topbar({ user, mobile, collapsed, onExpandSidebar, open }: {
       </>}
       <button type="button" className="search-box" aria-label={t('search')} aria-keyshortcuts="Meta+k Control+k"
         onClick={() => open('search')}>
-        <Search /><span>{copy.search}</span><kbd>⌘K</kbd>
+        <Search /><span>{t('search_hint')}</span><kbd>⌘K</kbd>
       </button>
       <div className="topbar-actions">
         <Tooltip label={<>{t('capture')} <kbd>⌘V</kbd></>}>
@@ -139,7 +136,7 @@ export function Topbar({ user, mobile, collapsed, onExpandSidebar, open }: {
             {items.length > 0 && <span className={bump ? 'basket-badge bump' : 'basket-badge'}>{items.length}</span>}
           </Button>
         </Tooltip>
-        <Preferences />
+        {!compact && <Preferences />}
         {showBrand && (
           <AccountMenu user={user} onOpenShortcuts={() => open('shortcuts')} trigger={
             <Button size="icon" className="avatar" aria-label={t('account')}>

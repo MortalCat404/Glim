@@ -26,7 +26,7 @@ function CollectionPickerBody({
   onSynced?: (count: number) => void
 }) {
   const { t } = useCopy()
-  const { notify, feedback } = useFeedback()
+  const { notify } = useFeedback()
   const [folders, setFolders] = useState<CollectionDto[]>()
   const [included, setIncluded] = useState(new Set<string>())
   const [busy, setBusy] = useState(false)
@@ -113,7 +113,6 @@ function CollectionPickerBody({
           aria-label={t('newCollPlaceholder')} onChange={e => setNewName(e.target.value)} />
         <Button type="submit" size="sm" disabled={busy || !newName.trim()}>{t('createShort')}</Button>
       </form>
-      {feedback}
     </>
   )
 }
@@ -137,7 +136,7 @@ export function CollectionPickerDialog({
 
 export function FavoriteButton({ assetId, userId, favorited, shortcut = true, unified = false, onChange }: FavoriteButtonProps) {
   const { t } = useCopy()
-  const { notify, feedback } = useFeedback()
+  const { notify } = useFeedback()
   const [active, setActive] = useState(favorited ?? false)
   const [totalSaved, setTotalSaved] = useState(favorited ? 1 : 0)
   const [busy, setBusy] = useState(false)
@@ -207,7 +206,6 @@ export function FavoriteButton({ assetId, userId, favorited, shortcut = true, un
             </Popover.Positioner>
           </Popover.Portal>
         </Popover.Root>
-        {feedback}
       </span>
     )
   }
@@ -229,7 +227,6 @@ export function FavoriteButton({ assetId, userId, favorited, shortcut = true, un
           </Popover.Positioner>
         </Popover.Portal>
       </Popover.Root>
-      {feedback}
     </span>
   )
 }

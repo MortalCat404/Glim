@@ -27,7 +27,8 @@ export function usePureGallery() {
 
 const mediaIcons = { VIDEO: Video, IMAGE: Image, UI_MOTION: MousePointer2 } as const
 
-export function GalleryControls({ media, setMedia, pure, setPure }: {
+export function GalleryControls({ media, setMedia, pure, setPure, compact = false }: {
+  compact?: boolean
   media: MediaType | undefined
   setMedia: (media: MediaType | undefined) => void
   pure: boolean
@@ -46,12 +47,20 @@ export function GalleryControls({ media, setMedia, pure, setPure }: {
           )
         })}
       </div>
-      <div className="gl-mode" role="group" aria-label={copy.standard}>
+      {!compact && <div className="gl-mode" role="group" aria-label={copy.standard}>
         <button type="button" aria-pressed={!pure} onClick={() => setPure(false)}>{copy.standard}</button>
         <button type="button" aria-pressed={pure} onClick={() => setPure(true)} aria-keyshortcuts="V">
           <Eye />{copy.pure} <kbd>V</kbd>
         </button>
-      </div>
+      </div>}
     </div>
   )
+}
+
+export function GalleryViewToggle({ pure, setPure }: { pure: boolean; setPure: (pure: boolean) => void }) {
+  const { copy } = useCopy()
+  return <button type="button" className="gl-view-toggle btn icon" aria-label={copy.pure}
+    title={pure ? copy.standard : copy.pure} aria-pressed={pure} onClick={() => setPure(!pure)}>
+    <Eye />
+  </button>
 }

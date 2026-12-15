@@ -6,7 +6,7 @@ export type Theme = 'dark' | 'light'
 interface ThemeContextValue {
   theme: Theme
   setTheme: (value: Theme) => void
-  toggleTheme: (origin?: HTMLElement | null) => void
+  toggleTheme: () => void
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
@@ -20,7 +20,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     savePreference('glim.theme', theme)
   }, [theme])
 
-  const toggleTheme = useCallback((origin?: HTMLElement | null) => {
+  const toggleTheme = useCallback(() => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark'
     const doc = document as Document & { startViewTransition?: (cb: () => void) => ViewTransition }
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -31,53 +31,27 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setTheme(next)
     }
 
-    if (typeof doc.startViewTransition !== 'function') {
+    transitionRef.current?.skipTransition()
+    if (reduced || typeof doc.startViewTransition !== 'function') {
       apply()
       return
     }
 
-    let x = Math.max(24, window.innerWidth - 28)
-    let y = 32
-    if (origin?.isConnected) {
-      const rect = origin.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
-        x = rect.left + rect.width / 2
-        y = rect.top + rect.height / 2
-      }
-    }
-
-    try { transitionRef.current?.skipTransition() } catch { /* ignore */ }
     const root = document.documentElement
-    const endR = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
     root.classList.add('theme-switching')
-    root.classList.toggle('theme-rm-fade', reduced)
-
-    let vt: ViewTransition
     try {
-      vt = doc.startViewTransition(apply)
+      const transition = doc.startViewTransition(apply)
+      transitionRef.current = transition
+      void transition.finished.finally(() => {
+        if (transitionRef.current === transition) {
+          transitionRef.current = null
+          root.classList.remove('theme-switching')
+        }
+      })
     } catch {
-      root.classList.remove('theme-switching', 'theme-rm-fade')
-      apply()
-      return
-    }
-    transitionRef.current = vt
-    void vt.ready.then(() => {
-      if (transitionRef.current !== vt) return
       root.classList.remove('theme-switching')
-      if (reduced) return
-      root.animate(
-        { clipPath: [`circle(0px at ${x.toFixed(1)}px ${y.toFixed(1)}px)`, `circle(${endR.toFixed(1)}px at ${x.toFixed(1)}px ${y.toFixed(1)}px)`] },
-        { duration: 500, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', pseudoElement: '::view-transition-new(root)' },
-      )
-    }).catch(() => {
-      if (transitionRef.current === vt) root.classList.remove('theme-switching', 'theme-rm-fade')
-    })
-    void vt.finished.finally(() => {
-      if (transitionRef.current === vt) {
-        transitionRef.current = null
-        root.classList.remove('theme-switching', 'theme-rm-fade')
-      }
-    })
+      apply()
+    }
   }, [theme])
 
   const value = useMemo(() => ({ theme, setTheme, toggleTheme }), [theme, toggleTheme])

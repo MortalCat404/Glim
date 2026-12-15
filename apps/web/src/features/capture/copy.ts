@@ -2,7 +2,7 @@ import { useLocale } from '../../i18n/locale.js'
 
 const zh = {
   title: '采集素材', drop: '拖入图片或视频', browse: '选择文件', paste: '也可以粘贴文件或链接',
-  url: '来源链接', urlHint: '粘贴网页或媒体链接', why: '为什么想保存它？', whyHint: '记下值得借鉴的细节，稍后也可以补充',
+  url: '来源链接', urlHint: '粘贴网页或媒体链接', why: '收藏理由', whyHint: '记下值得借鉴的细节，稍后也可以补充',
   destination: '保存到', draft: '个人草稿', team: '团队公开', save: '保存素材', saving: '正在保存…',
   saved: '已保存', uploading: '正在上传并查重…', ready: '上传就绪', replace: '更换文件', clear: '移除文件',
   svg: '不支持 SVG，请改用 PNG、JPG 或 WebP。', unsupported: '不支持的格式。可上传 PNG、JPG、WebP、GIF、AVIF、MP4、WebM 或 MOV。',

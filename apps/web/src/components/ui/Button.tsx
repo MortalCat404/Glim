@@ -2,7 +2,7 @@ import { Button as BaseButton } from '@base-ui/react/button'
 
 export interface ButtonProps extends Omit<BaseButton.Props, 'className'> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger'
-  size?: 'sm' | 'md' | 'icon'
+  size?: 'sm' | 'md' | 'form' | 'icon'
   className?: string
 }
 

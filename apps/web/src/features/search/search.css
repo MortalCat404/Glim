@@ -1,5 +1,4 @@
-.gl-query { display: flex; align-items: center; gap: 9px; background: var(--bg-2); border: 1px solid var(--line-2); padding: 0 12px; border-radius: var(--r-md); color: var(--text-2); }
-.gl-query:focus-within { border-color: var(--brand-fg); }
+.gl-query { display: flex; align-items: center; gap: 9px; background: var(--bg-2); border: 1px solid var(--field-border); padding: 0 12px; border-radius: var(--radius-control); color: var(--text-2); }
 .gl-query input { min-width: 0; flex: 1; color: var(--text); height: 42px; outline: none; background: transparent; }
 .gl-command .gl-pal-in {
   height: 52px;
@@ -12,11 +11,13 @@
 .gl-command .gl-pal-in input { height: 50px; font-size: 15px; }
 .gl-command [cmdk-list] { max-height: min(54dvh, 460px); overflow: auto; padding: 8px; }
 .gl-command [cmdk-item] { display: flex; gap: 10px; padding: 9px 12px; border-radius: 9px; cursor: pointer; align-items: center; overflow-wrap: anywhere; font-size: 13.5px; }
-.gl-command [cmdk-item] svg { width: 15px; height: 15px; color: var(--text-3); flex: none; }
+.gl-command [cmdk-item]:not([data-disabled="true"], [data-disabled=""], [aria-disabled="true"]) { opacity: 1; }
+.gl-command [cmdk-item]:is([data-disabled="true"], [data-disabled=""], [aria-disabled="true"]) { cursor: default; }
+.gl-command [cmdk-item] svg { width: 15px; height: 15px; color: var(--text-2); flex: none; }
 .gl-command [cmdk-item][data-selected="true"] { background: var(--surface-3); color: var(--text); }
 .gl-command [cmdk-item][data-selected="true"] svg { color: var(--brand-fg); }
-.gl-command small, .gl-command [cmdk-item] kbd { margin-left: auto; text-align: end; color: var(--text-3); }
-.gl-command :is([cmdk-group-heading], p, [cmdk-loading]) { color: var(--text-3); font-size: 11.5px; font-weight: 600; padding: 10px 10px 4px; }
+.gl-command small, .gl-command [cmdk-item] kbd { margin-left: auto; text-align: end; color: var(--text-2); }
+.gl-command :is([cmdk-group-heading], p, [cmdk-loading]) { color: var(--text-2); font-size: 11.5px; font-weight: 600; padding: 10px 10px 4px; }
 .gl-pfoot {
   display: flex;
   align-items: center;
@@ -24,7 +25,7 @@
   padding: 9px 16px;
   border-top: 1px solid var(--line);
   font-size: 12px;
-  color: var(--text-3);
+  color: var(--text-2);
   background: var(--bg-2);
 }
 .gl-pfoot span { display: inline-flex; align-items: center; gap: 5px; }

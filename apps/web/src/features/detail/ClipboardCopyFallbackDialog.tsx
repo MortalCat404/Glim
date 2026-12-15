@@ -44,7 +44,7 @@ export async function copyTextWithFallback(text: string, show = standaloneFallba
 // Render nested fallbacks inside the invoking React tree to preserve dialog focus and locale.
 export function useCopyAction() {
   const { t } = useCopy()
-  const { feedback, notify } = useFeedback()
+  const { notify } = useFeedback()
   const [manual, setManual] = useState<{ text: string; done: () => void }>()
   async function copyText(text: string, message: string, onCopied?: () => Promise<void>) {
     function done() {
@@ -55,7 +55,7 @@ export function useCopyAction() {
   }
   return {
     copyText, notify,
-    feedback: <>{feedback}{manual && <ClipboardCopyFallbackDialog text={manual.text}
-      onCopied={manual.done} onClose={() => setManual(undefined)} />}</>,
+    feedback: manual && <ClipboardCopyFallbackDialog text={manual.text}
+      onCopied={manual.done} onClose={() => setManual(undefined)} />,
   }
 }

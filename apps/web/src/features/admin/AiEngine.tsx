@@ -2,7 +2,9 @@ import { AiEngineModeSchema, type AiEngineSettingsDto } from '@glim/contracts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cpu, ShieldCheck } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
+import { Badge } from '../../components/ui/Badge.js'
 import { Button } from '../../components/ui/Button.js'
+import { Select } from '../../components/ui/Select.js'
 import { useLocale } from '../../i18n/locale.js'
 import { ApiClientError } from '../../lib/api-client.js'
 import { QueryState } from '../agents/Access.js'
@@ -102,18 +104,18 @@ export function EngineForm({ settings, saved, onSaved }: {
 
   return <section className="access-card">
     <h2><Cpu />{c.settings}</h2>
-    <aside className="admin-privacy">
+    <aside className="admin-privacy" data-disabled-mode={disabled}>
       <ShieldCheck /><div><strong>{c.confidential}</strong><p>{c.policy}</p></div>
     </aside>
     <form onSubmit={save} onChange={edit} method="post" autoComplete="off">
       <fieldset className="admin-engine" disabled={busy}>
         <label className="field">{c.mode}
-          <select className="input" name="mode" value={mode} onChange={e => {
+          <Select name="mode" value={mode} onChange={e => {
             setMode(AiEngineModeSchema.parse(e.target.value))
             setClear(false)
           }}>
             {AiEngineModeSchema.options.map(value => <option key={value} value={value}>{c[value]}</option>)}
-          </select>
+          </Select>
         </label>
         {disabled ? <p className="access-muted">{c.native}</p> : <>
           <div className="admin-form">
@@ -130,7 +132,7 @@ export function EngineForm({ settings, saved, onSaved }: {
                 disabled={clear} placeholder={settings.hasApiKey ? c.retain : ''} />
             </label>
             {settings.hasApiKey && <div className="access-row">
-              <span className="access-badge" data-tone="active">{c.configured}</span>
+              <Badge tone="active">{c.configured}</Badge>
               <label><input type="checkbox" name="clearKey" checked={clear}
                 onChange={e => setClear(e.target.checked)} /> {c.clear}</label>
             </div>}
@@ -164,6 +166,7 @@ export function EngineForm({ settings, saved, onSaved }: {
     </p>}
     <div className="access-row admin-backfill">
       <Button disabled={!canRun} onClick={() => void backfill()}>{c.backfill}</Button>
+      {disabled && <span className="access-muted">{c.enableFirst}</span>}
       {!disabled && dirty && <span className="access-muted">{c.saveFirst}</span>}
       {result && <span role="status">{c.queued} {result.queuedCount} · {c.skipped} {result.skippedConfidentialCount}</span>}
     </div>

@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../components/ui/Button.js'
 import { Dialog } from '../../components/ui/Dialog.js'
 import { LicenseSelect } from '../../components/ui/LicenseBadge.js'
+import { Select } from '../../components/ui/Select.js'
+import { Textarea } from '../../components/ui/Textarea.js'
 import { useLocale } from '../../i18n/locale.js'
 import { ApiClientError } from '../../lib/api-client.js'
 import { captureApi } from './api.js'
@@ -226,22 +228,22 @@ export function CaptureWorkbench({ initialSource = null, defaultSpace = 'PERSONA
       </label>}
     </div>
     <div className="capture-meta">
-      <label>{t.why}<textarea className="input" rows={4} placeholder={t.whyHint} value={why}
+      <label className="field">{t.why}<Textarea rows={4} placeholder={t.whyHint} value={why}
         disabled={disabled} onChange={e => setWhy(e.target.value)} /></label>
-      <label>{t.destination}
-        <select className="input" value={space} disabled={disabled}
+      <label className="field">{t.destination}
+        <Select value={space} disabled={disabled}
           onChange={e => setSpace(e.target.value === 'TEAM_PUBLIC' ? 'TEAM_PUBLIC' : 'PERSONAL_DRAFT')}>
           <option value="PERSONAL_DRAFT">{t.draft}</option><option value="TEAM_PUBLIC">{t.team}</option>
-        </select>
+        </Select>
       </label>
       <LicenseSelect value={license} disabled={disabled} onChange={setOverride} />
       {offerNotes && <div className="capture-note">
         {trim && <p>{t.rangeHint}</p>}
-        <select className="input" aria-label={t.technique} disabled={disabled} value={techniqueId}
+        <Select aria-label={t.technique} disabled={disabled} value={techniqueId}
           onChange={e => setTechnique(e.target.value)}>
           <option value="">{trim ? t.segment : t.technique}</option>
           {techniques.map(row => <option key={row.id} value={row.id}>{locale === 'en' ? row.nameEn : row.nameZh}</option>)}
-        </select>
+        </Select>
       </div>}
       {error && <p className="error" role="alert">{t[error]} {file && !session &&
         <Button size="sm" onClick={() => { setError(undefined); setRetry(n => n + 1) }}>{t.retry}</Button>}</p>}

@@ -2,7 +2,9 @@ import type { AuditLogDto } from '@glim/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy } from 'lucide-react'
 import { useState } from 'react'
+import { Badge } from '../../components/ui/Badge.js'
 import { Button } from '../../components/ui/Button.js'
+import { useMediaQuery } from '../../lib/useMediaQuery.js'
 import { useLocale } from '../../i18n/locale.js'
 import { ClipboardCopyFallbackDialog, copyTextWithFallback } from '../detail/index.js'
 import { loadGrants, revokeGrant } from './api.js'
@@ -67,12 +69,12 @@ export function Grants({ team = false }: { team?: boolean }) {
           {'userName' in grant && <td><strong>{grant.userName}</strong><small>{grant.userEmail}</small></td>}
           <td>{grant.clientName}</td>
           <td><div className="access-row">{grant.scopes.map(scope =>
-            <code className="access-badge" key={scope}>{scope}</code>)}
-            {grant.allowConfidentialRead && <span className="access-badge" data-tone="DENIED">{c.confidential}</span>}
+            <code className="status-badge" key={scope}>{scope}</code>)}
+            {grant.allowConfidentialRead && <Badge tone="DENIED">{c.confidential}</Badge>}
           </div></td>
           <td><Timestamp value={grant.createdAt} /></td>
           <td>{grant.lastUsedAt ? <Timestamp value={grant.lastUsedAt} /> : c.never}</td>
-          <td><span className="access-badge" data-tone={status}>{c[status]}</span>
+          <td><Badge tone={status}>{c[status]}</Badge>
             {grant.revokedAt && <small><Timestamp value={grant.revokedAt} /></small>}</td>
           <td>{status === 'active' && <Button size="sm" variant="danger" disabled={revoke.isPending}
             aria-label={c.revoke + ' ' + grant.clientName} onClick={() => revoke.mutate(grant.id)}>{c.revoke}</Button>}</td>
@@ -85,26 +87,41 @@ export function Grants({ team = false }: { team?: boolean }) {
 export function ActivityTable({ rows, audit = false }: { rows: AuditLogDto[]; audit?: boolean }) {
   const c = useAgentCopy()
   const { locale } = useLocale()
+  const compact = useMediaQuery('(max-width: 600px)')
   const showActor = audit || rows.some(row => row.actorName || row.actorEmail)
+  const items = rows.map(row => {
+    const action = <strong title={row.action}>{auditActionLabel(row.action, locale)}</strong>
+    const outcome = <Badge tone={row.outcome} title={row.outcome}>{c[row.outcome]}</Badge>
+    const actor = row.actorName || row.actorEmail || row.actorType
+    const secondary = row.actorEmail ? row.actorName && row.actorEmail : row.actorUserId?.slice(0, 8)
+    const time = <Timestamp value={row.createdAt} />
+    const resource = <>
+      {row.resourceType ? resourceLabel(row.resourceType, locale) : row.resourceId || '—'}
+      {row.resourceType && row.resourceId && <small>{row.resourceId}</small>}
+      {row.errorCode && <small>{row.errorCode}</small>}
+    </>
+    const details = audit && <div className="audit-details">{Object.entries(row.details ?? {}).map(([key, value]) =>
+      <Badge key={key}>{key} · {String(value)}</Badge>)}</div>
+    if (compact) return <li key={row.id}>
+      <div className="activity-heading">{action}{outcome}</div>
+      <div className="activity-meta"><span>{actor}</span>{time}</div>
+      <div className="activity-resource">{row.tool && <code>{row.tool}</code>}{resource}</div>
+      {secondary && <small>{secondary}</small>}
+      {details}
+    </li>
+    return <tr key={row.id}>
+      <td>{time}</td>
+      {showActor && <td><strong>{actor}</strong>{secondary && <small>{secondary}</small>}</td>}
+      <td>{action}{row.tool && <small>{row.tool}</small>}</td>
+      <td title={row.resourceType}>{resource}</td>
+      <td>{outcome}</td>
+      {audit && <td>{details}</td>}
+    </tr>
+  })
+  if (compact) return <ul className="activity-list">{items}</ul>
   return <div className="access-scroll"><table className="access-table">
     <thead><tr><th>{c.time}</th>{showActor && <th>{c.actor}</th>}<th>{c.action}</th><th>{c.resource}</th>
       <th>{c.outcome}</th>{audit && <th>{c.details}</th>}</tr></thead>
-    <tbody>{rows.map(row => <tr key={row.id}>
-      <td><Timestamp value={row.createdAt} /></td>
-      {showActor && <td>
-        <strong>{row.actorName || row.actorEmail || row.actorType}</strong>
-        {row.actorName && row.actorEmail ? <small>{row.actorEmail}</small>
-          : !row.actorEmail && row.actorUserId && <small>{row.actorUserId.slice(0, 8)}</small>}
-      </td>}
-      <td><strong title={row.action}>{auditActionLabel(row.action, locale)}</strong>{row.tool && <small>{row.tool}</small>}</td>
-      <td title={row.resourceType}>
-        {row.resourceType ? resourceLabel(row.resourceType, locale) : row.resourceId || '—'}
-        {row.resourceType && row.resourceId && <small>{row.resourceId}</small>}
-        {row.errorCode && <small>{row.errorCode}</small>}
-      </td>
-      <td><span className="access-badge" data-tone={row.outcome} title={row.outcome}>{c[row.outcome]}</span></td>
-      {audit && <td><div className="audit-details">{Object.entries(row.details ?? {}).map(([key, value]) =>
-        <span key={key} className="access-badge">{key} · {String(value)}</span>)}</div></td>}
-    </tr>)}</tbody>
+    <tbody>{items}</tbody>
   </table></div>
 }

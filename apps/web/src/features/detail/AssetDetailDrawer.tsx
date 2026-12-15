@@ -5,6 +5,7 @@ import {
 import { Archive, Bot, Check, Copy, FileCode2, Link, RotateCcw, ShoppingBasket, Sparkles } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { MotionSandbox } from '../../components/sandbox/index.js'
+import { Textarea } from '../../components/ui/Textarea.js'
 import { Button } from '../../components/ui/Button.js'
 import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
 import { playbackCoordinator } from '../../lib/playback/coordinator.js'
@@ -526,20 +527,20 @@ function DetailContent({ detail, userId, select, archived }: {
                   </div>
                 </div>
               </div>
-              <section>
-                <h3>{t('preview')}</h3>
-                <div className="ref-prompt-wrap">
+              <section className="ref-editor">
+                <div className="ref-row ref-split">
+                  <h3>{t('editPrompt')}</h3>
                   {editedPrompt !== null && (
-                    <Button size="sm" variant="secondary" className="ref-reset-btn" onClick={() => setEditedPrompt(null)}>
+                    <Button size="sm" variant="ghost" onClick={() => setEditedPrompt(null)}>
                       <RotateCcw />{t('resetAuto')}
                     </Button>
                   )}
-                  <textarea className="ref-textarea" rows={9} aria-label={t('preview')}
-                    value={!enabled ? t('purposeRequired') : preview?.error ? t('unavailable')
-                      : displayPrompt || t('compiling')}
-                    readOnly={!enabled || !!preview?.error}
-                    onChange={event => setEditedPrompt(event.target.value)} />
                 </div>
+                <Textarea className="ref-textarea" aria-label={t('editPrompt')}
+                  value={!enabled ? t('purposeRequired') : preview?.error ? t('unavailable')
+                    : displayPrompt || t('compiling')}
+                  readOnly={!enabled || !!preview?.error}
+                  onChange={event => setEditedPrompt(event.target.value)} />
               </section>
             </>
           ) : (

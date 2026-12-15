@@ -3,7 +3,7 @@ import { Command } from 'cmdk'
 import {
   Clock, Eye, Globe, Image, MousePointer2, Plus, Search, ShoppingBasket, Tags, Video,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Dialog } from '../../components/ui/Dialog.js'
 import { useLocale } from '../../i18n/locale.js'
 import { mediaLabels } from '../../layouts/navigation.js'
@@ -44,6 +44,7 @@ export function CommandSearchPalette({
 }: CommandSearchProps) {
   const { copy, t, locale } = useCopy()
   const { setLocale } = useLocale()
+  const input = useRef<HTMLInputElement>(null)
   const [internal, setInternal] = useState(false)
   const visible = open ?? internal
   const [query, setQuery] = useState('')
@@ -87,12 +88,11 @@ export function CommandSearchPalette({
   }
 
   return (
-    <Dialog title={t('search')} open={visible} onClose={() => change(false)}>
+    <Dialog initialFocus={input} title={t('search')} open={visible} onClose={() => change(false)}>
       <Command label={t('search')} className="gl-command" shouldFilter={false} loop>
         <div className="gl-query gl-pal-in">
           <Search />
-          <Command.Input autoFocus maxLength={256} placeholder={copy.search} value={query} onValueChange={setQuery} />
-          <kbd>esc</kbd>
+          <Command.Input ref={input} maxLength={256} placeholder={t('search_hint')} value={query} onValueChange={setQuery} />
         </div>
         <Command.List>
           {query.trim() && (
@@ -117,7 +117,7 @@ export function CommandSearchPalette({
                 </Command.Item>
               )}
               <Command.Item value="act-pure" onSelect={() => { change(false); pureGalleryStore.set(v => !v) }}>
-                <Eye /><span>{t('pure_view')}</span><kbd>V</kbd>
+                <Eye /><span>{t('pure_view')}</span>
               </Command.Item>
               {onOpenBasket && (
                 <Command.Item value="act-basket" onSelect={() => { change(false); onOpenBasket() }}>
@@ -162,7 +162,7 @@ export function CommandSearchPalette({
         <div className="gl-pfoot" aria-hidden="true">
           <span><kbd>↑</kbd><kbd>↓</kbd> {copy.paletteHintNav}</span>
           <span><kbd>↵</kbd> {copy.paletteHintOpen}</span>
-          <span><kbd>V</kbd> {copy.paletteHintView}</span>
+          <span><kbd>Esc</kbd> {copy.close}</span>
         </div>
       </Command>
     </Dialog>

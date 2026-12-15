@@ -40,7 +40,7 @@ describe('Workspace route integration', () => {
   })
 
   it.each([
-    ['discover', 'gl-discover'], ['library', 'gl-library'], ['inbox', 'inbox-toolbar'],
+    ['discover', 'gl-discover'], ['library', 'gl-library'], ['inbox', 'inbox-page'],
     ['collections', 'ref-collections'], ['agents', 'PKCE S256'], ['admin', 'admin-form'],
   ] as const)('renders the real %s page with its workspace context', (page, marker) => {
     vi.stubGlobal('localStorage', { getItem: () => 'en' })
@@ -53,6 +53,10 @@ describe('Workspace route integration', () => {
       </QueryClientProvider></LocaleProvider>
     </RouterContextProvider>)
     expect(html).toContain(marker)
+    if (['inbox', 'collections', 'agents', 'admin'].includes(page)) {
+      expect(html).toContain('class="page-shell ')
+      expect(html).toContain('<header class="page-header">')
+    }
     if (page === 'library') {
       expect(html).toContain('value="sidelight"')
       expect(html).not.toContain('data-domain="motion"')

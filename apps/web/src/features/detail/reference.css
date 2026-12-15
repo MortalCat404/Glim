@@ -35,7 +35,7 @@
   left: 50%;
   transform: translateX(-50%);
   width: min(1320px, 96vw);
-  border-radius: 18px 18px 0 0;
+  border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
   border: 1px solid var(--line-2);
   border-bottom: 0;
   overflow: hidden;
@@ -48,7 +48,7 @@
   max-height: calc(100dvh - 36px);
   background: var(--surface);
   border: 1px solid var(--line-2);
-  border-radius: var(--r-xl);
+  border-radius: var(--radius-dialog);
   overflow: hidden;
   animation: refModalIn .18s var(--ease-out);
 }
@@ -342,7 +342,7 @@
 .ref-preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .ref-preset {
   height: 24px;
-  padding: 0 9px;
+  padding: 0 6px;
   border-radius: 999px;
   font-size: 12px;
   color: var(--text-2);
@@ -350,8 +350,13 @@
   border: 1px solid var(--line);
 }
 .ref-preset:hover { color: var(--text); border-color: var(--line-3); }
-.ref-prompt-wrap { position: relative; }
-.ref-reset-btn { position: absolute; right: 8px; top: 8px; z-index: 2; }
+.ref-editor { flex: 1; display: flex; flex-direction: column; min-height: 220px; gap: 8px; }
+.ref-editor > .ref-row { min-height: 30px; }
+.ref-editor h3 { margin: 0; }
+.ref-editor .ref-textarea { flex: 1; min-height: 180px; resize: none; }
+.ref-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ref-choices .choice-chip { padding-inline: 4px; }
+.ref-affected { display: block; margin-top: 3px; font-weight: 600; }
 
 .ref-line {
   gap: 10px;
@@ -429,6 +434,8 @@ button.ref-line:hover { color: var(--brand-fg); }
   flex: none;
   border: 1px solid var(--line);
 }
+.bitem-motion { display: grid; place-items: center; background: var(--brand-soft); color: var(--brand-fg); }
+.bitem-motion svg.lucide { width: 20px; height: 20px; }
 .bitem-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bitem-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .bitem-title { font-size: 13.5px; font-weight: 580; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -472,6 +479,7 @@ button.ref-line:hover { color: var(--brand-fg); }
   resize: vertical;
   font: 12.5px/1.6 var(--mono);
 }
+.ref-textarea { border-color: var(--field-border); }
 .ref-preview { max-height: 26dvh; overflow: auto; white-space: pre-wrap; color: var(--text-2); }
 .ref-spec-pre { max-height: 55vh; overflow: auto; white-space: pre-wrap; font: 12.5px/1.65 var(--mono); padding: 14px; border-radius: var(--r-md); background: var(--bg-2); border: 1px solid var(--line); }
 .ref-spec-note {
@@ -551,26 +559,6 @@ button.ref-line:hover { color: var(--brand-fg); }
 .sp-new { display: flex; gap: 6px; padding-top: 8px; margin-top: 6px; border-top: 1px solid var(--line); }
 .sp-new .input { height: 30px; font-size: 12.5px; padding: 0 9px; }
 
-/* Centered bottom feedback toast */
-.ref-toast {
-  position: fixed;
-  z-index: 115;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  max-width: min(460px, 100vw - 32px);
-  border: 1px solid var(--line-2);
-  border-radius: 11px;
-  box-shadow: var(--shadow-2);
-  background: var(--surface-3);
-  color: var(--text);
-  padding: 10px 15px;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
 .btn.saved-btn { color: var(--accent-fg); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 
 @media (max-width: 1100px) {

@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../../i18n/locale.js'
+import * as viewport from '../../../lib/useMediaQuery.js'
 import { auditActionLabel, resourceLabel } from '../../agents/copy.js'
 import { ActivityTable, Grants } from '../../agents/Access.js'
 import { loadGrants, revokeGrant } from '../../agents/api.js'
@@ -74,6 +75,8 @@ describe('Admin console', () => {
     expect(html).toContain('Pending user')
     expect(html).not.toContain('Removed user')
     expect(html).toContain('Role · Eli')
+    expect(html.match(/class="select-wrap sm"/g)).toHaveLength(2)
+    expect(html).toContain('btn primary form')
     expect(html.match(/<button[^>]*disabled=""[^>]*>Disable<\/button>/g)).toHaveLength(1)
     expect((await adminApi.role(user.id, 'CURATOR')).role).toBe('CURATOR')
     await adminApi.status(user.id, 'disable')
@@ -121,6 +124,19 @@ describe('Admin console', () => {
     expect(html).toContain(user.name)
     expect(html).toContain(user.email)
     expect(html).toContain('audit-details')
+    expect(html).toContain('<table')
+    const compact = vi.spyOn(viewport, 'useMediaQuery').mockReturnValue(true)
+    try {
+      const cards = render(<ActivityTable rows={page.items} audit />)
+      expect(cards).toContain('class="activity-list"')
+      expect(cards).toContain('Called MCP tool')
+      expect(cards).toContain('data-tone="DENIED"')
+      expect(cards).toContain(user.name)
+      expect(cards).toContain('itemCount · 3')
+      expect(cards).not.toMatch(/<table|hidden-value/)
+    } finally {
+      compact.mockRestore()
+    }
     expect(html).toContain('[REDACTED]')
     expect(JSON.stringify(page)).not.toMatch(/hidden-value|\/invite\//)
     await loadAudit(filters, page.nextCursor, signal)
@@ -135,6 +151,8 @@ describe('Admin console', () => {
     const calls = mockApi(disabled, cloud, counts, disabled)
     const off = render(<EngineForm settings={await adminApi.ai(new AbortController().signal)} />)
     expect(off).not.toContain('name="apiKey"')
+    expect(off).toContain('Enable AI before running backfill.')
+    expect(off).toContain('data-disabled-mode="true"')
     expect(off).toMatch(/<button[^>]*disabled=""[^>]*>Run backfill/)
     const data = new FormData()
     for (const name of ['endpoint', 'model', 'maxFrames', 'minConfidence'] as const) data.set(name, String(cloud[name]))

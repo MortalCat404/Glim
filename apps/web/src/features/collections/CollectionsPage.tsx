@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { Bookmark, Folder, FolderPlus, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { PageHeader, PageShell } from '../../components/ui/PageShell.js'
 import { Button } from '../../components/ui/Button.js'
 import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
 import { MediaCanvas } from '../library/AssetCard.js'
@@ -22,7 +23,7 @@ export interface CollectionsPageProps {
 
 export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPageProps) {
   const { t } = useCopy()
-  const { notify, feedback } = useFeedback()
+  const { notify } = useFeedback()
   const client = useQueryClient()
   const navigate = useNavigate()
   const { collectionId } = validateFilters(useLocation().search)
@@ -102,11 +103,10 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
     </button>
   }
   const visible = detail?.collection.id === id ? detail?.items : undefined
-  return <section className="ref-collections ref-stack">
-    <header className="ref-row ref-split">
-      <h1>{t('collections')}</h1>
+  return <PageShell className="ref-collections">
+    <PageHeader title={t('collections')} actions={
       <Button variant="primary" onClick={() => { setName(''); setEdit('create') }}><FolderPlus />{t('create')}</Button>
-    </header>
+    } />
     {failed && <div role="alert">{t('error')} <Button size="sm" onClick={refresh}>{t('retry')}</Button></div>}
     {!data && !failed && <p role="status">{t('loading')}</p>}
     {data && <div className="ref-collection-layout">
@@ -116,7 +116,7 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
           <Bookmark /><span className="ref-grow">{t('favorites')}</span>{favorite?.itemCount ?? 0}
         </button>
         <h3>{t('mine')}</h3>{mine.length ? mine.map(entry) : <p>{t('noFolders')}</p>}
-        <h3>{t('shared')}</h3>{shared.length ? shared.map(entry) : <p>{t('noFolders')}</p>}
+        <h3>{t('shared')}</h3>{shared.length ? shared.map(entry) : <p>{t('noShared')}</p>}
       </nav>
       <div className="ref-stack">
         <div className="ref-row ref-split">
@@ -164,6 +164,5 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
       </form>
     </ReferencePanel>}
     {assetId && <AssetDetailDrawer assetId={assetId} userId={userId} onClose={() => { setAssetId(undefined); refresh() }} />}
-    {feedback}
-  </section>
+  </PageShell>
 }

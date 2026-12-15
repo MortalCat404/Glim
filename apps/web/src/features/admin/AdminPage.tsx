@@ -2,7 +2,9 @@ import { AuditActionSchema, AuditOutcomeSchema, type UserRole } from '@glim/cont
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Cpu, KeyRound, ScrollText, Tags, Users } from 'lucide-react'
 import { useState } from 'react'
+import { PageHeader, PageShell } from '../../components/ui/PageShell.js'
 import { Button } from '../../components/ui/Button.js'
+import { Select } from '../../components/ui/Select.js'
 import { useLocale } from '../../i18n/locale.js'
 import { ActivityTable, Grants, QueryState } from '../agents/Access.js'
 import { auditActionLabel, useAgentCopy } from '../agents/copy.js'
@@ -28,18 +30,18 @@ function AuditLog() {
     <h2><ScrollText />{c.audit}</h2>
     <div className="admin-form">
       <label className="field">{a.action}
-        <select className="input" value={filters.action} onChange={e =>
+        <Select value={filters.action} onChange={e =>
           setFilters({ ...filters, action: AuditActionSchema.safeParse(e.target.value).data ?? '' })}>
           <option value="">{c.anyAction}</option>
           {AuditActionSchema.options.map(action => <option key={action} value={action} title={action}>{auditActionLabel(action, locale)}</option>)}
-        </select>
+        </Select>
       </label>
       <label className="field">{a.outcome}
-        <select className="input" value={filters.outcome} onChange={e =>
+        <Select value={filters.outcome} onChange={e =>
           setFilters({ ...filters, outcome: AuditOutcomeSchema.safeParse(e.target.value).data ?? '' })}>
           <option value="">{c.anyOutcome}</option>
           {AuditOutcomeSchema.options.map(outcome => <option key={outcome} value={outcome}>{a[outcome]}</option>)}
-        </select>
+        </Select>
       </label>
     </div>
     {(!rows.length || log.isError && !log.isFetchNextPageError) ? <QueryState query={log} /> : <>
@@ -62,8 +64,8 @@ export function AdminPage({ currentUserId, role }: { currentUserId: string; role
   const tab = role === 'CURATOR' ? 'taxonomy' : selected
   const title = t(role === 'CURATOR' ? 'taxonomy' : 'admin')
   const visible: Tab[] = role === 'CURATOR' ? ['taxonomy'] : allTabs
-  return <div className="page access-page">
-    <h1>{title}</h1>
+  return <PageShell className="access-page">
+    <PageHeader title={title} />
     <div className="access-tabs" role="group" aria-label={title}>
       {visible.map(name => {
         const Icon = tabs[name]
@@ -76,5 +78,5 @@ export function AdminPage({ currentUserId, role }: { currentUserId: string; role
     {tab === 'grants' && <section className="access-card"><h2><KeyRound />{c.grants}</h2><Grants team /></section>}
     {tab === 'audit' && <AuditLog />}
     {tab === 'ai' && <AiEngine />}
-  </div>
+  </PageShell>
 }

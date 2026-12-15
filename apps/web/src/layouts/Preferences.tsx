@@ -1,19 +1,28 @@
-import { Moon, Sun } from 'lucide-react'
+import { Languages, Moon, Sun } from 'lucide-react'
 import { Button } from '../components/ui/Button.js'
+import { MenuItem } from '../components/ui/Menu.js'
 import { Tooltip } from '../components/ui/Tooltip.js'
 import { useLocale } from '../i18n/locale.js'
 import { useTheme } from '../styles/theme.js'
 
-export function Preferences() {
+export function Preferences({ menu = false, compact = false }: { menu?: boolean; compact?: boolean } = {}) {
   const { theme, toggleTheme } = useTheme()
   const { locale, setLocale, t } = useLocale()
   const dark = theme === 'dark'
   const label = t(dark ? 'light_mode' : 'dark_mode')
+  if (menu) return <>
+    <MenuItem onClick={toggleTheme}>
+      {dark ? <Sun /> : <Moon />}{label}
+    </MenuItem>
+    {compact && <MenuItem onClick={() => setLocale(locale === 'en' ? 'zh-CN' : 'en')}>
+      <Languages />{t('language')} · {locale === 'en' ? '简体中文' : 'English'}
+    </MenuItem>}
+  </>
   return (
     <>
       <Tooltip label={label}>
         <Button variant="ghost" size="icon" aria-label={label}
-          onClick={event => toggleTheme(event.currentTarget)}>
+          onClick={toggleTheme}>
           {dark ? <Sun /> : <Moon />}
         </Button>
       </Tooltip>

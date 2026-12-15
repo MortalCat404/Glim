@@ -1,12 +1,15 @@
 import {
   CreateAssetRequestSchema, LicenseTypeSchema, MotionEntryKindSchema, MotionIdeaSpecSchema,
-  type AssetDto, type CreateAssetRequest, type MotionEntryKind,
+  type AssetDto, type LicenseType, type CreateAssetRequest, type MotionEntryKind,
 } from '@glim/contracts'
 import { Braces, Clapperboard, Lightbulb, Play, RotateCcw } from 'lucide-react'
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { MotionSandbox, validateSandboxOrigin } from '../../components/sandbox/index.js'
+import { LicenseSelect } from '../../components/ui/LicenseBadge.js'
 import { Button } from '../../components/ui/Button.js'
+import { Select } from '../../components/ui/Select.js'
+import { Textarea } from '../../components/ui/Textarea.js'
 import { useLocale } from '../../i18n/locale.js'
 import { useTheme } from '../../styles/theme.js'
 import { captureApi } from '../capture/api.js'
@@ -21,8 +24,6 @@ export interface MotionStudioProps {
 }
 
 const icons = { CODE: Braces, RECORDING: Clapperboard, IDEA: Lightbulb }
-const licenses = { INTERNAL_ORIGINAL: 'internal_original', COMMERCIAL: 'commercial',
-  EXTERNAL_INSPIRATION: 'external_inspiration', CONFIDENTIAL: 'confidential' } as const
 
 function starter(label: string) {
   return `import { motion } from 'motion/react'
@@ -259,7 +260,7 @@ function Idea() {
     <strong>{c.ideaBadge}</strong>
     {(['trigger', 'change', 'endState'] as const).map((key, i) =>
       <label className="field" key={key}>{c[key]}
-        <textarea className="input" name={key} required rows={2}
+        <Textarea name={key} required rows={2}
           placeholder={[c.triggerHint, c.changeHint, c.endHint][i]} />
       </label>)}
   </div>
@@ -269,6 +270,7 @@ export function MotionStudioWorkbench({ initialMode = 'CODE', onSaved }: MotionS
   const c = useMotionCopy()
   const { t } = useLocale()
   const [mode, setMode] = useState(initialMode)
+  const [license, setLicense] = useState<LicenseType>('INTERNAL_ORIGINAL')
   const [code, change] = useState(() => starter(c.starter))
   const [file, select] = useState<File>()
   const [completed, setCompleted] = useState<string>()
@@ -301,6 +303,7 @@ export function MotionStudioWorkbench({ initialMode = 'CODE', onSaved }: MotionS
       setCompleted(undefined)
       setSaved(asset.code)
       form.reset()
+      setLicense('INTERNAL_ORIGINAL')
       select(undefined)
       onSaved?.(asset)
     } catch { setError(session ? 'partial' : 'failed') }
@@ -329,17 +332,13 @@ export function MotionStudioWorkbench({ initialMode = 'CODE', onSaved }: MotionS
         <div className="ms-meta">
           <label className="field">{c.title}<input className="input" name="title" placeholder={c.titleHint} /></label>
           <label className="field">{c.why}
-            <textarea className="input" name="whySaved" rows={3} placeholder={c.whyHint} />
+            <Textarea name="whySaved" rows={3} placeholder={c.whyHint} />
           </label>
-          <label className="field">{c.license}
-            <select className="input" name="licenseType" defaultValue="INTERNAL_ORIGINAL">
-              {LicenseTypeSchema.options.map(license => <option key={license} value={license}>{t(licenses[license])}</option>)}
-            </select>
-          </label>
+          <LicenseSelect value={license} onChange={setLicense} disabled={busy} />
           <label className="field">{c.destination}
-            <select className="input" name="spaceType" defaultValue="PERSONAL_DRAFT">
+            <Select name="spaceType" defaultValue="PERSONAL_DRAFT">
               <option value="PERSONAL_DRAFT">{c.draft}</option><option value="TEAM_PUBLIC">{c.team}</option>
-            </select>
+            </Select>
           </label>
           {error && <p className="error" role="alert">{error === 'failed' ? t('request_failed') : c[error]}</p>}
           {saved && <p role="status">{c.saved} · {saved}</p>}

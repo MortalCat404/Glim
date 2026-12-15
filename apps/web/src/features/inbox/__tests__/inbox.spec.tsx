@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../../i18n/locale.js'
 import { AnnotationTimeline } from '../AnnotationTimeline.js'
 import { inboxApi, type InboxItem } from '../api.js'
-import { changes, InboxPreview, withAnnotations } from '../InboxPage.js'
+import { changes, InboxPreview, InboxSaveButton, withAnnotations } from '../InboxPage.js'
 import { inboxStep, preloadNeighbors } from '../navigation.js'
 import { snapRange, snapToShot } from '../snapping.js'
 
@@ -23,6 +23,19 @@ function fixture(): InboxItem {
 }
 
 describe('inbox triage', () => {
+  it.each(['zh-CN', 'en'] as const)('only offers to advance when another draft exists in %s', locale => {
+    vi.stubGlobal('localStorage', { getItem: () => locale })
+    const render = (hasNext: boolean) => renderToStaticMarkup(<LocaleProvider>
+      <InboxSaveButton hasNext={hasNext} busy={false} onClick={vi.fn()} />
+    </LocaleProvider>)
+    const last = render(false)
+    expect(last).toContain(locale === 'en' ? 'Save changes' : '保存更改')
+    expect(last).not.toMatch(/arrow-right|下一条|Next/)
+    const next = render(true)
+    expect(next).toContain(locale === 'en' ? 'Save &amp; Next' : '保存并下一条')
+    expect(next).toContain('arrow-right')
+  })
+
   it('uses J/K only outside text controls, including nested editable content and composition', () => {
     class Element {
       isContentEditable = false

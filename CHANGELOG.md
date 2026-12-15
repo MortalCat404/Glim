@@ -96,3 +96,15 @@ All notable changes to Glim are recorded here following
     safe `?next=` login return-to paths, actionable SVG/upload & AI error mapping + AI Test Connection button,
     bilingual audit labels + actor display, `800px` sidebar & `390×844` mobile layout fixes, live compact
     motion previews in Collections, non-HTTPS `crypto.subtle` upload guard, and deduplicated `dominantColors` keys.
+- Design system convergence & UI visual polish (Round 1 + Round 2):
+  - Fixed global `[data-disabled]` selector dimming normal `cmdk` search results (`UI-01`) and scoped
+    `[data-license]` styling strictly to `.license-badge`/`.lic-corner` (`UI-06`).
+  - Calibrated dark/light WCAG >= 4.5:1 muted/placeholder text tokens, dedicated `--field-border`,
+    higher-contrast light amber `--accent-fg`, and compositor-only opacity theme transitions.
+  - Added unified UI primitives (`Select`, `Textarea`, `Badge`/`FilterChip`/`ChoiceChip`, `PageShell`/`PageHeader`,
+    `LicenseSelect`, `useMediaQuery`) and converged the two competing Toast systems into a single Base UI
+    `ToastProvider`, with clean dialog panel initial focus.
+  - Polished Reference Basket (deduplicated codes, motion icon tiles, numbered conflict attribution, read-only
+    preview copy), Detail Drawer (flex-expanded prompt editor, 3+2 exclusion chips), Inbox last-item CTA,
+    Admin form alignment, unified Chinese terminology (`引用篮`/`合集`/`Agent`/`收藏理由`), and `390×844`
+    mobile layouts (2-row Library controls at `y=181px`, stacked Audit Log cards, spacious mobile Topbar).

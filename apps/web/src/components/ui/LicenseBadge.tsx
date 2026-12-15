@@ -1,4 +1,5 @@
 import { LicenseTypeSchema, type LicenseType } from '@glim/contracts'
+import { Select } from './Select.js'
 import { useLocale, type MessageKey } from '../../i18n/locale.js'
 
 const labels = {
@@ -20,10 +21,11 @@ export function LicenseSelect({ value, onChange, disabled }: {
 }) {
   const { t } = useLocale()
   return <label className="field">{t('license_type')}
-    <select name="licenseType" className="input" data-license={value} value={value} disabled={disabled}
+    <Select name="licenseType" data-license={value} value={value} disabled={disabled}
+      indicator={value === 'CONFIDENTIAL' ? 'danger' : value === 'EXTERNAL_INSPIRATION' ? 'warn' : 'ok'}
       onChange={event => onChange(LicenseTypeSchema.parse(event.target.value))}>
       {LicenseTypeSchema.options.map(item => <option key={item} value={item}>{t(labels[item])}</option>)}
-    </select>
+    </Select>
   </label>
 }
 

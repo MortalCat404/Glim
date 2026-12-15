@@ -331,13 +331,18 @@
   .btn.capture, .btn.basket { width: 34px; padding: 0; }
   .auth-card { padding: 24px 20px; }
   .auth-tools { right: 16px; }
-  .input { font-size: 16px; height: 40px; }
-  .password-wrap .btn { top: 3px; }
+  .input { font-size: 16px; }
   .page, .page.discover { padding: 18px 14px 96px; }
   .page h1 { font-size: 22px; }
   .discover h1 { font-size: 13px; margin-bottom: 14px; }
   .empty-state { padding: 32px 20px; }
   .sidebar[data-mode="drawer"] .nav-link { height: 38px; }
+}
+@media (max-width: 640px) {
+  .topbar :is(.btn, .search-box) { width: 40px; height: 40px; padding: 0; border-radius: 10px; }
+  .topbar .btn.avatar { border-radius: 50%; }
+  .topbar svg.lucide { width: 18px; height: 18px; }
+  .menu:has(.account-summary) .menu-item { min-height: 40px; }
 }
 @media (max-width: 380px) {
   .topbar .brand-mark { display: none; }
@@ -348,3 +353,19 @@
 /* A stacked confirmation can have its own scrim. Blur only the frontmost portal. */
 body > :has(> :is(.ref-scrim, .dialog-backdrop)):has(~ * > :is(.ref-scrim, .dialog-backdrop[data-open]))
   > :is(.ref-scrim, .dialog-backdrop) { backdrop-filter: none; }
+
+.page-shell {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding: 28px 28px 96px;
+}
+.page-header, .page-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page-header { justify-content: space-between; min-height: 36px; }
+.page-header h1 { font-size: 28px; line-height: 36px; font-weight: 650; letter-spacing: -.02em; }
+.page-header p { color: var(--text-2); margin-top: 4px; }
+@media (max-width: 640px) {
+  .page-shell { padding: 18px 14px 72px; gap: 16px; }
+  .page-header h1 { font-size: 24px; line-height: 32px; }
+}

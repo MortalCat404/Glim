@@ -7,13 +7,15 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { Minus, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FilterChip } from '../../components/ui/Badge.js'
+import { compactQuery, useMediaQuery } from '../../lib/useMediaQuery.js'
 import { domainList, sorts, validateFilters, type Filters } from '../../layouts/navigation.js'
 import { discoveryApi, useDebouncedTerm, type GalleryAsset, type SearchPage } from '../search/api.js'
 import { formatFacetTag, names, parseFacetTags, stylePresets, useCopy, usePresets } from '../search/copy.js'
 import { useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
 import { AssetCard, type GalleryActions } from './AssetCard.js'
-import { GalleryControls, usePureGallery } from './GalleryControls.js'
-import { InlineSmartTagBar, ProposeTag } from './InlineSmartTagBar.js'
+import { GalleryControls, GalleryViewToggle, usePureGallery } from './GalleryControls.js'
+import { InlineSmartTagBar, ProposeTag, ProposeTagDialog } from './InlineSmartTagBar.js'
 import '../search/search.css'
 
 export function applicableDomains(media?: MediaType): readonly DomainSlug[] {
@@ -132,6 +134,8 @@ export function LibraryPage({
 }: LibraryPageProps) {
   const { locale, t, copy } = useCopy()
   const view = usePureGallery()
+  const compact = useMediaQuery(compactQuery)
+  const [proposing, setProposing] = useState(false)
   const route = filters ?? validateFilters({
     media: initialMedia, domain: initialDomain, technique: initialTechniqueId, q: initialQuery,
   })
@@ -183,6 +187,9 @@ export function LibraryPage({
   const allStyles = [...new Set([...facets.styles, ...parseFacetTags(customStyles)])]
   const activeFacetCount = allUses.length + allStyles.length + (facets.licenseType ? 1 : 0)
 
+  const filterCount = activeFacetCount + (compact
+    ? effectiveDomains.length + excluded.length + Number(!!selected) + Number(!!query.trim()) : 0)
+
   const params = new URLSearchParams({ sort, limit: '36' })
   if (term) params.set('query', term)
   if (media) params.set('mediaType', media)
@@ -229,102 +236,151 @@ export function LibraryPage({
     )
   }
 
+  const localSearch = (
+    <label className="gl-query gl-inline-query">
+      <Search />
+      <input type="search" aria-label={copy.filterResults} maxLength={256}
+        value={query} placeholder={copy.filterResults} onChange={event => change({ query: event.target.value })} />
+    </label>
+  )
+  const domainChips = (
+    <>
+      {applicableDomains(media).map(value => {
+        const pressed = effectiveDomains.includes(value)
+        return (
+          <FilterChip data-domain={value} key={value}
+            selected={pressed} onClick={() => {
+              change({ selected: undefined, selectedDomains: pressed
+                ? effectiveDomains.filter(s => s !== value) : [...effectiveDomains, value] })
+            }}><i className="domain-dot" />{t(value)}</FilterChip>
+        )
+      })}
+    </>
+  )
+  const techniqueFilters = <>
+    {snapshot.isError && <button type="button" className="gl-link" onClick={() => void snapshot.refetch()}>{t('retry')}</button>}
+    {!!first?.matchedTechniques.length && (
+      <div className="gl-line">
+        <span className="gl-meta-label">{copy.matches}</span>
+        {first.matchedTechniques.map(pill)}
+      </div>
+    )}
+    {(effectiveDomains.length > 0 || excluded.length > 0) && (
+      <div className="gl-subtechs">
+        {effectiveDomains.length === 1 && (
+          <span className="gl-subtech-dom">{t(effectiveDomains[0]!)} ›</span>
+        )}
+        <div className="gl-line">
+          {techniques.filter(row => effectiveDomainIds.has(row.domainId) || excluded.includes(row.id)).map(pill)}
+        </div>
+        {!compact && !active && !!domains.length && <ProposeTag domains={domains} domainId={primaryDomainId} />}
+      </div>
+    )}
+  </>
+  const filterMenu = (
+    <Popover.Root open={facetOpen} onOpenChange={setFacetOpen}>
+      <Popover.Trigger render={
+        <button type="button" className={filterCount > 0 ? 'gl-pill is-active' : 'gl-pill'}
+          aria-expanded={facetOpen}>
+          <SlidersHorizontal />{copy.filters}{filterCount > 0 && <span className="gl-filter-count">{filterCount}</span>}
+        </button>
+      } />
+      <Popover.Portal>
+        <Popover.Positioner className="popover-positioner" sideOffset={8} align="end">
+          <Popover.Popup className="gl-fpanel" aria-label={copy.filters}>
+            {compact && <>
+              {localSearch}
+              <div className="gl-line" role="group" aria-label={t('domains')}>{domainChips}</div>
+              {techniqueFilters}
+              {!!domains.length && <button className="gl-link gl-propose" type="button"
+                onClick={() => { setFacetOpen(false); setProposing(true) }}><Plus />{copy.propose}</button>}
+            </>}
+            <div className="gl-fgrp">
+              <span>{copy.uses}</span>
+              <div className="gl-fchips">
+                {copy.usePresets.map(({ slug, zh, en }) => (
+                  <FilterChip key={slug}
+                    selected={facets.uses.includes(slug)}
+                    onClick={() => setFacets(f => ({ ...f, uses: toggleArray(f.uses, slug) }))}>
+                    {locale === 'en' ? en : zh}
+                  </FilterChip>
+                ))}
+                <input className="input gl-finput" value={facets.customUse} placeholder={copy.tagsHint} maxLength={128}
+                  aria-label={copy.uses} onChange={e => setFacets(f => ({ ...f, customUse: e.target.value }))} />
+              </div>
+            </div>
+            <div className="gl-fgrp">
+              <span>{copy.styles}</span>
+              <div className="gl-fchips">
+                {copy.stylePresets.map(({ slug, zh, en }) => (
+                  <FilterChip key={slug}
+                    selected={facets.styles.includes(slug)}
+                    onClick={() => setFacets(f => ({ ...f, styles: toggleArray(f.styles, slug) }))}>
+                    {locale === 'en' ? en : zh}
+                  </FilterChip>
+                ))}
+                <input className="input gl-finput" value={facets.customStyle} placeholder={copy.tagsHint} maxLength={128}
+                  aria-label={copy.styles} onChange={e => setFacets(f => ({ ...f, customStyle: e.target.value }))} />
+              </div>
+            </div>
+            <div className="gl-fgrp">
+              <span>{copy.license}</span>
+              <div className="gl-fchips">
+                {LicenseTypeSchema.options.map(value => (
+                  <FilterChip key={value}
+                    selected={facets.licenseType === value}
+                    onClick={() => setFacets(f => ({ ...f, licenseType: f.licenseType === value ? '' : value }))}>
+                    {t(licenses[value])}
+                  </FilterChip>
+                ))}
+              </div>
+            </div>
+            <div className="gl-ffoot">
+              <span className="gl-fcount">{first ? `${first.totalCount} ${copy.results}` : ''}</span>
+              <button type="button" className="btn ghost sm" onClick={() => compact
+                ? change({ query: '', selectedDomains: [], selected: undefined, excluded: [], facets: blankFacets })
+                : setFacets(blankFacets)}>{copy.reset}</button>
+              <button type="button" className="btn sm" onClick={() => setFacetOpen(false)}>{copy.done}</button>
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+  const sortSelect = (
+    <select aria-label={copy.sort} className="gl-sort" value={sort}
+      onChange={event => change({ sort: sorts.find(key => key === event.target.value) ?? 'featured' })}>
+      {sorts.map(key =>
+        <option value={key} key={key}>{copy[key]}</option>)}
+    </select>
+  )
+  const resultCount = (
+    <span role="status">{first ? `${first.totalCount} ${copy.results}` : search.isPending ? copy.loading : null}</span>
+  )
+
   return (
     <div className="page gl-library">
+      {proposing && <ProposeTagDialog domains={domains} domainId={primaryDomainId} onClose={() => setProposing(false)} />}
       <header className="gl-filters gl-sticky-bar">
         <div className="gl-line gl-r1">
-          <GalleryControls {...view} media={media} setMedia={next => {
+          <GalleryControls compact={compact} {...view} media={media} setMedia={next => {
             const allowed = applicableDomains(next)
             change({ media: next, selectedDomains: effectiveDomains.filter(slug => allowed.includes(slug)),
               selected: activeDomainSlug && !allowed.includes(activeDomainSlug) ? undefined : selected, excluded: [] })
           }} />
-          <label className="gl-query gl-inline-query">
-            <Search />
-            <input type="search" aria-label={t('search')} maxLength={256}
-              value={query} placeholder={copy.search} onChange={event => change({ query: event.target.value })} />
-          </label>
+          {compact ? filterMenu : localSearch}
         </div>
+        {compact && <div className="gl-line gl-mobile-results">
+          {resultCount}
+          {sortSelect}
+          <GalleryViewToggle {...view} />
+        </div>}
+        {!compact && <div className="gl-line gl-domains" role="group" aria-label={t('domains')}>
+          {domainChips}
+          <div className="gl-line gl-bar-right">{filterMenu}{sortSelect}</div>
+        </div>}
 
-        <div className="gl-line gl-domains" role="group" aria-label={t('domains')}>
-          {applicableDomains(media).map(value => {
-            const pressed = effectiveDomains.includes(value)
-            return (
-              <button type="button" className="gl-pill" data-domain={value} key={value}
-                aria-expanded={pressed} aria-pressed={pressed} onClick={() => {
-                  change({ selected: undefined, selectedDomains: pressed
-                    ? effectiveDomains.filter(s => s !== value) : [...effectiveDomains, value] })
-                }}><i className="domain-dot" />{t(value)}</button>
-            )
-          })}
-          <div className="gl-line gl-bar-right">
-            <Popover.Root open={facetOpen} onOpenChange={setFacetOpen}>
-              <Popover.Trigger render={
-                <button type="button" className={activeFacetCount > 0 ? 'gl-pill is-active' : 'gl-pill'}
-                  aria-expanded={facetOpen}>
-                  <SlidersHorizontal />{copy.filters}{activeFacetCount > 0 ? ` · ${activeFacetCount}` : ''}
-                </button>
-              } />
-              <Popover.Portal>
-                <Popover.Positioner className="popover-positioner" sideOffset={8} align="end">
-                  <Popover.Popup className="gl-fpanel">
-                    <div className="gl-fgrp">
-                      <span>{copy.uses}</span>
-                      <div className="gl-fchips">
-                        {copy.usePresets.map(({ slug, zh, en }) => (
-                          <button type="button" key={slug} className="gl-pill sm"
-                            aria-pressed={facets.uses.includes(slug)}
-                            onClick={() => setFacets(f => ({ ...f, uses: toggleArray(f.uses, slug) }))}>
-                            {locale === 'en' ? en : zh}
-                          </button>
-                        ))}
-                        <input className="gl-finput" value={facets.customUse} placeholder={copy.tagsHint} maxLength={128}
-                          aria-label={copy.uses} onChange={e => setFacets(f => ({ ...f, customUse: e.target.value }))} />
-                      </div>
-                    </div>
-                    <div className="gl-fgrp">
-                      <span>{copy.styles}</span>
-                      <div className="gl-fchips">
-                        {copy.stylePresets.map(({ slug, zh, en }) => (
-                          <button type="button" key={slug} className="gl-pill sm"
-                            aria-pressed={facets.styles.includes(slug)}
-                            onClick={() => setFacets(f => ({ ...f, styles: toggleArray(f.styles, slug) }))}>
-                            {locale === 'en' ? en : zh}
-                          </button>
-                        ))}
-                        <input className="gl-finput" value={facets.customStyle} placeholder={copy.tagsHint} maxLength={128}
-                          aria-label={copy.styles} onChange={e => setFacets(f => ({ ...f, customStyle: e.target.value }))} />
-                      </div>
-                    </div>
-                    <div className="gl-fgrp">
-                      <span>{copy.license}</span>
-                      <div className="gl-fchips">
-                        {LicenseTypeSchema.options.map(value => (
-                          <button type="button" key={value} className="gl-pill sm"
-                            aria-pressed={facets.licenseType === value}
-                            onClick={() => setFacets(f => ({ ...f, licenseType: f.licenseType === value ? '' : value }))}>
-                            {t(licenses[value])}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="gl-ffoot">
-                      <span className="gl-fcount">{first ? `${first.totalCount} ${copy.results}` : ''}</span>
-                      <button type="button" className="btn ghost sm" onClick={() => setFacets(blankFacets)}>{copy.reset}</button>
-                      <button type="button" className="btn sm" onClick={() => setFacetOpen(false)}>{copy.done}</button>
-                    </div>
-                  </Popover.Popup>
-                </Popover.Positioner>
-              </Popover.Portal>
-            </Popover.Root>
-            <select aria-label={copy.sort} className="gl-sort" value={sort}
-              onChange={event => change({ sort: sorts.find(key => key === event.target.value) ?? 'featured' })}>
-              {sorts.map(key =>
-                <option value={key} key={key}>{copy[key]}</option>)}
-            </select>
-          </div>
-        </div>
-
-        {activeFacetCount > 0 && (
+        {!compact && activeFacetCount > 0 && (
           <div className="gl-line gl-r2">
             {facets.uses.map(tag => (
               <button type="button" key={'u-' + tag} className="gl-pill sm is-active"
@@ -347,27 +403,8 @@ export function LibraryPage({
             <button type="button" className="gl-link" onClick={reset}>{copy.reset}</button>
           </div>
         )}
-
-        {snapshot.isError && <button type="button" className="gl-link" onClick={() => void snapshot.refetch()}>{t('retry')}</button>}
-        {!!first?.matchedTechniques.length && (
-          <div className="gl-line">
-            <span className="gl-meta-label">{copy.matches}</span>
-            {first.matchedTechniques.map(pill)}
-          </div>
-        )}
       </header>
-
-      {(effectiveDomains.length > 0 || excluded.length > 0) && (
-        <div className="gl-subtechs">
-          {effectiveDomains.length === 1 && (
-            <span className="gl-subtech-dom">{t(effectiveDomains[0]!)} ›</span>
-          )}
-          <div className="gl-line">
-            {techniques.filter(row => effectiveDomainIds.has(row.domainId) || excluded.includes(row.id)).map(pill)}
-          </div>
-          {!active && !!domains.length && <ProposeTag domains={domains} domainId={primaryDomainId} />}
-        </div>
-      )}
+      {!compact && techniqueFilters}
 
       {active && (
         <div className="gl-knowledge-wrap">
@@ -377,13 +414,13 @@ export function LibraryPage({
         </div>
       )}
 
-      <div className="gl-line gl-results-bar">
-        <span role="status">{first ? `${first.totalCount} ${copy.results}` : search.isPending ? copy.loading : null}</span>
+      {!compact && <div className="gl-line gl-results-bar">
+        {resultCount}
         {!effectiveDomains.length && !active && !!domains.length && <ProposeTag domains={domains} />}
         {(query || media || effectiveDomains.length > 0 || selected || excluded.length > 0 || activeFacetCount > 0 || sort !== 'featured') && (
           <button type="button" className="gl-link" onClick={reset}>{copy.reset}</button>
         )}
-      </div>
+      </div>}
 
       {search.isError ? (
         <p role="alert">{t('request_failed')} <button type="button" className="gl-link"

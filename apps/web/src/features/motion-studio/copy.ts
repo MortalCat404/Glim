@@ -11,8 +11,8 @@ const zh = {
   invalidFile: '请选择不超过 200 MiB 的 MP4、MOV 或 WebM 录屏。',
   ideaBadge: '灵感便签 · 非可运行动效', trigger: '触发条件', change: '状态变化', endState: '最终落态',
   triggerHint: '按住收藏按钮', changeHint: '图标缩小，松开时轻轻回弹', endHint: '图标恢复原尺寸，保持选中',
-  incomplete: '请填写触发条件、状态变化和最终落态。', title: '标题', why: '保存理由',
-  titleHint: '给动效起个名字', whyHint: '哪一处交互值得借鉴？', license: '授权类型', destination: '保存位置',
+  incomplete: '请填写触发条件、状态变化和最终落态。', title: '标题', why: '收藏理由',
+  titleHint: '给动效起个名字', whyHint: '哪一处交互值得借鉴？', destination: '保存位置',
   draft: '个人草稿', team: '团队公开', save: '保存动效', saveNote: '保存便签', saving: '正在保存…', saved: '已保存',
   partial: '录屏已保存，参数尚未写入。重试即可补全，无需重新上传。', open: '查看素材',
 }
@@ -29,7 +29,7 @@ const copy = { 'zh-CN': zh, en: {
   triggerHint: 'Hold the save button', changeHint: 'The icon shrinks and springs back on release',
   endHint: 'The icon returns to full size and stays selected', incomplete: 'Fill in all three parts of the idea.',
   title: 'Title', why: 'Why saved', titleHint: 'Name this motion', whyHint: 'What makes this interaction worth saving?',
-  license: 'License', destination: 'Destination', draft: 'Personal draft', team: 'Team library', save: 'Save motion',
+  destination: 'Destination', draft: 'Personal draft', team: 'Team library', save: 'Save motion',
   saveNote: 'Save note', saving: 'Saving…', saved: 'Saved',
   partial: 'Recording saved. Retry to attach the parameters without uploading again.', open: 'Open reference',
 } satisfies typeof zh }

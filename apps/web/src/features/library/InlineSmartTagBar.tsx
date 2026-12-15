@@ -2,6 +2,9 @@ import type { DomainDto, TechniqueDto } from '@glim/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Columns2, Copy, GitMerge, Plus, ShoppingBasket } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
+import { Select } from '../../components/ui/Select.js'
+import { Input } from '../../components/ui/Input.js'
+import { Textarea } from '../../components/ui/Textarea.js'
 import { Dialog } from '../../components/ui/Dialog.js'
 import { discoveryApi, type TechniqueDetail } from '../search/api.js'
 import { names, summary, useCopy } from '../search/copy.js'
@@ -9,8 +12,21 @@ import { invalidateDiscovery } from '../search/useDomainEventsInvalidation.js'
 import { MediaCanvas, type GalleryActions } from './AssetCard.js'
 
 export function ProposeTag({ domains, domainId, compact }: { domains: DomainDto[]; domainId?: string | undefined; compact?: boolean }) {
-  const { locale, copy, t } = useCopy()
+  const { copy } = useCopy()
   const [open, setOpen] = useState(false)
+  return <>
+    <button type="button" className="gl-pill" title={copy.propose} aria-label={copy.propose}
+      onClick={() => setOpen(true)}>
+      <Plus />{!compact && copy.propose}
+    </button>
+    {open && <ProposeTagDialog domains={domains} domainId={domainId} onClose={() => setOpen(false)} />}
+  </>
+}
+
+export function ProposeTagDialog({ domains, domainId, onClose }: {
+  domains: DomainDto[]; domainId?: string | undefined; onClose: () => void
+}) {
+  const { locale, copy, t } = useCopy()
   const client = useQueryClient()
   const mutation = useMutation({
     mutationFn: (body: object) => discoveryApi<TechniqueDto>('/techniques/propose', undefined, body),
@@ -27,25 +43,19 @@ export function ProposeTag({ domains, domainId, compact }: { domains: DomainDto[
     }
     mutation.mutate(body)
   }
-  return <>
-    <button type="button" className="gl-pill" title={copy.propose} aria-label={copy.propose}
-      onClick={() => { mutation.reset(); setOpen(true) }}>
-      <Plus />{!compact && copy.propose}
-    </button>
-    <Dialog title={copy.propose} open={open} onClose={() => setOpen(false)}>
-      {mutation.isSuccess ? <p role="status">{copy.submitted}</p> : <form className="gl-form" onSubmit={submit}>
-        <label>{t('domains')}<select name="domainId" defaultValue={domainId} required>
-          {domains.map(domain => <option key={domain.id} value={domain.id}>{t(domain.slug)}</option>)}
-        </select></label>
-        <label>{copy.nameZh}<input name="nameZh" maxLength={120} /></label>
-        <label>{copy.nameEn}<input name="nameEn" maxLength={120} /></label>
-        <small>{copy.languageHint}</small>
-        <label>{copy.description}<textarea name={locale === 'en' ? 'summaryEn' : 'summaryZh'} maxLength={2000} /></label>
-        {mutation.isError && <p role="alert">{t('request_failed')}</p>}
-        <button type="submit" className="btn primary" disabled={mutation.isPending}>{copy.submit}</button>
-      </form>}
-    </Dialog>
-  </>
+  return <Dialog title={copy.propose} open onClose={onClose}>
+    {mutation.isSuccess ? <p role="status">{copy.submitted}</p> : <form className="gl-form" onSubmit={submit}>
+      <label className="field">{t('domains')}<Select name="domainId" defaultValue={domainId} required>
+        {domains.map(domain => <option key={domain.id} value={domain.id}>{t(domain.slug)}</option>)}
+      </Select></label>
+      <label className="field">{copy.nameZh}<Input name="nameZh" maxLength={120} /></label>
+      <label className="field">{copy.nameEn}<Input name="nameEn" maxLength={120} /></label>
+      <small>{copy.languageHint}</small>
+      <label className="field">{copy.description}<Textarea name={locale === 'en' ? 'summaryEn' : 'summaryZh'} maxLength={2000} /></label>
+      {mutation.isError && <p role="alert">{t('request_failed')}</p>}
+      <button type="submit" className="btn primary" disabled={mutation.isPending}>{copy.submit}</button>
+    </form>}
+  </Dialog>
 }
 
 function MergeTag({ technique, techniques, onSelect }: {
@@ -73,11 +83,11 @@ function MergeTag({ technique, techniques, onSelect }: {
         mutation.mutate(String(new FormData(event.currentTarget).get('targetId')))
       }}>
         <strong>{names(technique, locale)[0]}</strong>
-        <label>{copy.destination}<select required name="targetId" defaultValue="">
+        <label className="field">{copy.destination}<Select required name="targetId" defaultValue="">
           <option value="" disabled>—</option>
           {techniques.filter(row => row.id !== technique.id && row.status === 'ACTIVE').map(row =>
             <option key={row.id} value={row.id}>{names(row, locale)[0]} · {row.code}</option>)}
-        </select></label>
+        </Select></label>
         <p>{copy.mergeHint}</p>
         {mutation.isError && <p role="alert">{t('request_failed')}</p>}
         <button className="btn primary" type="submit" disabled={mutation.isPending}>{copy.confirm}</button>
@@ -170,6 +180,8 @@ export function InlineSmartTagBar({ technique, techniques, domains, onSelectTech
           aria-pressed={item.id === targetId} onClick={() => setComparisonId(item.id)}>{names(item, locale)[0]}</button>)}
       </div>
       <div className="gl-comparison gl-pair">
+        <p className="gl-distinction">{locale === 'en' ? comparison.comparisonNoteEn || comparison.comparisonNoteZh
+          : comparison.comparisonNoteZh || comparison.comparisonNoteEn}</p>
         {[technique, comparison.target].map((item, i) => {
           const preview = i === 0 ? data?.demoAsset : !target.isError && target.data?.demoAsset
           return <div key={item.id} className="gl-pair-item">
@@ -178,14 +190,12 @@ export function InlineSmartTagBar({ technique, techniques, domains, onSelectTech
                 : <span>{i === 1 && target.isPending ? copy.loading : copy.missing}</span>}
             </div>
             <div>
-              {i === 0 ? <strong>{primary}</strong> :
-                <button className="gl-link" onClick={() => onSelectTechnique(item.id)}>{names(item, locale)[0]}</button>}
+              <h3>{i === 0 ? primary :
+                <button className="gl-link" onClick={() => onSelectTechnique(item.id)}>{names(item, locale)[0]}</button>}</h3>
               <p>{summary(item, locale)}</p>
             </div>
           </div>
         })}
-        <p>{locale === 'en' ? comparison.comparisonNoteEn || comparison.comparisonNoteZh
-          : comparison.comparisonNoteZh || comparison.comparisonNoteEn}</p>
       </div>
     </section>}
     {drawer === 'guide' && <div className="gl-comparison">

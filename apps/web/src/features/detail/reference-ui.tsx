@@ -4,7 +4,10 @@ import {
   type PromptReferenceItemInput, type PromptTarget,
 } from '@glim/contracts'
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ChoiceChip } from '../../components/ui/Badge.js'
+import { Select } from '../../components/ui/Select.js'
+import { dismissToast, pushToast, type ToastAction } from '../../components/ui/Toast.js'
 import { Button } from '../../components/ui/Button.js'
 import { playbackCoordinator } from '../../lib/playback/coordinator.js'
 import { copy, useCopy } from './copy.js'
@@ -74,6 +77,7 @@ export function ReferencePanel({
 }) {
   const { t } = useCopy()
   const panelId = useId()
+  const panel = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (assetId) return
     playbackCoordinator.enterDetailMutex(panelId)
@@ -88,7 +92,7 @@ export function ReferencePanel({
     <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="ref-scrim" />
-        <Dialog.Popup className={panelClass} initialFocus={initialFocus} data-glim-reference={assetId}>
+        <Dialog.Popup className={panelClass} ref={panel} tabIndex={-1} initialFocus={initialFocus ?? panel} data-glim-reference={assetId}>
           <header className="ref-heading">
             <div className="ref-heading-main">
               <Dialog.Title>{title}</Dialog.Title>
@@ -149,12 +153,10 @@ export function DimensionFields({ item, onChange, auto = false, scopedDomains }:
       </fieldset>
       <fieldset>
         <legend>{t('avoid')}</legend>
-        <div className="ref-row">
+        <div className="ref-choices">
           {AVOID_KEYS.map(key => (
-            <label key={key}>
-              <input type="checkbox" checked={avoid.includes(key)}
-                onChange={() => onChange({ ...item, doNotBorrow: toggle(avoid, key) })} />{t(key)}
-            </label>
+            <ChoiceChip key={key} selected={avoid.includes(key)}
+              onClick={() => onChange({ ...item, doNotBorrow: toggle(avoid, key) })}>{t(key)}</ChoiceChip>
           ))}
         </div>
       </fieldset>
@@ -166,17 +168,25 @@ export function TargetField({ value, onChange }: { value: PromptTarget; onChange
   const { t } = useCopy()
   return (
     <label className="field">{t('target')}
-      <select className="input" value={value} onChange={e => onChange(PromptTargetSchema.parse(e.target.value))}>
+      <Select value={value} onChange={e => onChange(PromptTargetSchema.parse(e.target.value))}>
         {PromptTargetSchema.options.map(target => <option key={target} value={target}>{t(target)}</option>)}
-      </select>
+      </Select>
     </label>
   )
 }
 
-export function ConflictWarnings({ warnings, inspiration = false }: {
-  warnings: PromptConflictWarning[]; inspiration?: boolean
+export function ConflictWarnings({ warnings, inspiration = false, items = [] }: {
+  warnings: PromptConflictWarning[]; inspiration?: boolean; items?: readonly PromptReferenceItemInput[]
 }) {
-  const { t } = useCopy()
+  const { t, locale } = useCopy()
+  function affected(warning: PromptConflictWarning) {
+    const numbers = items.flatMap(({ assetId }, index) => warning.assetIds.includes(assetId) ? [index + 1] : [])
+    if (!numbers.length) return null
+    // The basket holds at most 20 items, matching the Unicode circled digits ①–⑳.
+    const list = locale === 'en' ? numbers.map(n => '#' + n).join(', ')
+      : numbers.map(n => String.fromCodePoint(0x2460 + n - 1)).join('、')
+    return <strong className="ref-affected">{t('affects')} {list}</strong>
+  }
   const showInspo = inspiration || warnings.some(w => w.code === 'INSPIRATION_GUARDRAIL')
   const others = warnings.filter(w => w.code !== 'INSPIRATION_GUARDRAIL')
   if (!showInspo && !others.length) return <div className="ref-notices" aria-live="polite" />
@@ -189,57 +199,25 @@ export function ConflictWarnings({ warnings, inspiration = false }: {
       )}
       {others.map(w => (
         <p key={w.code} data-warning={w.code}>
-          <AlertTriangle /><span>{w.message}</span>
+          <AlertTriangle /><span>{w.message}{affected(w)}</span>
         </p>
       ))}
     </div>
   )
 }
 
-export interface FeedbackAction {
-  label: string
-  onClick: () => void
-}
+export type FeedbackAction = ToastAction
 
-type ActiveToast = { id: number; owner: string; text: string; action?: FeedbackAction }
-let currentToast: ActiveToast | null = null
-let toastSeq = 0
-let toastTimer: ReturnType<typeof setTimeout> | undefined
-const toastListeners = new Set<() => void>()
-
-function publishToast(next: ActiveToast | null) {
-  if (toastTimer) { clearTimeout(toastTimer); toastTimer = undefined }
-  currentToast = next
-  if (next) {
-    toastTimer = setTimeout(() => publishToast(null), 4000)
-  }
-  for (const listener of toastListeners) listener()
-}
-
-function subscribeToast(listener: () => void) {
-  toastListeners.add(listener)
-  return () => { toastListeners.delete(listener) }
+export function showReferenceToast(title: string, action?: ToastAction, id?: string) {
+  pushToast({ title, action }, id)
 }
 
 export function useFeedback() {
-  const owner = useId()
-  const active = useSyncExternalStore(subscribeToast, () => currentToast, () => null)
-  useEffect(() => () => { if (currentToast?.owner === owner) publishToast(null) }, [owner])
-  function notify(text: string, action?: FeedbackAction) {
-    publishToast(action ? { id: ++toastSeq, owner, text, action } : { id: ++toastSeq, owner, text })
+  // Undo and picker actions are tied to the invoking workspace.
+  const actionId = useId()
+  useEffect(() => () => dismissToast(actionId), [actionId])
+  function notify(text: string, action?: ToastAction) {
+    showReferenceToast(text, action, action ? actionId : undefined)
   }
-  const visible = active?.owner === owner ? active : null
-  return {
-    notify,
-    feedback: visible ? (
-      <div className="ref-toast" role="status" key={visible.id}>
-        <span>{visible.text}</span>
-        {visible.action && (
-          <button type="button" className="toast-action" onClick={() => { visible.action?.onClick(); publishToast(null) }}>
-            {visible.action.label}
-          </button>
-        )}
-      </div>
-    ) : null,
-  }
+  return { notify }
 }

@@ -22,7 +22,7 @@ const zh = {
   endpoint: '接口地址', model: '模型名称', key: 'API 密钥', configured: '已配置密钥', retain: '留空保留原密钥',
   clear: '清除已保存的密钥', frames: '最多帧数', confidence: '最低置信度', save: '保存设置', saved: '设置已保存',
   confidential: '保密与隐私', policy: '系统在四处检查素材权限。保密素材、封存期内的项目空间素材与个人草稿均不会发送到云端 AI。',
-  backfill: '补全历史素材', queued: '已加入队列', skipped: '已跳过保密素材',
+  backfill: '补全历史素材', enableFirst: '请先启用 AI 引擎，再补全历史素材。', queued: '已加入队列', skipped: '已跳过保密素材',
   baseUrl: '请填写不含账号、密码、查询参数和片段的接口地址。', saveFirst: '请先保存设置，再补全历史素材。',
 }
 const copy = { 'zh-CN': zh, en: {
@@ -47,7 +47,7 @@ const copy = { 'zh-CN': zh, en: {
   endpoint: 'Endpoint URL', model: 'Model name', key: 'API key', configured: 'Key configured', retain: 'Leave blank to keep the saved key',
   clear: 'Clear saved key', frames: 'Max frames', confidence: 'Minimum confidence', save: 'Save settings', saved: 'Settings saved',
   confidential: 'Confidentiality', policy: 'Four checkpoints keep confidential assets, embargoed project spaces and personal drafts out of cloud AI requests.',
-  backfill: 'Run backfill', queued: 'Queued', skipped: 'Confidential skipped',
+  backfill: 'Run backfill', enableFirst: 'Enable AI before running backfill.', queued: 'Queued', skipped: 'Confidential skipped',
   baseUrl: 'Enter a base URL without credentials, query parameters or a fragment.', saveFirst: 'Save settings before running backfill.',
 } satisfies typeof zh }
 export const useAdminCopy = () => copy[useLocale().locale]

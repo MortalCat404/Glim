@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Activity, KeyRound, Plug } from 'lucide-react'
 import { useState } from 'react'
+import { PageHeader, PageShell } from '../../components/ui/PageShell.js'
 import { useLocale } from '../../i18n/locale.js'
 import { ActivityTable, CopyButton, Grants, QueryState } from './Access.js'
 import { loadActivity } from './api.js'
@@ -46,13 +47,13 @@ export function AgentsPage() {
   const activity = useQuery({
     queryKey: ['agents', 'activity'], queryFn: ({ signal }) => loadActivity(signal), retry: false, gcTime: 0,
   })
-  return <div className="page access-page">
-    <h1>{t('agents')}</h1>
+  return <PageShell className="access-page">
+    <PageHeader title={t('agents')} />
     <QuickConnect />
     <section className="access-card"><h2><KeyRound />{c.grants}</h2><Grants /></section>
     <section className="access-card">
       <h2><Activity />{c.activity}</h2>
       {!activity.isError && activity.data?.length ? <ActivityTable rows={activity.data} /> : <QueryState query={activity} />}
     </section>
-  </div>
+  </PageShell>
 }

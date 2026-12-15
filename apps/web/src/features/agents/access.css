@@ -1,6 +1,5 @@
-.page.access-page { max-width: 1220px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
-.access-page h1 { margin-bottom: 0; }
-.access-page h2 { display: flex; align-items: center; gap: 9px; font-size: 18px; }
+.access-page { max-width: 1220px; }
+.access-page h2 { display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 650; }
 .access-page h2 svg.lucide { color: var(--brand-fg); width: 19px; height: 19px; }
 .access-card {
   display: grid;
@@ -9,7 +8,7 @@
   padding: clamp(16px, 2vw, 26px);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   border: 1px solid var(--line-2);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-panel);
 }
 .access-muted, .access-table small { color: var(--text-2); font-size: 13px; }
 .access-page code { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
@@ -37,15 +36,24 @@
 .access-table tr:last-child td { border: none; }
 .access-table small { display: block; margin-top: 3px; font-size: 12px; }
 .access-table time { display: inline-block; min-width: 96px; }
-.access-page .access-badge {
-  font-size: 12px;
-  padding: 2px 8px;
-  background: color-mix(in srgb, currentColor 7%, transparent);
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  border-radius: var(--r-xs);
-  color: var(--text-2);
-  white-space: nowrap;
+
+.activity-list { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.activity-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-panel);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
 }
-.access-badge:is([data-tone="active"], [data-tone="SUCCESS"]) { color: var(--ok); }
-.access-badge[data-tone="DENIED"] { color: var(--accent-fg); }
-.access-badge[data-tone="FAILED"] { color: var(--danger); }
+.activity-heading, .activity-meta, .activity-resource { display: flex; align-items: baseline; gap: 4px 10px; }
+.activity-heading, .activity-meta { justify-content: space-between; }
+.activity-heading .status-badge { flex: none; }
+.activity-meta, .activity-resource, .activity-list small { font-size: 12px; color: var(--text-2); }
+.activity-meta time { flex: none; }
+.activity-resource { flex-wrap: wrap; }
+.activity-list .audit-details { min-width: 0; }
+.activity-list .audit-details:empty { display: none; }
+.audit-details .status-badge { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }

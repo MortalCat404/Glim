@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../../i18n/locale.js'
 import { playbackCoordinator } from '../../../lib/playback/coordinator.js'
+import * as basketModule from '../../basket/basket-store.js'
+import * as previewModule from '../reference-api.js'
 import { basketStore } from '../../basket/basket-store.js'
 import { ReferenceBasketDrawer } from '../../basket/ReferenceBasketDrawer.js'
 import { AssetDetailDrawer } from '../AssetDetailDrawer.js'
@@ -120,7 +122,37 @@ describe('detail and basket', () => {
     expect(markup).toContain('Choose a pace')
     expect(markup).toContain('Choose a style')
     expect(markup.match(/INSPIRATION_GUARDRAIL/g)).toHaveLength(1)
-    expect(html(<ReferenceBasketDrawer open />)).toContain('参考篮')
+    expect(html(<ReferenceBasketDrawer open />)).toContain('引用篮')
+  })
+
+  it.each(['zh-CN', 'en'] as const)('renders one code per basket item, a preview and ordered conflict references in %s', locale => {
+    vi.stubGlobal('localStorage', { getItem: () => locale })
+    const second = randomUUID(), third = randomUUID(), hidden = randomUUID()
+    basketStore.replace([
+      { assetId: id, code: 'A-1001' },
+      { assetId: second, code: 'A-1002', title: 'A-1002', mediaType: 'VIDEO' },
+      { assetId: third, code: 'A-1003', title: 'Spring', mediaType: 'UI_MOTION', currentVersion: 1 },
+    ])
+    // SSR normally uses the empty basket snapshot.
+    vi.spyOn(basketModule, 'useBasket').mockReturnValue({ ...basketStore, ...basketStore.getSnapshot() })
+    vi.spyOn(previewModule, 'usePromptPreview').mockReturnValue({ key: 'preview', result: {
+      prompt: 'Compose', skeleton: { source: 'A', borrow: 'B', doNotBorrow: '', purpose: 'C', outputGuidance: 'D' },
+      warnings: [{ code: 'RHYTHM_CONFLICT', message: 'Pace', assetIds: [third, hidden, id] },
+        { code: 'STYLE_CONFLICT', message: 'Style', assetIds: [third, second] }],
+    } })
+    const markup = html(<ReferenceBasketDrawer open />)
+    const rows = markup.match(/<article .*?<\/article>/g) ?? []
+    expect(rows).toHaveLength(3)
+    rows.forEach((row, i) => expect(row.replace(/<[^>]*>/g, '').match(/A-\d+/g)).toEqual(['A-' + (1001 + i)]))
+    expect(rows[2]).toContain('Spring')
+    expect(rows[2]).toContain(locale === 'en' ? 'A-1003 · UI Motion' : 'A-1003 · UI 动效')
+    expect(rows[2]).toContain('bitem-motion')
+    expect(markup).not.toMatch(/<iframe|<textarea|<img|no-sandbox/)
+    expect(markup).toContain(locale === 'en' ? 'Combined prompt preview' : '组合提示词预览')
+    expect(markup).toContain('<pre class="ref-preview">Compose</pre>')
+    expect(markup).toContain(locale === 'en' ? 'Affects #1, #3' : '涉及参考 ①、③')
+    expect(markup).toContain(locale === 'en' ? 'Affects #2, #3' : '涉及参考 ②、③')
+    expect(markup).not.toContain(hidden)
   })
 
   it('decodes the 410 envelope, shows the archive record and never follows another asset', async () => {
@@ -172,6 +204,11 @@ it.each(['zh-CN', 'en'] as const)('renders a single color swatch, localized tags
   expect(markup.match(/class="detail-swatch"/g)).toHaveLength(1)
   for (const label of locale === 'en' ? ['Duration', 'Delay', 'Easing', 'Spring', 'Displacement', 'Loop', 'Feedback', 'Beat-sync']
     : ['时长', '延迟', '缓动', '弹簧', '位移', '循环', '反馈交互', '卡点节奏']) expect(markup).toContain(label)
+  const editable = html(<AssetDetailDrawer assetId={id} initialDetail={{ ...detail,
+    capabilities: { ...detail.capabilities, canExportPrompt: true },
+  }} onClose={vi.fn()} />)
+  expect(editable).toContain(locale === 'en' ? 'Edit prompt' : '编辑提示词')
+  expect(editable.match(/class="choice-chip"/g)).toHaveLength(5)
   const link = { ...detail, asset: { ...detail.asset, sourceUrl: 'https://example.org/page', width: null, sha256: null } }
   const bookmark = html(<AssetDetailDrawer assetId={id} initialDetail={link} onClose={vi.fn()} />)
   expect(bookmark).toContain('rel="noopener noreferrer"')

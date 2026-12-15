@@ -14,7 +14,7 @@ import { useFeedback } from './reference-ui.js'
 export function useReferenceActions(userId: string) {
   const { t } = useCopy()
   const queryClient = useQueryClient()
-  const { feedback, notify } = useFeedback()
+  const { notify } = useFeedback()
   const quick = useQuickCopy()
   const basket = useBasket()
   const [assetId, select] = useState<string>()
@@ -90,7 +90,7 @@ export function useReferenceActions(userId: string) {
               void queryClient.invalidateQueries({ queryKey: ['collections'] })
             }} />
         )}
-        {feedback}{quick.feedback}
+        {quick.feedback}
       </>
     ),
   }

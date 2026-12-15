@@ -6,7 +6,7 @@ const zh = {
   instructions: '选择客户端并复制配置。首次连接时，在浏览器中登录并确认权限。Glim 使用 OAuth 2.1 和 PKCE S256，无需静态 API 密钥。',
   client: '客户端', grants: '我的授权', member: '成员', scopes: '权限范围', created: '授权时间', last: '上次使用',
   status: '状态', active: '有效', expired: '已过期', revoked: '已撤销', revoke: '撤销', never: '尚未使用',
-  activity: '最近的智能体活动', time: '时间', tool: '工具', action: '操作', actor: '操作者',
+  activity: '最近 Agent 活动', time: '时间', tool: '工具', action: '操作', actor: '操作者',
   resource: '资源 / 错误码', outcome: '结果', details: '脱敏详情', empty: '暂无记录', loading: '正在加载…',
   SUCCESS: '成功', DENIED: '已拒绝', FAILED: '失败', confidential: '可读保密素材',
 }
@@ -29,7 +29,7 @@ const actions: Record<AuditAction, Label> = {
   PASSWORD_RESET_CREATE: ['生成密码重置链接', 'Created password reset link'],
   PASSWORD_RESET_CONSUME: ['重置密码', 'Reset password'],
   USER_ROLE_CHANGE: ['变更成员角色', 'Changed member role'], USER_STATUS_CHANGE: ['变更成员状态', 'Changed member status'],
-  GRANT_CREATE: ['授予智能体权限', 'Granted agent access'], GRANT_REVOKE: ['撤销智能体授权', 'Revoked agent access'],
+  GRANT_CREATE: ['授予 Agent 权限', 'Granted agent access'], GRANT_REVOKE: ['撤销 Agent 授权', 'Revoked agent access'],
   MCP_TOOL_CALL: ['调用 MCP 工具', 'Called MCP tool'], SPACE_UPDATE: ['更新空间', 'Updated space'],
   ASSET_CREATE: ['创建素材', 'Created asset'], ASSET_READ: ['查看素材', 'Viewed asset'],
   ASSET_UPDATE: ['更新素材', 'Updated asset'], ASSET_ARCHIVE: ['归档素材', 'Archived asset'],
@@ -45,7 +45,7 @@ const actions: Record<AuditAction, Label> = {
 type Resource = NonNullable<AuditLogDto['resourceType']>
 const resources: Record<Resource, Label> = {
   USER: ['成员', 'Member'], INVITE: ['邀请', 'Invitation'], PASSWORD_RESET: ['密码重置', 'Password reset'],
-  GRANT: ['智能体授权', 'Agent grant'], SPACE: ['空间', 'Space'], ASSET: ['素材', 'Asset'],
+  GRANT: ['Agent 授权', 'Agent grant'], SPACE: ['空间', 'Space'], ASSET: ['素材', 'Asset'],
   UPLOAD_SESSION: ['上传会话', 'Upload session'], ANNOTATION: ['标注', 'Annotation'], TECHNIQUE: ['技法', 'Technique'],
   COLLECTION: ['合集', 'Collection'], CITATION: ['引用', 'Citation'], SETTINGS: ['设置', 'Settings'],
 }

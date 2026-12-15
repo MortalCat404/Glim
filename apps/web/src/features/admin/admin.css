@@ -1,6 +1,6 @@
 .admin-form { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; }
 .admin-form > :is(label, div) { flex: 1 1 190px; min-width: 0; }
-.access-table select { min-width: 110px; }
+.access-table .select-wrap.sm { width: 140px; }
 .admin-link, .admin-engine { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .admin-engine > .field { max-width: 460px; }
 .admin-engine .access-row { align-self: center; }
@@ -16,9 +16,10 @@
   border-radius: var(--r-md);
   border: 1px solid var(--line-2);
 }
+.admin-privacy[data-disabled-mode="true"] { background: var(--surface-2); color: var(--text-2); }
 .admin-privacy svg { margin-top: 3px; }
 .admin-privacy p { color: var(--text); margin-top: 3px; }
-.admin-backfill { border-top: 1px solid var(--line-2); padding-top: 16px; }
+.access-row.admin-backfill { flex-direction: column; align-items: flex-start; border-top: 1px solid var(--line-2); padding-top: 16px; }
 .admin-proposal { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
 .admin-proposal > div:first-child { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
 .admin-proposal h3 { font-weight: 600; margin-block: 4px; }

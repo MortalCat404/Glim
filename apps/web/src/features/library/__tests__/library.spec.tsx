@@ -7,6 +7,7 @@ import { rgbaToThumbHash } from 'thumbhash'
 import { describe, expect, it, vi } from 'vitest'
 import { MotionSandbox } from '../../../components/sandbox/index.js'
 import { LocaleProvider } from '../../../i18n/locale.js'
+import * as viewport from '../../../lib/useMediaQuery.js'
 import { authApi } from '../../../lib/api-client.js'
 import { DiscoverPage } from '../../discover/DiscoverPage.js'
 import type { DiscoverFeed, TechniqueDetail } from '../../search/api.js'
@@ -46,6 +47,20 @@ describe('catalog presentation', () => {
     expect(expected).toHaveLength(count)
     const html = render(<LibraryPage initialMedia={media} />)
     expect([...html.matchAll(/data-domain="([^"]+)"/g)].map(match => match[1])).toEqual(expected)
+  })
+
+  it('keeps two compact rows and counts filters moved into the closed mobile popover', () => {
+    const compact = vi.spyOn(viewport, 'useMediaQuery').mockReturnValue(true)
+    try {
+      const html = render(<LibraryPage initialDomain={applicableDomains()[0]!} initialQuery="spring" />)
+      expect(html).toContain('class="gl-filter-count">2</span>')
+      expect(html).toContain('gl-mobile-results')
+      expect(html).toContain('gl-view-toggle')
+      expect(html).toContain('gl-sort')
+      expect(html).not.toMatch(/data-domain=|gl-inline-query|<kbd>V|aria-keyshortcuts="V"/)
+    } finally {
+      compact.mockRestore()
+    }
   })
 
   it('toggles Pure with V, ignoring editable targets, repeats, IME and modified shortcuts', () => {

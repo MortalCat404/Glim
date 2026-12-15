@@ -1,9 +1,11 @@
 import {
   SharePickResolutionSchema, type CollectionDto, type CompilePromptRequest,
 } from '@glim/contracts'
-import { ArrowUpRight, BookmarkPlus, Link, ShoppingBasket, Trash2 } from 'lucide-react'
+import { ArrowUpRight, BookmarkPlus, Link, MousePointerClick, ShoppingBasket, Trash2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../../components/ui/Button.js'
+import { useLocale } from '../../i18n/locale.js'
+import { mediaLabels } from '../../layouts/navigation.js'
 import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
 import { useCopyAction } from '../detail/ClipboardCopyFallbackDialog.js'
 import { useCopy } from '../detail/copy.js'
@@ -182,6 +184,7 @@ function BasketContents({
   onRemove: (item: BasketItem) => void
 }) {
   const { t } = useCopy()
+  const { t: label } = useLocale()
   const basket = useBasket()
   const preview = usePromptPreview(input.items.length ? input : null)
 
@@ -210,24 +213,29 @@ function BasketContents({
         <Button variant="ghost" size="sm" onClick={basket.clear}>{t('clear')}</Button>
       </div>
 
-      <ConflictWarnings warnings={preview?.result?.warnings ?? []}
+      <ConflictWarnings items={basket.items} warnings={preview?.result?.warnings ?? []}
         inspiration={basket.items.some(item => item.licenseType === 'EXTERNAL_INSPIRATION')} />
 
       <div className="ref-stack">
-        {basket.items.map((item, idx) => (
-          <article key={item.assetId} className="bitem">
+        {basket.items.map((item, idx) => {
+          const title = item.title?.trim()
+          const hasTitle = !!title && title !== item.code
+          const meta = [hasTitle && item.code, item.mediaType && label(mediaLabels[item.mediaType])].filter(Boolean)
+          return <article key={item.assetId} className="bitem">
             <div className="bitem-head">
               <span className="bitem-num">{idx + 1}</span>
-              {item.currentVersion && item.mediaType !== 'UI_MOTION' && (
+              {item.mediaType === 'UI_MOTION' ? (
+                <div className="bitem-thumb bitem-motion" aria-hidden="true"><MousePointerClick /></div>
+              ) : item.currentVersion && (
                 <div className="bitem-thumb">
                   <img src={`/media/${encodeURIComponent(item.assetId)}/thumb_480/${item.currentVersion}`}
-                    alt={item.title ?? item.code} loading="lazy" />
+                    alt="" loading="lazy" />
                 </div>
               )}
               <div className="bitem-info">
-                <span className="bitem-title">{item.title || item.code}</span>
+                <span className="bitem-title">{hasTitle ? title : item.code}</span>
                 <div className="bitem-meta">
-                  <span className="ref-code">{item.code}</span>
+                  {meta.length > 0 && <span>{meta.join(' · ')}</span>}
                   {item.segmentLabel && <span className="bitem-seg">{item.segmentLabel}</span>}
                   {item.licenseType && <LicenseBadge license={item.licenseType} />}
                 </div>
@@ -244,12 +252,12 @@ function BasketContents({
               <DimensionFields item={item} auto onChange={value => basket.add({ ...item, ...value })} />
             </details>
           </article>
-        ))}
+        })}
       </div>
 
       {preview?.error ? <p role="alert">{t('unavailable')}</p> : (
         <details>
-          <summary>{t('preview')}</summary>
+          <summary>{t('combinedPreview')}</summary>
           <pre className="ref-preview">{preview?.result?.prompt ?? t('compiling')}</pre>
         </details>
       )}

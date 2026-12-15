@@ -16,7 +16,7 @@
 
 :root {
   --brand: oklch(from #6c4acc l c h);
-  --brand-hi: oklch(from #8263df l c h);
+  --brand-hi: oklch(from #7a58d9 l c h);
   --accent: oklch(from #f2b476 l c h);
   --ease-out: cubic-bezier(.22, 1, .36, 1);
   --ease-io: cubic-bezier(.77, 0, .175, 1);
@@ -34,6 +34,11 @@
   --r-md: 12px;
   --r-lg: 16px;
   --r-xl: 20px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --radius-dialog: 16px;
+  --media-stage: #111526;
+  --media-letterbox: #09080d;
 }
 
 :root, [data-theme="dark"] {
@@ -50,7 +55,10 @@
   --line-3: rgb(240 236 248 / 22%);
   --text: oklch(from #f1eef7 l c h);
   --text-2: oklch(from #b2abc0 l c h);
-  --text-3: oklch(from #837b94 l c h);
+  --text-3: #988faa;
+  --text-placeholder: #988faa;
+  --field-border: #756c86;
+  --field-border-hover: #8d849f;
   --brand-fg: oklch(from #a992ff l c h);
   --brand-soft: oklch(from var(--brand) l c h / 16%);
   --brand-soft-2: oklch(from var(--brand) l c h / 28%);
@@ -82,11 +90,14 @@
   --line-3: rgb(48 37 55 / 24%);
   --text: oklch(from #2d2234 l c h);
   --text-2: oklch(from #5a5168 l c h);
-  --text-3: oklch(from #7d748b l c h);
+  --text-3: #6f657e;
+  --text-placeholder: #6f657e;
+  --field-border: #8a8198;
+  --field-border-hover: #6e647d;
   --brand-fg: oklch(from #5a39bf l c h);
   --brand-soft: oklch(from var(--brand) l c h / 9%);
   --brand-soft-2: oklch(from var(--brand) l c h / 18%);
-  --accent-fg: oklch(from #ae6319 l c h);
+  --accent-fg: oklch(from #8d4c12 l c h);
   --accent-soft: oklch(from var(--accent) l c h / 22%);
   --ok: oklch(from #19794b l c h);
   --ok-soft: rgb(61 186 126 / 12%);
@@ -109,7 +120,7 @@
     -webkit-font-smoothing: antialiased;
   }
   button, [role="menuitem"] { cursor: pointer; }
-  button:disabled, [data-disabled] { cursor: default; opacity: .5; }
+  button:disabled, [data-disabled=""], [data-disabled="true"], [aria-disabled="true"] { cursor: default; opacity: .5; }
   :focus-visible { outline: 2px solid var(--brand-fg); outline-offset: 2px; }
   ::selection { background: var(--brand-soft-2); }
   svg.lucide { width: 16px; height: 16px; flex: none; stroke-width: 1.75; }
@@ -129,14 +140,12 @@
   }
 }
 
-/* Theme Circular Reveal (View Transitions API) */
-::view-transition-old(root),
-::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-::view-transition-old(root) { z-index: 1; }
-::view-transition-new(root) { z-index: 2; }
-html.theme-rm-fade::view-transition-old(root) { animation: glimThemeFadeOut .2s ease both; }
-html.theme-rm-fade::view-transition-new(root) { animation: glimThemeFadeIn .2s ease both; }
-@keyframes glimThemeFadeOut { from { opacity: 1; } to { opacity: 0; } }
+/* Crossfade only the new root snapshot. Reduced motion switches synchronously. */
+html.theme-switching::view-transition-old(root),
+html.theme-switching::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-switching::view-transition-new(root) { animation: glimThemeFadeIn .18s ease both; }
+}
 @keyframes glimThemeFadeIn { from { opacity: 0; } to { opacity: 1; } }
 html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; }
 
