@@ -7,6 +7,7 @@ import { ToastProvider } from './components/ui/Toast.js'
 import { LocaleProvider } from './i18n/locale.js'
 import { validateFilters } from './layouts/navigation.js'
 import { AuthPage } from './routes/auth/AuthPage.js'
+import { OAuthConsentPage } from './routes/auth/OAuthConsentPage.js'
 import { ThemeProvider } from './styles/theme.js'
 
 const client = new QueryClient()
@@ -31,6 +32,9 @@ const reset = createRoute({
     return <AuthPage mode="reset" key={token} token={token} />
   },
 })
+const oauthConsent = createRoute({
+  getParentRoute: () => root, path: '/oauth/consent', component: () => <OAuthConsentPage />,
+})
 const workspace = createRoute({
   getParentRoute: () => root, id: 'workspace',
   component: lazyRouteComponent(() => import('./routes/Workspace.js'), 'Workspace'),
@@ -42,7 +46,7 @@ const pages = (['discover', 'library', 'inbox', 'collections', 'agents', 'admin'
     validateSearch: validateFilters,
     component: () => <WorkspacePage page={page} />,
   }))
-const routeTree = root.addChildren([index, login, invite, reset, workspace.addChildren(pages)])
+const routeTree = root.addChildren([index, login, invite, reset, oauthConsent, workspace.addChildren(pages)])
 const router = createRouter({ routeTree, defaultGcTime: 0, defaultPreload: false })
 
 declare module '@tanstack/react-router' {

@@ -489,4 +489,59 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 auth and immediate rev
     }
     expect(serialized).not.toMatch(/\/invite\/|\/reset-password\/|Bearer /)
   })
+
+  it('serves authenticated OAuth client metadata and completes interactive deny and scope-subset consent', async () => {
+    const { cookie } = await member()
+    expect((await app.request(`/api/v1/oauth/clients/${client.clientId}`)).status).toBe(401)
+    expect((await app.request('/api/v1/oauth/clients/missing-client', { headers: { cookie } })).status).toBe(404)
+    const info = await app.request(`/api/v1/oauth/clients/${client.clientId}`, { headers: { cookie } })
+    expect(info.status).toBe(200)
+    expect(info.headers.get('cache-control')).toBe('private, no-store')
+    expect(await info.json()).toEqual({ clientId: client.clientId, name: client.name })
+
+    const verifier = newToken()
+    const state = newToken()
+    const query = new URLSearchParams({
+      client_id: client.clientId, redirect_uri: redirectUri, response_type: 'code', state,
+      resource, scope: 'glim:read glim:cite offline_access', code_challenge_method: 'S256',
+      code_challenge: challenge(verifier),
+    })
+
+    // Unauthenticated authorize redirects to /login with signed continuation params.
+    const unauth = await dispatch('/oauth2/authorize?' + query, { headers: { accept: 'application/json' } })
+    expect(unauth.status).toBe(200)
+    const loginRedirect = new URL(redirect.parse(await unauth.json()).url, origin)
+    expect(loginRedirect.pathname).toBe('/login')
+    expect(loginRedirect.searchParams.get('client_id')).toBe(client.clientId)
+    expect(loginRedirect.searchParams.get('sig')).toBeTruthy()
+
+    // Authenticated authorize redirects to /oauth/consent; deny returns access_denied.
+    const authz = await dispatch('/oauth2/authorize?' + query, { headers: { cookie, accept: 'application/json' } })
+    expect(authz.status).toBe(200)
+    const consentUrl = new URL(redirect.parse(await authz.json()).url, origin)
+    expect(consentUrl.pathname).toBe('/oauth/consent')
+    const denied = await dispatch('/oauth2/consent', json({ accept: false, oauth_query: consentUrl.search.slice(1) }, cookie))
+    expect(denied.status).toBe(200)
+    const deniedUrl = new URL(redirect.parse(await denied.json()).url)
+    expect(deniedUrl.origin + deniedUrl.pathname).toBe(redirectUri)
+    expect(deniedUrl.searchParams.get('error')).toBe('access_denied')
+    expect(deniedUrl.searchParams.get('state')).toBe(state)
+
+    // Approving a reduced scope subset ('glim:read') restricts the issued grant to only 'glim:read'.
+    const authz2 = await dispatch('/oauth2/authorize?' + query, { headers: { cookie, accept: 'application/json' } })
+    const consentUrl2 = new URL(redirect.parse(await authz2.json()).url, origin)
+    const approved = await dispatch('/oauth2/consent',
+      json({ accept: true, scope: 'glim:read', oauth_query: consentUrl2.search.slice(1) }, cookie))
+    expect(approved.status).toBe(200)
+    const approvedUrl = new URL(redirect.parse(await approved.json()).url)
+    const code = z.string().parse(approvedUrl.searchParams.get('code'))
+    const issued = await dispatch('/oauth2/token', exchange({
+      grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier,
+    }))
+    expect(issued.status).toBe(200)
+    const issuedBody = z.object({ access_token: z.string(), scope: z.string() }).parse(await issued.json())
+    expect(issuedBody.scope.split(' ')).toEqual(['glim:read'])
+    const actor = await resolveMcpActor(rpc('ping', issuedBody.access_token), db, config)
+    expect(actor.scopes).toEqual(['glim:read'])
+  })
 })

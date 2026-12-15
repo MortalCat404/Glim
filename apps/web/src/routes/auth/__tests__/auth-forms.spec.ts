@@ -1,9 +1,16 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { PASSWORD_MIN_LENGTH, type ErrorCode } from '@glim/contracts'
+import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from '@tanstack/react-router'
 import { describe, expect, it, vi } from 'vitest'
 import en from '../../../../messages/en.json' with { type: 'json' }
 import zh from '../../../../messages/zh-CN.json' with { type: 'json' }
+import { LocaleProvider } from '../../../i18n/locale.js'
 import { m } from '../../../i18n/paraglide/messages.js'
 import { ApiClientError, authApi } from '../../../lib/api-client.js'
+import { ThemeProvider } from '../../../styles/theme.js'
+import { OAuthConsentPage } from '../OAuthConsentPage.js'
+import { isAllowedOAuthRedirect, parseConsentQuery, resolveLoginReturnTarget } from '../oauth-consent.js'
 import { authErrorKey, validateAuthForm } from '../validators.js'
 
 const password = 'x'.repeat(10)
@@ -83,5 +90,82 @@ describe('invite-only sign in', () => {
       expect(m[key]({}, { locale: 'en' })).toBe(en[key])
       expect(m[key]({}, { locale: 'zh-CN' })).toBe(zh[key])
     }
+  })
+})
+
+describe('OAuth 2.1 consent helpers & screen', () => {
+  const futureExp = String(Math.floor(Date.now() / 1000) + 300)
+  const validChallenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
+  const validQuery = '?' + new URLSearchParams({
+    client_id: 'glim-gemini',
+    redirect_uri: 'http://127.0.0.1:8765/oauth/callback',
+    response_type: 'code',
+    scope: 'glim:read glim:cite offline_access',
+    resource: 'http://glim.localhost:5173/mcp',
+    code_challenge_method: 'S256',
+    code_challenge: validChallenge,
+    sig: 'signed-hmac-value',
+    exp: futureExp,
+  }).toString()
+
+  it('validates loopback callbacks, expiry and scopes on consent URLs', () => {
+    const ok = parseConsentQuery(validQuery)
+    expect(ok.ok).toBe(true)
+    if (ok.ok) {
+      expect(ok.data.clientId).toBe('glim-gemini')
+      expect(ok.data.callbackDisplay).toBe('127.0.0.1:8765/oauth/callback')
+      expect(ok.data.scopes).toEqual(['glim:read', 'glim:cite', 'offline_access'])
+    }
+    expect(parseConsentQuery('')).toEqual({ ok: false, reason: 'invalid' })
+    expect(parseConsentQuery(validQuery.replace(futureExp, '100'))).toEqual({ ok: false, reason: 'expired' })
+    expect(parseConsentQuery(validQuery.replace('127.0.0.1', 'localhost'))).toEqual({ ok: false, reason: 'invalid' })
+    expect(parseConsentQuery(validQuery.replace('http%3A%2F%2F127.0.0.1%3A8765', 'https%3A%2F%2Fevil.example'))).toEqual({
+      ok: false, reason: 'invalid',
+    })
+    expect(parseConsentQuery(validQuery.replace('glim%3Aread+glim%3Acite+offline_access', 'offline_access'))).toEqual({
+      ok: false, reason: 'invalid',
+    })
+  })
+
+  it('prevents open redirects when handing back OAuth codes or resuming login', () => {
+    const callback = 'http://127.0.0.1:8765/oauth/callback'
+    expect(isAllowedOAuthRedirect(callback + '?code=abc&state=123', callback)).toBe(true)
+    expect(isAllowedOAuthRedirect('https://evil.example/oauth/callback?code=abc', callback)).toBe(false)
+    expect(isAllowedOAuthRedirect('http://127.0.0.1:9999/oauth/callback?code=abc', callback)).toBe(false)
+    expect(isAllowedOAuthRedirect('http://127.0.0.1:8765/other?code=abc', callback)).toBe(false)
+
+    const fromAuthorize = resolveLoginReturnTarget(validQuery)
+    expect(fromAuthorize.kind).toBe('redirect')
+    if (fromAuthorize.kind === 'redirect') {
+      expect(fromAuthorize.url.startsWith('/api/auth/oauth2/authorize?')).toBe(true)
+      expect(fromAuthorize.url).not.toContain('sig=')
+      expect(fromAuthorize.url).not.toContain('exp=')
+    }
+    expect(resolveLoginReturnTarget('?next=' + encodeURIComponent('/oauth/consent' + validQuery))).toEqual({
+      kind: 'redirect', url: '/oauth/consent' + validQuery,
+    })
+    expect(resolveLoginReturnTarget('?next=https://evil.example/steal')).toEqual({ kind: 'default' })
+    expect(resolveLoginReturnTarget('?next=//evil.example/steal')).toEqual({ kind: 'default' })
+  })
+
+  it('renders loading and invalid states cleanly in SSR', () => {
+    const render = (initialSearch: string) => {
+      const router = createRouter({
+        routeTree: createRootRoute(),
+        history: createMemoryHistory({ initialEntries: ['/oauth/consent' + initialSearch] }),
+      })
+      const child = createElement(
+        ThemeProvider,
+        null,
+        createElement(LocaleProvider, null, createElement(OAuthConsentPage, { initialSearch })),
+      )
+      return renderToStaticMarkup(createElement(RouterContextProvider, { router, children: child }))
+    }
+    const loadingHtml = render(validQuery)
+    expect(loadingHtml).toContain('授权外部 Agent 访问拾灵')
+    expect(loadingHtml).not.toContain('signed-hmac-value')
+
+    const invalidHtml = render('?invalid=1')
+    expect(invalidHtml).toContain('授权请求无效')
   })
 })

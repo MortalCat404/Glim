@@ -1,12 +1,14 @@
 import { McpScopeSchema, McpToolNameSchema, type McpActorContext } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
+import { oauthClients } from '@glim/db'
 import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
+import { eq } from 'drizzle-orm'
 import type { ApiApp, ApiDeps } from '../app.js'
 import { AuthError } from '../auth/common.js'
 import { resolveWebActor } from '../auth/middleware.js'
 import { invokeTool, tools, type McpDeps } from './tools/index.js'
 import { issueAgentGrantToken, resolveMcpActor } from './auth.js'
-import { isLoopbackRedirectUri, oauthScopes } from './clients.js'
+import { isLoopbackRedirectUri, oauthScopes, registeredClientSchema } from './clients.js'
 
 export function protectedResourceMetadata(origin: string) {
   return {
@@ -47,6 +49,17 @@ export function registerMcpRoutes(app: ApiApp, deps: ApiDeps) {
     app.get(`/.well-known/oauth-protected-resource${suffix}`, c => c.json(protectedResourceMetadata(origin)))
   }
   app.get('/.well-known/oauth-authorization-server', c => c.json(authorizationServerMetadata(origin)))
+
+  // Authenticated metadata lookup for the /oauth/consent SPA screen.
+  app.get('/api/v1/oauth/clients/:clientId', async c => {
+    await resolveWebActor(c, deps)
+    const parsed = registeredClientSchema.shape.clientId.safeParse(c.req.param('clientId'))
+    if (!parsed.success) throw new AuthError('NOT_FOUND', 404)
+    const [row] = await db.select({ clientId: oauthClients.clientId, name: oauthClients.name })
+      .from(oauthClients).where(eq(oauthClients.clientId, parsed.data))
+    if (!row) throw new AuthError('NOT_FOUND', 404)
+    return c.json({ clientId: row.clientId, name: row.name })
+  })
 
   app.all('/mcp', async c => {
     const actor = await resolveMcpActor(c.req.raw, db, config).catch(async error => {

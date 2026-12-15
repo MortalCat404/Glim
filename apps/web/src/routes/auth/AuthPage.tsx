@@ -10,6 +10,7 @@ import { useToast } from '../../components/ui/Toast.js'
 import { useLocale } from '../../i18n/locale.js'
 import { AuthLayout } from '../../layouts/AuthLayout.js'
 import { authApi } from '../../lib/api-client.js'
+import { resolveLoginReturnTarget } from './oauth-consent.js'
 import { authErrorKey, validateAuthForm, type AuthMode, type Errors, type FieldName } from './validators.js'
 
 const submitLabels = { login: 'sign_in', invite: 'accept_invite', reset: 'reset_submit' } as const
@@ -54,6 +55,13 @@ export function AuthPage({ mode, token }: { mode: AuthMode; token?: string }) {
       if (!form.isConnected) return
       form.reset()
       if (mode === 'reset') notify('reset_complete')
+      if (mode === 'login' && typeof window !== 'undefined') {
+        const target = resolveLoginReturnTarget(window.location.search)
+        if (target.kind === 'redirect') {
+          window.location.assign(target.url)
+          return
+        }
+      }
       await navigate({ to: mode === 'reset' ? '/login' : '/discover', replace: true })
     } catch (cause) {
       setErrors({ form: authErrorKey(cause) })

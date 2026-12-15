@@ -67,3 +67,12 @@ All notable changes to Glim are recorded here following
   - Production multi-storage Compose overlays (`docker-compose.{dev,s3,aliyun-oss}.yml`), production Nginx
     config, hardened PITR backup/restore scripts (`deploy/ops/pg-{backup,restore}.sh`), sanitized SSRF-pinned
     webhook alerts (`deploy/ops/webhook-alert.mjs`), and bilingual operator/security/MCP guides (`docs/*`).
+- Expanded MIT Motion Prompt seed catalog to the full `#01–#48` collection (`7` domains, `86` bilingual
+  techniques, `120` bidirectional relations, `58` runnable `UI_MOTION/CODE` demos + `21` procedural FFmpeg
+  media demos, with verbatim MIT notice in `NOTICE`).
+- Studio Gallery UI polish and live in-list motion previews: bounded `ViewportSandboxPool(24)` with
+  `IntersectionObserver` priority scheduling and Detail Drawer mutex suspension, Detail Drawer stage/basket/toast
+  fixes, 4 Motion Studio starter templates, and bidirectional taxonomy relation deduplication.
+- Interactive bilingual OAuth 2.1 consent page (`/oauth/consent`) with loopback redirect anti-open-redirect
+  checks, scope subset selection, authenticated client metadata lookup (`GET /api/v1/oauth/clients/:clientId`),
+  and post-login OAuth continuation for Remote MCP clients.

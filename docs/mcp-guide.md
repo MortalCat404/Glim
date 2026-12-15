@@ -4,7 +4,7 @@
 
 Use `https://glim.example.com/mcp` with Streamable HTTP. Replace the example origin with your canonical `APP_ORIGIN`. The [Agents page](../apps/web/src/features/agents/AgentsPage.tsx) shows endpoint snippets, grants and activity. Use one public OAuth client ID per integration.
 
-**Current integration limit.** The API mandates explicit consent and redirects to `/oauth/consent`. The current [SPA route tree](../apps/web/src/App.tsx) does not register that page. A deployment needs a working same-origin consent UI before interactive authorization can complete. The client examples below configure the transport and OAuth parameters. They do not establish a working browser consent flow on their own. Never bypass consent, enable anonymous registration or paste a session cookie into an agent.
+**Interactive OAuth consent.** The API mandates explicit consent and redirects to `/oauth/consent`, served by the [OAuth consent route](../apps/web/src/routes/auth/OAuthConsentPage.tsx) registered in [the SPA router](../apps/web/src/App.tsx). Unauthenticated sessions are sent through `/login` and automatically resumed after sign-in, showing the registered client name, loopback callback and requested scopes before approval. Never bypass consent, enable anonymous registration or paste a session cookie into an agent.
 
 ## Provision a native client
 
@@ -123,7 +123,7 @@ In **Agents → Grants**, locate the client and click **Revoke**. The next reque
 
 ## 中文速查
 
-**当前接入限制**需要在部署前确认。API 会跳转至 `/oauth/consent`，当前 Web 路由尚未注册这一授权页。接好传输端点后，仍需有可用的同源授权页才能完成交互式登录。不要绕过用户同意，也不要将网页登录凭据交给 Agent。
+**交互式 OAuth 授权确认**：API 强制要求用户显式授权并跳转至同源 `/oauth/consent`（已在 [App.tsx](../apps/web/src/App.tsx) 注册 [OAuthConsentPage](../apps/web/src/routes/auth/OAuthConsentPage.tsx)）。未登录浏览器会自动跳转 `/login` 并在登录后无缝回到授权确认页，展示已登记客户端名称、本机回环回调地址、可勾选的权限范围与保密素材隔离提示。不要绕过用户同意，也不要将网页登录凭据交给 Agent。
 
 1. 管理员先核对客户端实际回调地址，按[注册示例](#provision-a-native-client)登记公开客户端。回调只接受带端口的 `127.0.0.1` 或 `[::1]`，并校验路径和查询参数。只支持 `localhost`、托管回调或匿名动态注册的客户端无法直接完成授权。
 2. 参考上文的 [Claude Code](#claude-code)、[Cursor](#cursor) 或 [Gemini CLI](#gemini-cli) 配置。授权、换取令牌和刷新时均使用同一主站的完整 `/mcp` 地址作为资源标识。使用 PKCE S256，避免并发刷新同一个令牌。
