@@ -111,3 +111,11 @@ All notable changes to Glim are recorded here following
 - Added **My Contributions & Citations** (`/me`) workspace page and `GET /api/v1/me/contributions` endpoint:
   repeatable-read snapshot of personal published asset stats, 7-day citation delta, stale (>7d) inbox
   reminder, sortable personal gallery (`AssetCard` + Detail Drawer), and privacy-safe Web/MCP citation feed.
+- Upgraded Inbox workbench (`InboxPage`, `AnnotationTimeline`, completeness progress bar), Base UI `Select`
+  popover & `ConfirmDialog` primitives (replacing native `window.confirm`), and radial `ViewTransition`
+  theme reveal with `prefers-reduced-motion` fallback.
+- Added bilingual user guides (`docs/user-guide.md`, `docs/user-guide.zh-CN.md`), curated product screenshots
+  in `docs/assets/` embedded in `README.md` / `README.zh-CN.md`, GitHub Issue & PR templates (with mandatory
+  documentation sync checklist), `AGENTS.md` code-to-doc sync rules, and automated CI documentation integrity
+  checks (`pnpm run check:docs`, `scripts/check-docs.test.mjs`) verifying relative links, heading anchors,
+  root `pnpm run` scripts, MCP tool/scope parity against `@glim/contracts`, and OSS doc hygiene.

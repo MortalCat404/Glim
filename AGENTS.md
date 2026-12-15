@@ -93,6 +93,8 @@ Every workspace package (`packages/*`, `apps/*`) MUST support `pnpm run clean &&
 ```sh
 pnpm run check:licenses                      # Apache-2.0 dependency license compliance gate (481 packages)
 node --test scripts/check-licenses.test.mjs  # License scanner regression tests
+pnpm run check:docs                          # Markdown link, anchor, root-script, MCP parity & OSS doc hygiene gate
+node --test scripts/check-docs.test.mjs      # Documentation integrity scanner regression tests
 pnpm run clean && pnpm -r typecheck && pnpm -r build
 pnpm run db:generate                         # Must report 0 drift when schema is frozen
 pnpm run db:migrate                          # Apply PG17 migrations against DATABASE_URL
@@ -143,4 +145,26 @@ Default local origins: `http://glim.localhost:8080` and `http://glim-sandbox.loc
   - **Track 3C (50k High-Entropy, CDP & 4-vCPU Concurrency Benchmarks)**: `scripts/bench-{50k,cdp,concurrency}.mjs` + indexed `BitmapOr` PG17 search optimization (`packages/core/src/search/search-service.ts`).
   - **Track 3D (Production Ops, Multi-Storage & Bilingual Docs)**: `deploy/{docker-compose.dev.yml,docker-compose.s3.yml,docker-compose.aliyun-oss.yml,nginx/nginx.prod.conf,ops/*}`, `docs/{deployment.md,deployment.zh-CN.md,backup-restore.md,security-model.md,mcp-guide.md}`.
   - **Cross-Model Security CR Remediation (2 P0 + 13 P1 + 6 P2 Resolved)**: endpoint-bound AI credential AAD, outward `publicSource()` sanitization, last-active-admin disable guard + transactional admin locks, centralized fail-closed CSRF, uniform zero-oracle `NOT_FOUND`, backend confidential `.md` block, full SSE suppression of unauthorized events, safe `PERSONAL_DRAFT` upload defaults, `FOR SHARE` pre-egress AI lock, mandatory cloud HTTPS, Node 24 separate IPv4/IPv6 SSRF blocklists, unified `MASTER_ENCRYPTION_KEY`, parent Nginx `frame-src` CSP, mandatory production `POSTGRES_PASSWORD`, tar-member & symlink-canonical backup/restore hardening, and webhook/dev-local log redaction.
+- **Post-Wave 3 QA, UI Polish, `/me` & Docs Governance**:
+  - **Pre-Pilot QA Sprint (`5f52570`, `c5b2024`)**: Resolved all 7 P1 + 12 P2 QA acceptance findings (centralized SSRF guard, immediate `READY` external URL bookmarks, `CURATOR`/`ADMIN` Taxonomy Proposals queue, advisory-locked sequential codes, `POST /api/v1/admin/ai/test`, `/assets/$assetId` deep-link + `410` tombstone, hover shortcuts `C`/`S`/`B`, URL-synced Library facets, responsive fixes).
+  - **Design System Convergence & UI Polish (`aede150`, `ea4dd39`)**: Unified Base UI primitives (`Select`, `Textarea`, `ConfirmDialog`, `Badge`/`FilterChip`/`ChoiceChip`, `PageShell`/`PageHeader`, `LicenseSelect`), converged dual Toast systems into one Base UI `ToastProvider`, calibrated WCAG >= 4.5:1 dark/light tokens, upgraded Inbox workbench & `AnnotationTimeline`, and added radial ViewTransition theme reveal with `prefers-reduced-motion` fallback.
+  - **My Contributions (`f3e48d3`)**: Added `GET /api/v1/me/contributions` (`REPEATABLE READ READ ONLY` snapshot with `buildReadableAssetsWhere` & `publicSource()`) and `/me` personal asset & citation analytics page.
 - **Rule for parallel agents**: Edit ONLY files inside your assigned track boundary. Do not run `git commit` unless explicitly instructed. Always clean up any temporary verification directories before finishing.
+
+## 6. Documentation Maintenance & Code-to-Doc Sync Rules
+
+Documentation MUST be updated in the **same commit/PR** as the code change — never defer doc updates.
+
+- **Single Source of Truth & Bilingual Tiering**:
+  - Do not duplicate schemas or permission tables by hand (`@glim/contracts` and `@glim/core/policy` remain authoritative); link to them and document workflows/boundaries.
+  - Keep standalone bilingual pairs for user/operator entrypoints (`README.md`/`README.zh-CN.md`, `docs/user-guide.md`/`docs/user-guide.zh-CN.md`, `docs/deployment.md`/`docs/deployment.zh-CN.md`); keep deep technical guides (`docs/security-model.md`, `docs/backup-restore.md`, `docs/mcp-guide.md`) in **English body + `## 中文速查` summary** to prevent translation drift.
+- **Mandatory Code → Doc Trigger Matrix**:
+  - User-facing features, routes, shortcuts, or role workflows → `CHANGELOG.md` (`[Unreleased]`) + `docs/user-guide.md` & `docs/user-guide.zh-CN.md` (and `README*.md` for major additions).
+  - Env vars, Docker Compose, Nginx, storage drivers, or AI setup → `deploy/.env.example` + `docs/deployment.md` & `docs/deployment.zh-CN.md`.
+  - Auth, OAuth, permissions, SSRF, sandbox, or encryption boundaries → `docs/security-model.md` + `SECURITY.md` + `AGENTS.md`.
+  - Remote MCP tools, scopes, or client onboarding → `docs/mcp-guide.md` + `packages/skill/SKILL.md` + `packages/skill/references/mcp-tools.md` (verified automatically by `pnpm run check:docs`).
+  - Dependency license exceptions or third-party seed attributions → `NOTICE` + `scripts/check-licenses.mjs`.
+  - Package layout, verification commands, or engineering conventions → `AGENTS.md` + `CONTRIBUTING.md`.
+- **Automated Gate & Release Cadence**:
+  - Run `pnpm run check:docs && node --test scripts/check-docs.test.mjs` whenever touching Markdown, root scripts, or MCP tool definitions.
+  - On each version tag (`v0.1.0`, `v0.2.0`, ...): promote `CHANGELOG.md` `[Unreleased]` to the dated version, verify `docs/assets/*.png` screenshots still reflect the live UI, and ensure no internal milestone jargon (`Wave 0..3`, `Task 0.1`) leaks into public docs.

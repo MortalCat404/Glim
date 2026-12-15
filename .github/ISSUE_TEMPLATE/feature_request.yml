@@ -1,0 +1,38 @@
+name: Feature Request
+description: Suggest a new capability, workflow improvement, or taxonomy/MCP enhancement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What team workflow or visual reference pain point does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the experience, API/MCP behavior, or configuration you have in mind.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Studio Gallery / Library / Search
+        - Capture / Inbox / Annotations
+        - Prompt Compiler / Basket / Collections / Contributions
+        - Motion Sandbox / Seed Catalog
+        - Remote MCP / Agent Skill
+        - Auth / Security / Admin / Optional AI
+        - Deployment / Ops / Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or constraints
+      description: Any security, licensing (Apache-2.0), or zero-Redis/zero-SMTP considerations.

@@ -1,6 +1,6 @@
 # 部署拾灵
 
-[English](deployment.md) · [备份与恢复](backup-restore.md) · [安全模型](security-model.md) · [MCP 接入](mcp-guide.md)
+[English](deployment.md) · [使用指南](user-guide.zh-CN.md) · [备份与恢复](backup-restore.md) · [安全模型](security-model.md) · [MCP 接入](mcp-guide.md)
 
 在仓库根目录操作，使用 Node.js 24 和 pnpm 11.22.0。首次部署可按 4 核、16 GB 内存规划，并为媒体、数据库、WAL 和 Nginx 缓存预留磁盘。PostgreSQL 17 同时承担后台队列，无需单独的身份服务或模型服务。
 
@@ -50,12 +50,12 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml --p
 
 重启时保留原有 `AUTH_SECRET` 以维持会话。运行 `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml --profile full down` 停止服务，保留 `glim_pg_data` 和 `glim_local_storage`。两份数据卷都需要备份。部署其他环境前关闭此开发终端。
 
-### Wave 3 双语技法库
+### 内置双语技法与示例库
 
-完成迁移和管理员初始化后，导出指向目标数据库的 `DATABASE_URL`。从宿主机连接 Compose 时使用映射后的地址。先在测试库试用，在仓库根目录执行 `@glim/db` 的脚本。
+完成迁移和管理员初始化后，导出指向目标数据库的 `DATABASE_URL`。从宿主机连接 Compose 时使用映射后的地址。先在测试库试用，在仓库根目录执行种子脚本以加载 7 大视觉维度、86 个双语技法、120 组关联与 58 个可运行 MIT 动效示例（追加 `-- --with-media` 可同时生成 21 个本地 FFmpeg 演示素材）。
 
 ```sh
-(cd packages/db && pnpm run db:seed)
+pnpm run db:seed
 ```
 
 导入后在发现页核对技法及其关联关系。

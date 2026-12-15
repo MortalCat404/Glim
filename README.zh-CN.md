@@ -1,21 +1,25 @@
 # 拾灵（Glim）
 
-[English](README.md) · [部署指南](docs/deployment.zh-CN.md) · [参与贡献](CONTRIBUTING.md) · [报告安全问题](SECURITY.md)
+[English](README.md) · [使用指南](docs/user-guide.zh-CN.md) · [部署指南](docs/deployment.zh-CN.md) · [MCP 接入](docs/mcp-guide.md) · [参与贡献](CONTRIBUTING.md) · [报告安全问题](SECURITY.md)
 
-拾灵是可自托管的团队视觉参考库。收藏一段视频，标出值得借鉴的两秒镜头，日后就能用中英文技法名找回来。选好参考后，可以生成附带来源和使用限制的提示词或 Markdown 说明。
+拾灵是一款基于 Apache-2.0 许可、可自托管的团队视觉记忆库与受控视觉技法平台。收藏一段视频或动效，标出值得借鉴的两秒镜头，日后用中英文技法名或自然语言都能找回来；选好参考后，一键生成附带来源链接、借鉴维度与许可边界的提示词或 Markdown 规格书。
 
-- **采集**图片、视频和网址，也可以用代码、录屏或文字想法创建 UI 动效。在个人收件箱中检查重复项、预览和标注建议。
-- **标注与检索**整份素材、局部区域或时间片段。通过双语受控词表、组合筛选和实时更新找到需要的参考。
-- **复用**合集和参考篮，明确要借鉴与避开的细节，登记引用，查阅已归档素材的记录。
-- **管理权限**，按角色、空间和许可控制访问。十个 Remote MCP 工具按 OAuth 授权，随时可撤销。AI 标签建议可选，检索和提示词编译无需模型。
+![拾灵全部灵感页与列表实时动效预览](docs/assets/library-zh-dark.png)
+
+- **采集与整理**：支持图片、视频、外部网址，以及代码 / 录屏 / 想法三入口创建 UI 动效。在私密收件箱里检查重复项、完整度进度条、实时预览与 AI 虚线标注建议（`J`/`K` 切换、`I`/`O` 入出点、`⌘↵` 保存并下一条）。
+- **标注与检索**：支持整份素材、局部区域与时间片段标注，内置受控双语视觉词表（7 大视觉维度、86 个双语技法、120 组易混与关联对比、58 个可运行 MIT 动效示例），配合零术语门槛检索（`⌘K`）、易混技法并排对比与实时 SSE 同步。
+- **复用与回流**：内置面向 5 类目标的提示词编译器（含外部灵感护栏与纯文本 `.md` 规格书）、引用篮（支持 `?pick=` 权限过滤分享）、收藏与共享合集、**我的贡献（`/me`）** 引用统计与归档墓碑记录（`410`）。
+- **权限与 Agent 治理**：0-SMTP 一次性邀请与密码重置、角色 × 空间 × 许可三维鉴权、交互式 OAuth 2.1 授权页（`/oauth/consent`）驱动 10 个 Remote MCP 工具与官方 `@glim/skill`，支持一键即时撤权；可选 AI 自动打标受 4 道保密红线约束，关闭 AI 时检索与提示词编译全部可用。
+
+![拾灵素材详情抽屉与五目标提示词编译器](docs/assets/detail-zh-dark.png)
 
 ## 本地启动
 
-准备 Node.js 24 和 pnpm 11.22.0，在仓库根目录选择一种方式。将示例管理员邮箱换成自己的邮箱，在 30 分钟内私下打开一次性链接。无需 SMTP、GPU 或云账号。
+准备 Node.js 24 和 pnpm 11.22.0，在仓库根目录任选一种方式启动。将示例管理员邮箱换成自己的邮箱，并在 30 分钟内私下打开一次性链接。无需 SMTP、Redis、GPU 或云账号。
 
 ### 不用 Docker
 
-先启动允许本机连接的 PostgreSQL 17，安装 FFmpeg 和 ffprobe。已有数据库时跳过 `createdb`。
+先启动允许本机连接的 PostgreSQL 17，并安装 FFmpeg 和 ffprobe。已有数据库时跳过 `createdb`。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -26,14 +30,14 @@ export NODE_OPTIONS=--conditions=@glim/source
 pnpm run dev:local
 ```
 
-迁移结束后，在另一个终端使用相同的数据库地址和主站地址。
+迁移结束后，在另一个终端使用相同的数据库地址和主站地址初始化首位管理员：
 
 ```sh
 DATABASE_URL=postgresql://127.0.0.1:5432/glim APP_ORIGIN=http://glim.localhost:5173 \
   NODE_OPTIONS=--conditions=@glim/source pnpm --filter @glim/api bootstrap:admin --email admin@example.org
 ```
 
-打开 [5173 端口的拾灵](http://glim.localhost:5173)。如需加载 Wave 3 双语技法库，在该终端导出指向已迁移数据库的 `DATABASE_URL`，运行 `(cd packages/db && pnpm run db:seed)`。
+打开 [5173 端口的拾灵](http://glim.localhost:5173)。如需加载内置双语种子库（7 大维度、86 个技法、120 组关联与 58 个可运行 MIT 动效示例），在该终端导出指向已迁移数据库的 `DATABASE_URL` 并运行 `pnpm run db:seed`（追加 `-- --with-media` 可同时生成 21 个本地 FFmpeg 演示素材）。
 
 ### 四容器与本地媒体存储
 
@@ -69,6 +73,11 @@ flowchart LR
 
 Nginx 提供 Web 静态资源和可选的跨站沙箱。每次读取媒体前，API 都会校验权限。PostgreSQL 负责检索、审计记录和后台任务队列。
 
-[备份、时间点恢复与告警](docs/backup-restore.md) · [安全模型](docs/security-model.md) · [MCP 与 Agent Skill](docs/mcp-guide.md) · [英文部署指南](docs/deployment.md)
+## 文档导航
+
+- [使用指南](docs/user-guide.zh-CN.md)（[User guide](docs/user-guide.md)）— 5 分钟上手流程、角色职责、快捷键与提示词复用
+- [部署指南](docs/deployment.zh-CN.md)（[English](docs/deployment.md)）— 本地开发、Docker Compose、HTTPS、跨站沙箱、对象存储与可选 AI
+- [MCP 与 Agent Skill](docs/mcp-guide.md) — OAuth 2.1 授权、`register:mcp-client`、Codex / Claude / Cursor / Gemini CLI 接入与 10 个工具
+- [安全模型](docs/security-model.md) · [备份、时间点恢复与告警](docs/backup-restore.md) · [变更日志](CHANGELOG.md)
 
 [Apache-2.0 许可](LICENSE) · [第三方声明及 Worker 镜像许可](NOTICE)

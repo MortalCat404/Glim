@@ -1,6 +1,6 @@
 # Deploy Glim
 
-[简体中文](deployment.zh-CN.md) · [Backup and recovery](backup-restore.md) · [Security model](security-model.md) · [MCP](mcp-guide.md)
+[简体中文](deployment.zh-CN.md) · [User guide](user-guide.md) · [Backup and recovery](backup-restore.md) · [Security model](security-model.md) · [MCP](mcp-guide.md)
 
 Start in the repository root with Node.js 24 and pnpm 11.22.0. For a first deployment, budget 4 vCPUs and 16 GB RAM, plus space for media, database, WAL and Nginx cache. PostgreSQL 17 stores the job queue. You can start without a separate identity service or model server.
 
@@ -50,15 +50,15 @@ The full profile starts PostgreSQL, Nginx, the API (including migrations) and th
 
 Keep `AUTH_SECRET` stable across restarts to preserve sessions. `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml --profile full down` keeps `glim_pg_data` and `glim_local_storage`. Back up both. Close the development shell before deploying elsewhere.
 
-### Wave 3 catalog
+### Built-in seed catalog
 
-After migration and administrator setup, export `DATABASE_URL` for the database you intend to populate. For Compose use the host-side address, not the service name. Run the package script from the repository root.
+After migration and administrator setup, export `DATABASE_URL` for the database you intend to populate. For Compose use the host-side address, not the service name. Run the seed script from the repository root to load 7 visual domains, 86 bilingual techniques, 120 relations, and 58 runnable MIT motion demos (append `-- --with-media` to also generate 21 procedural FFmpeg media demos).
 
 ```sh
-(cd packages/db && pnpm run db:seed)
+pnpm run db:seed
 ```
 
-The script belongs to `@glim/db`. Check Discover and the technique relations after import. Use a test database first.
+Check Discover and the technique relations after import. Use a test database first.
 
 ## Production checklist
 

@@ -17,8 +17,10 @@ the impact privately, coordinate a fix and publish remediation guidance.
 
 ## Security boundaries
 
-Wave 0 exposes local health checks only. The following requirements also apply
-to upcoming features. Please report violations or bypasses of these boundaries.
+These boundaries are actively enforced across Glim's Web SPA, REST API, Media
+Gateway, Worker, Cross-Site Sandbox, Optional AI Engine, and Remote MCP server
+(see [Security model](docs/security-model.md) for architecture details). Please
+report any violation or bypass privately:
 
 - **0-SMTP invitations and resets.** An administrator shares a one-time link
   privately. Generate 256 random bits, store only the SHA-256 digest, and check

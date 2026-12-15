@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a reproducible bug in Glim (for security vulnerabilities, use Security Advisories instead).
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Do not report security vulnerabilities here** — please follow `SECURITY.md` and use private reporting.
+        Never paste real secrets, cookies, authorization headers, invite/reset links, or private media.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment mode
+      options:
+        - Local dev (`pnpm run dev:local`)
+        - Docker Compose (`local` storage)
+        - Docker Compose (`s3` / R2)
+        - Docker Compose (`aliyun-oss`)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, browser, Node.js version, PostgreSQL version, and commit/tag.
+      placeholder: macOS 15 / Chrome 134 / Node 24 / PG 17 / v0.1.0
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots (redacted)
+      description: Redact tokens, cookies, emails, and internal hostnames before pasting.
