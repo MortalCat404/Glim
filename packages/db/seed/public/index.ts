@@ -90,13 +90,53 @@ export async function seedPublicCatalog(db: GlimDb, options: SeedOptions = {}): 
     const newAssets = await tx.insert(assets).values(demos.map(({ techniqueCode, ...asset }) => {
       const item = techniqueFor(techniqueCode)
       const sourceDomain = asset.sourceUrl ? new URL(asset.sourceUrl).hostname : null
+      const mpId = 'motionParams' in asset && asset.motionParams?.extra?.motionPromptId
+        ? String(asset.motionParams.extra.motionPromptId)
+        : null
       return {
         ...asset, ownerId, sourceDomain, spaceType: 'TEAM_PUBLIC' as const, processState: 'READY' as const,
         completeness: 90, ...indexFields(item, [
           asset.code, asset.title, asset.whySaved, ...asset.useTags, ...asset.styleTags, sourceDomain ?? '',
+          ...(mpId ? [`#${mpId}`, mpId] : []),
         ]),
       }
-    })).onConflictDoNothing({ target: assets.id }).returning({ id: assets.id })
+    })).onConflictDoUpdate({
+      target: assets.id,
+      set: {
+        title: sql`excluded.title`,
+        whySaved: sql`excluded.why_saved`,
+        sourceUrl: sql`excluded.source_url`,
+        sourceDomain: sql`excluded.source_domain`,
+        licenseType: sql`excluded.license_type`,
+        licenseInfo: sql`excluded.license_info`,
+        motionKind: sql`excluded.motion_kind`,
+        motionCode: sql`excluded.motion_code`,
+        motionParams: sql`excluded.motion_params`,
+        useTags: sql`excluded.use_tags`,
+        styleTags: sql`excluded.style_tags`,
+        dominantColors: sql`excluded.dominant_colors`,
+        isFeatured: sql`excluded.is_featured`,
+        featuredRank: sql`excluded.featured_rank`,
+        searchTokens: sql`excluded.search_tokens`,
+        searchVector: sql`excluded.search_vector`,
+        updatedAt: sql`now()`,
+      },
+      setWhere: sql`${assets.motionKind} = 'CODE' and excluded.motion_kind = 'CODE' and (
+        ${assets.title} is distinct from excluded.title
+        or ${assets.whySaved} is distinct from excluded.why_saved
+        or ${assets.sourceUrl} is distinct from excluded.source_url
+        or ${assets.licenseType} is distinct from excluded.license_type
+        or ${assets.licenseInfo} is distinct from excluded.license_info
+        or ${assets.motionCode} is distinct from excluded.motion_code
+        or ${assets.motionParams} is distinct from excluded.motion_params
+        or ${assets.useTags} is distinct from excluded.use_tags
+        or ${assets.styleTags} is distinct from excluded.style_tags
+        or ${assets.dominantColors} is distinct from excluded.dominant_colors
+        or ${assets.isFeatured} is distinct from excluded.is_featured
+        or ${assets.featuredRank} is distinct from excluded.featured_rank
+        or ${assets.searchTokens} is distinct from excluded.search_tokens
+      )`,
+    }).returning({ id: assets.id })
 
     const newVersions = media.length ? await tx.insert(assetVersions)
       .values(media.map(m => ({ ...m.version, createdBy: ownerId })))
@@ -109,8 +149,14 @@ export async function seedPublicCatalog(db: GlimDb, options: SeedOptions = {}): 
       return { ...fields, ...indexFields(item), demoAssetId: primary.get(item.code) ?? null }
     })).onConflictDoUpdate({
       target: techniques.id,
-      set: { demoAssetId: sql`excluded.demo_asset_id`, updatedAt: sql`now()` },
-      setWhere: sql`${techniques.demoAssetId} is null and excluded.demo_asset_id is not null`,
+      set: {
+        demoAssetId: sql`coalesce(${techniques.demoAssetId}, excluded.demo_asset_id)`,
+        searchTokens: sql`excluded.search_tokens`,
+        searchVector: sql`excluded.search_vector`,
+        updatedAt: sql`now()`,
+      },
+      setWhere: sql`(${techniques.demoAssetId} is null and excluded.demo_asset_id is not null)
+        or ${techniques.searchTokens} is distinct from excluded.search_tokens`,
     }).returning({ id: techniques.id })
     const newRelations = await tx.insert(techniqueRelations).values(PUBLIC_TECHNIQUE_RELATIONS)
       .onConflictDoNothing({ target: [techniqueRelations.techniqueId, techniqueRelations.relatedTechniqueId, techniqueRelations.type] })
