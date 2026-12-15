@@ -1,10 +1,13 @@
 import { DomainSlugSchema, LicenseTypeSchema, MediaTypeSchema, UserRoleSchema } from '@glim/contracts'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { BrandMark } from '../../components/ui/BrandMark.js'
 import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
 import { LocaleProvider } from '../../i18n/locale.js'
+import { ThemeProvider } from '../../styles/theme.js'
 import { navigation, validateFilters } from '../navigation.js'
+import { LocaleSwitch, Preferences, ThemeToggleButton } from '../Preferences.js'
 
 describe('studio shell', () => {
   it.each(UserRoleSchema.options)('exposes the controlled navigation for %s', role => {
@@ -34,5 +37,31 @@ describe('studio shell', () => {
     LicenseTypeSchema.options.forEach((license, index) => {
       expect(html).toContain(`data-license="${license}">${labels[index]}</span>`)
     })
+  })
+
+  it('renders the tactile segmented locale switch with sliding thumb and keeps topbar theme-only', () => {
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'glim.locale' ? 'zh-CN' : 'dark' })
+    const switchHtml = renderToStaticMarkup(<LocaleProvider><LocaleSwitch /></LocaleProvider>)
+    expect(switchHtml).toContain('role="radiogroup"')
+    expect(switchHtml).toContain('class="locale-thumb"')
+    expect(switchHtml).toContain('data-locale="zh-CN"')
+    expect(switchHtml).toContain('aria-checked="true">中文</button>')
+    expect(switchHtml).toContain('aria-checked="false">EN</button>')
+
+    const topbarThemeHtml = renderToStaticMarkup(<ThemeProvider><LocaleProvider><ThemeToggleButton /></LocaleProvider></ThemeProvider>)
+    expect(topbarThemeHtml).toContain('data-theme-toggle="button"')
+    expect(topbarThemeHtml).not.toContain('locale-switch')
+
+    const authToolsHtml = renderToStaticMarkup(<ThemeProvider><LocaleProvider><Preferences /></LocaleProvider></ThemeProvider>)
+    expect(authToolsHtml).toContain('locale-switch')
+    expect(authToolsHtml).toContain('data-theme-toggle="button"')
+
+    const topbarSrc = readFileSync(new URL('../Topbar.tsx', import.meta.url), 'utf8')
+    expect(topbarSrc).toContain('<ThemeToggleButton />')
+    expect(topbarSrc).not.toContain('{!compact && <Preferences />}')
+    expect(topbarSrc).toContain('<Preferences menu />')
+
+    const sidebarSrc = readFileSync(new URL('../Sidebar.tsx', import.meta.url), 'utf8')
+    expect(sidebarSrc).toContain('side="top" align="start"')
   })
 })

@@ -38,3 +38,4 @@
   transition: none;
 }
 .dialog:has(.gl-command) .dialog-header { display: none; }
+.dialog:has(.gl-command) .dialog-body { padding: 0; overflow: visible; }

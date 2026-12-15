@@ -1,9 +1,10 @@
 import { UserRoleSchema, type CreateInviteResponse, type CreatePasswordResetResponse, type UserRole } from '@glim/contracts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link2, MailPlus, Users } from 'lucide-react'
+import { AlertTriangle, Link2, MailPlus, Users } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Badge } from '../../components/ui/Badge.js'
 import { Button } from '../../components/ui/Button.js'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.js'
 import { Dialog } from '../../components/ui/Dialog.js'
 import { Select } from '../../components/ui/Select.js'
 import { Field } from '../../components/ui/Field.js'
@@ -32,7 +33,10 @@ export function LinkContent({ link }: { link: OneTimeLink }) {
   const c = useAdminCopy()
   const url = window.location.origin + ('invitePath' in link ? link.invitePath : link.resetPath)
   return <div className="admin-link">
-    <strong>{c.warning}</strong>
+    <div className="admin-link-warn">
+      <AlertTriangle aria-hidden="true" />
+      <strong>{c.warning}</strong>
+    </div>
     <code>{url}</code>
     <div className="access-row"><span>{c.expires} · <Timestamp value={link.expiresAt} /></span>
       <CopyButton label={'invitePath' in link ? c.inviteUrl : c.resetUrl} value={url} /></div>
@@ -51,6 +55,10 @@ export function Members({ currentUserId }: { currentUserId: string }) {
     queryKey: ['admin', 'invites'], queryFn: ({ signal }) => adminApi.invites(signal), retry: false, gcTime: 0,
   })
   const [link, setLink] = useState<OneTimeLink>()
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'demote'; userId: string; role: UserRole }
+    | { kind: 'disable'; userId: string; name: string }
+  >()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const pending = invites.data?.filter(row => !row.revokedAt && !row.usedAt && Date.parse(row.expiresAt) > Date.now())
@@ -117,20 +125,25 @@ export function Members({ currentUserId }: { currentUserId: string }) {
               <td><strong>{user.name}</strong>{self && ' · ' + c.you}<small>{user.email}</small></td>
               <td><RoleSelect label={c.role + ' · ' + user.name} disabled={busy} value={user.role}
                 change={role => {
-                  if (self && !window.confirm(c.demote)) return
-                  void run(async () => {
-                    await adminApi.role(user.id, role)
-                    if (self) await client.invalidateQueries({ queryKey: ['session'] })
-                  }, 'users')
+                  if (role === user.role) return
+                  if (self) {
+                    setConfirmAction({ kind: 'demote', userId: user.id, role })
+                    return
+                  }
+                  void run(() => adminApi.role(user.id, role), 'users')
                 }} /></td>
               <td><Badge tone={active ? 'active' : 'revoked'}>{active ? a.active : c.disabled}</Badge></td>
               <td><div className="access-row">
                 <Button size="sm" disabled={busy || !active}
                   onClick={() => void run(async () => setLink(await adminApi.reset(user.id)), 'users')}>{c.reset}</Button>
                 <Button size="sm" variant={active ? 'danger' : 'secondary'} disabled={busy || self} onClick={() => {
-                  if (self || (active && !window.confirm(c.confirm + ' ' + user.name + '?'))) return
+                  if (self) return
+                  if (active) {
+                    setConfirmAction({ kind: 'disable', userId: user.id, name: user.name })
+                    return
+                  }
                   void run(async () => {
-                    await adminApi.status(user.id, active ? 'disable' : 'enable')
+                    await adminApi.status(user.id, 'enable')
                     await client.invalidateQueries({ queryKey: ['grants'] })
                   }, 'users')
                 }}>{active ? c.disable : c.enable}</Button>
@@ -139,5 +152,31 @@ export function Members({ currentUserId }: { currentUserId: string }) {
           })}</tbody>
         </table></div>}
     </section>
+    <ConfirmDialog
+      open={Boolean(confirmAction)}
+      tone={confirmAction?.kind === 'disable' ? 'danger' : 'warning'}
+      title={confirmAction?.kind === 'disable' ? c.disableTitle(confirmAction.name) : c.demoteTitle}
+      description={confirmAction?.kind === 'disable' ? c.confirm : c.demote}
+      confirmLabel={confirmAction?.kind === 'disable' ? c.disableConfirm : c.demoteConfirm}
+      cancelLabel={c.cancel}
+      busy={busy}
+      onClose={() => setConfirmAction(undefined)}
+      onConfirm={() => {
+        const pendingAction = confirmAction
+        if (!pendingAction) return
+        setConfirmAction(undefined)
+        if (pendingAction.kind === 'demote') {
+          void run(async () => {
+            await adminApi.role(pendingAction.userId, pendingAction.role)
+            await client.invalidateQueries({ queryKey: ['session'] })
+          }, 'users')
+        } else {
+          void run(async () => {
+            await adminApi.status(pendingAction.userId, 'disable')
+            await client.invalidateQueries({ queryKey: ['grants'] })
+          }, 'users')
+        }
+      }}
+    />
   </>
 }

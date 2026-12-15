@@ -129,7 +129,7 @@ export function Sidebar({ mode, user, onToggle, onNavigate, onOpenShortcuts }: S
       </nav>
       <div className="sidebar-foot">
         <SandboxStatus rail={rail} />
-        <AccountMenu user={user} onOpenShortcuts={onOpenShortcuts} trigger={
+        <AccountMenu user={user} onOpenShortcuts={onOpenShortcuts} side="top" align="start" trigger={
           <button type="button" className="sb-user" aria-label={t('account')}>
             <span className="sb-avatar" aria-hidden="true">{Array.from(user.name)[0]?.toUpperCase()}</span>
             {!rail && <>

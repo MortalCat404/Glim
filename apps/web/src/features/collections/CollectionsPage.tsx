@@ -5,6 +5,7 @@ import { Bookmark, Folder, FolderPlus, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { PageHeader, PageShell } from '../../components/ui/PageShell.js'
 import { Button } from '../../components/ui/Button.js'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.js'
 import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
 import { MediaCanvas } from '../library/AssetCard.js'
 import { AssetPreview } from '../detail/AssetPreview.js'
@@ -22,7 +23,7 @@ export interface CollectionsPageProps {
 }
 
 export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPageProps) {
-  const { t } = useCopy()
+  const { t, locale } = useCopy()
   const { notify } = useFeedback()
   const client = useQueryClient()
   const navigate = useNavigate()
@@ -151,18 +152,28 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
         </div>
       </div>
     </div>}
-    {edit && <ReferencePanel compact title={t(edit)} onClose={() => { if (!busy) setEdit(undefined) }}>
+    {edit && edit !== 'delete' && <ReferencePanel compact title={t(edit)} onClose={() => { if (!busy) setEdit(undefined) }}>
       <form className="ref-stack" onSubmit={event => { event.preventDefault(); submit() }}>
-        {edit === 'delete' ? <p>{selected?.name} · {t('deleteHint')}</p>
-          : <label className="field">{t('name')}<input className="input" required value={name} onChange={e => setName(e.target.value)} /></label>}
-        <div className="ref-row">
+        <label className="field">{t('name')}<input className="input" required value={name} onChange={e => setName(e.target.value)} /></label>
+        <div className="ref-row" style={{ justifyContent: 'flex-end' }}>
           <Button disabled={busy} onClick={() => setEdit(undefined)}>{t('cancel')}</Button>
-          <Button type="submit" disabled={busy || (edit !== 'delete' && !name.trim())} variant={edit === 'delete' ? 'danger' : 'primary'}>
-            {edit === 'delete' ? t('delete') : t('save')}
+          <Button type="submit" disabled={busy || !name.trim()} variant="primary">
+            {t('save')}
           </Button>
         </div>
       </form>
     </ReferencePanel>}
+    <ConfirmDialog
+      open={edit === 'delete'}
+      tone="danger"
+      title={selected ? (locale === 'en' ? `${t('delete')} “${selected.name}”?` : `${t('delete')}「${selected.name}」？`) : t('delete')}
+      description={t('deleteHint')}
+      confirmLabel={t('delete')}
+      cancelLabel={t('cancel')}
+      busy={busy}
+      onClose={() => { if (!busy) setEdit(undefined) }}
+      onConfirm={submit}
+    />
     {assetId && <AssetDetailDrawer assetId={assetId} userId={userId} onClose={() => { setAssetId(undefined); refresh() }} />}
   </PageShell>
 }

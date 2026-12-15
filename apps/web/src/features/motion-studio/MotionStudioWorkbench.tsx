@@ -138,7 +138,7 @@ function CodePane({ code, change }: { code: string; change: (value: string) => v
   return <>
     <div className="ms-toolbar">
       <span>React · TSX</span>
-      <select aria-label={c.template} className="input ms-tpl-select" value={tpl}
+      <Select size="sm" aria-label={c.template} className="ms-tpl-select" value={tpl}
         onChange={event => {
           const next = event.target.value as keyof typeof templates
           setTpl(next)
@@ -150,7 +150,7 @@ function CodePane({ code, change }: { code: string; change: (value: string) => v
         <option value="pulse">{c.tplPulse}</option>
         <option value="card">{c.tplCard}</option>
         <option value="progress">{c.tplProgress}</option>
-      </select>
+      </Select>
       <Button size="sm" variant="ghost" onClick={() => {
         const value = templates[tpl]
         change(value)

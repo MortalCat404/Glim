@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { showReferenceToast } from '../../../features/detail/reference-ui.js'
 import { LocaleProvider } from '../../../i18n/locale.js'
+import { ConfirmDialog } from '../ConfirmDialog.js'
+import { Select } from '../Select.js'
 import { ToastProvider, pushToast } from '../Toast.js'
 
 // Keep Base UI's real provider and viewport, rendering only the portal inline in Node.
@@ -53,5 +55,59 @@ describe('Shared UI regressions', () => {
     expect(add).toHaveBeenCalledTimes(2)
     expect(add).toHaveBeenNthCalledWith(1, expect.objectContaining({ title: 'Removed', data: expect.objectContaining({ action }) }))
     expect(add).toHaveBeenNthCalledWith(2, expect.objectContaining({ title: 'Saved', description: 'Spring' }))
+  })
+
+  it('renders Apple-styled Base UI Select with semantic indicators, placeholder detection, and zero extra backdrop-filter', () => {
+    const html = renderToStaticMarkup(
+      <Select name="role" defaultValue="CURATOR" size="sm" indicator="warn" aria-label="角色">
+        <option value="MEMBER" data-indicator="ok">成员</option>
+        <option value="CURATOR" data-indicator="warn">策展人</option>
+        <option value="ADMIN" data-indicator="danger">管理员</option>
+      </Select>,
+    )
+    expect(html).toContain('class="select-wrap sm"')
+    expect(html).toContain('class="select-trigger sm"')
+    expect(html).toContain('role="combobox"')
+    expect(html).toContain('data-value="CURATOR"')
+    expect(html).toContain('策展人')
+    expect(html).toContain('class="select-dot"')
+    expect(html).not.toContain('data-empty-placeholder')
+
+    const emptyHtml = renderToStaticMarkup(
+      <Select name="targetId" required defaultValue="" aria-label="目标">
+        <option value="" disabled>选择目标</option>
+        <option value="t-1">缓慢推镜</option>
+      </Select>,
+    )
+    expect(emptyHtml).toContain('data-empty-placeholder=""')
+    expect(emptyHtml).toContain('选择目标')
+    expect(emptyHtml).toContain('required=""')
+
+    const controlsCss = readFileSync(new URL('../../../styles/controls.css', import.meta.url), 'utf8')
+    const selectPopupRule = controlsCss.match(/\.select-popup\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(selectPopupRule).toContain('transform-origin: var(--transform-origin)')
+    expect(selectPopupRule).not.toContain('backdrop-filter')
+  })
+
+  it('replaces native window.confirm popups with Apple-crafted ConfirmDialog and elevated Dialog styles', () => {
+    const membersSrc = readFileSync(new URL('../../../features/admin/Members.tsx', import.meta.url), 'utf8')
+    expect(membersSrc).not.toContain('window.confirm')
+    expect(membersSrc).toContain('<ConfirmDialog')
+
+    const controlsCss = readFileSync(new URL('../../../styles/controls.css', import.meta.url), 'utf8')
+    expect(controlsCss).toContain('.alert-dialog')
+    expect(controlsCss).toContain('.btn.danger-solid')
+    expect(controlsCss).toContain('.dialog-body')
+
+    const shellCss = readFileSync(new URL('../../../styles/shell.css', import.meta.url), 'utf8')
+    expect(shellCss).toContain('.alert-backdrop')
+
+    // ConfirmDialog renders cleanly in SSR without throwing
+    expect(() => renderToStaticMarkup(
+      <LocaleProvider>
+        <ConfirmDialog open={false} tone="danger" title="Disable?" description="Revokes access."
+          confirmLabel="Disable" onConfirm={vi.fn()} onClose={vi.fn()} />
+      </LocaleProvider>,
+    )).not.toThrow()
   })
 })

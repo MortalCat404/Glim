@@ -16,15 +16,24 @@ const shortLabels = {
   CONFIDENTIAL: 'short_confidential',
 } satisfies Record<LicenseType, MessageKey>
 
+const tones = {
+  INTERNAL_ORIGINAL: 'ok',
+  COMMERCIAL: 'ok',
+  EXTERNAL_INSPIRATION: 'warn',
+  CONFIDENTIAL: 'danger',
+} as const
+
 export function LicenseSelect({ value, onChange, disabled }: {
   value: LicenseType; onChange: (value: LicenseType) => void; disabled: boolean
 }) {
   const { t } = useLocale()
   return <label className="field">{t('license_type')}
     <Select name="licenseType" data-license={value} value={value} disabled={disabled}
-      indicator={value === 'CONFIDENTIAL' ? 'danger' : value === 'EXTERNAL_INSPIRATION' ? 'warn' : 'ok'}
+      indicator={tones[value]}
       onChange={event => onChange(LicenseTypeSchema.parse(event.target.value))}>
-      {LicenseTypeSchema.options.map(item => <option key={item} value={item}>{t(labels[item])}</option>)}
+      {LicenseTypeSchema.options.map(item => (
+        <option key={item} value={item} data-indicator={tones[item]}>{t(labels[item])}</option>
+      ))}
     </Select>
   </label>
 }

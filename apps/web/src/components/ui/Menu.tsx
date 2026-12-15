@@ -1,12 +1,17 @@
 import { Menu as BaseMenu } from '@base-ui/react/menu'
 import type { ReactElement, ReactNode } from 'react'
 
-export function Menu({ trigger, children }: { trigger: ReactElement; children: ReactNode }) {
+export function Menu({ trigger, children, side = 'bottom', align = 'end' }: {
+  trigger: ReactElement
+  children: ReactNode
+  side?: BaseMenu.Positioner.Props['side']
+  align?: BaseMenu.Positioner.Props['align']
+}) {
   return (
     <BaseMenu.Root>
       <BaseMenu.Trigger render={trigger} />
       <BaseMenu.Portal>
-        <BaseMenu.Positioner className="popover-positioner" align="end" sideOffset={8}>
+        <BaseMenu.Positioner className="popover-positioner" side={side} align={align} sideOffset={8}>
           <BaseMenu.Popup className="menu">{children}</BaseMenu.Popup>
         </BaseMenu.Positioner>
       </BaseMenu.Portal>

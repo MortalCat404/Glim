@@ -132,3 +132,49 @@ it('saves license and both tag sets and supports annotation PATCH and DELETE', a
   const path = '/api/v1/assets/' + asset.id + '/annotations/' + annotation.id
   expect(fetcher.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[path, 'PATCH'], [path, 'DELETE']])
 })
+
+it('renders prototype processing skeleton, failed dashed card, and domain-prefixed timeline annotations', () => {
+  vi.stubGlobal('localStorage', { getItem: () => 'zh-CN' })
+  const processingItem = fixture()
+  processingItem.processState = 'PROCESSING'
+  const procHtml = renderToStaticMarkup(<LocaleProvider>
+    <InboxPreview asset={processingItem} video={{ current: null }} busy={false} retry={vi.fn()} />
+  </LocaleProvider>)
+  expect(procHtml).toContain('inbox-skel-stage')
+  expect(procHtml).toContain('inbox-chip-skel')
+
+  const failedItem = fixture()
+  failedItem.processState = 'FAILED'
+  failedItem.processError = 'HTTP 403'
+  const failedHtml = renderToStaticMarkup(<LocaleProvider>
+    <InboxPreview asset={failedItem} video={{ current: null }} busy={false} retry={vi.fn()} />
+  </LocaleProvider>)
+  expect(failedHtml).toContain('inbox-failed-card')
+  expect(failedHtml).toContain('HTTP 403')
+  expect(failedHtml).toContain('打开原链接')
+
+  const domainId = randomUUID()
+  const techniqueId = randomUUID()
+  const item = fixture()
+  item.annotations.push({
+    id: randomUUID(), techniqueId, assetId: item.id, startMs: 1500, endMs: 4000, scopeType: 'TIME_RANGE',
+    state: 'AI', confidence: 0.82, createdAt: item.createdAt, updatedAt: item.updatedAt,
+  })
+  const tlHtml = renderToStaticMarkup(<LocaleProvider>
+    <AnnotationTimeline
+      asset={item}
+      domains={[{ id: domainId, slug: 'camera_movement', nameZh: '运镜', nameEn: 'Camera', sortOrder: 1 }]}
+      techniques={[{
+        id: techniqueId, code: 'T-1', domainId, nameZh: '缓慢推镜', nameEn: 'Slow Push',
+        aliasesZh: [], aliasesEn: [], summaryZh: '', summaryEn: '',
+        implementationGuideZh: '', implementationGuideEn: '', promptSnippetZh: '', promptSnippetEn: '',
+        rhythmTags: [], demoAssetId: null, status: 'ACTIVE', mergedIntoId: null,
+      }]}
+      onAdd={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onConfirm={vi.fn()} onReject={vi.fn()} onSeek={vi.fn()}
+    />
+  </LocaleProvider>)
+  expect(tlHtml).toContain('inbox-tl-track')
+  expect(tlHtml).toContain('1.5–4.0s')
+  expect(tlHtml).toContain('class="inbox-tech-dom">运镜</span>缓慢推镜')
+  expect(tlHtml).toContain('AI 建议')
+})

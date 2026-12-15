@@ -41,7 +41,9 @@ describe('capture workbench', () => {
         canMerge busy={false} onMerge={vi.fn()} onSaveNew={vi.fn()} />
     </LocaleProvider>)
     expect(html).toContain('data-license="EXTERNAL_INSPIRATION"')
-    expect(html).toContain('value="PERSONAL_DRAFT" selected')
+    expect(html).toContain('data-value="PERSONAL_DRAFT"')
+    expect(html).toContain('value="PERSONAL_DRAFT"')
+    expect(html).toContain('个人草稿')
     expect(html).toContain('A-7')
     expect(html).toContain('补充我的理由/标注到原素材')
     expect(html).toContain('仍存为新条')

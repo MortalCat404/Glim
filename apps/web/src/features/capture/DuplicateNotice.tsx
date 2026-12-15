@@ -2,6 +2,7 @@ import type { AssetDto, DuplicateMatchDto } from '@glim/contracts'
 import { CopyPlus, GitMerge } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '../../components/ui/Button.js'
+import { Select } from '../../components/ui/Select.js'
 import { captureApi } from './api.js'
 import { useCaptureCopy } from './copy.js'
 
@@ -35,10 +36,10 @@ export function DuplicateNotice({ matches, busy, canMerge, onMerge, onSaveNew }:
     <strong>{t.duplicate}</strong>
     <div className="capture-row">
       {options.length === 1 ? <code>{match.code}</code> :
-        <select className="input" value={match.assetId} aria-label={t.match} disabled={busy}
+        <Select size="sm" value={match.assetId} aria-label={t.match} disabled={busy}
           onChange={e => select(e.target.value)}>
           {options.map(item => <option key={item.assetId} value={item.assetId}>{item.code}</option>)}
-        </select>}
+        </Select>}
       <span>{match.matchType === 'SHA256' ? t.sha : match.matchType === 'SOURCE_URL' ? t.source : t.similar}</span>
     </div>
     {asset && <div className="capture-row">

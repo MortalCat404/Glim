@@ -1,11 +1,12 @@
 import {
-  AnnotationDtoSchema, AssetDtoSchema, type AssetDto, type ConfirmAnnotationRequest,
-  type UpdateAnnotationRequest, type UpdateAssetRequest,
+  AnnotationDtoSchema, AssetDtoSchema, TaxonomySnapshotDtoSchema, type AssetDto, type ConfirmAnnotationRequest,
+  type DomainDto, type TechniqueDto, type UpdateAnnotationRequest, type UpdateAssetRequest,
 } from '@glim/contracts'
 import { captureApi, request } from '../capture/api.js'
 
 export type InboxItem = AssetDto & { shotsMs: number[] }
 export interface InboxResult { items: InboxItem[]; nextCursor: string | null }
+export interface InboxTaxonomy { domains: DomainDto[]; techniques: TechniqueDto[] }
 
 async function list(options: { cursor?: string; includeIncompleteTeam?: boolean; limit?: number } = {},
   signal?: AbortSignal): Promise<InboxResult> {
@@ -22,10 +23,19 @@ async function list(options: { cursor?: string; includeIncompleteTeam?: boolean;
   })) }
 }
 
+async function taxonomy(signal?: AbortSignal): Promise<InboxTaxonomy> {
+  const snapshot = TaxonomySnapshotDtoSchema.parse(await request('/taxonomy', 'GET', undefined, signal))
+  return {
+    domains: snapshot.domains,
+    techniques: snapshot.techniques.filter(t => t.status === 'ACTIVE'),
+  }
+}
+
 const note = (id: string, annotationId: string) => `/assets/${id}/annotations/${annotationId}`
 
 export const inboxApi = {
   list,
+  taxonomy,
   techniques: captureApi.techniques,
   update: (id: string, patch: UpdateAssetRequest) => captureApi.update(id, patch),
   publish: async (id: string) => AssetDtoSchema.parse(await request(`/assets/${id}/publish`, 'POST')),

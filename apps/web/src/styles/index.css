@@ -140,14 +140,22 @@
   }
 }
 
-/* Crossfade only the new root snapshot. Reduced motion switches synchronously. */
-html.theme-switching::view-transition-old(root),
-html.theme-switching::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-@media (prefers-reduced-motion: no-preference) {
-  html.theme-switching::view-transition-new(root) { animation: glimThemeFadeIn .18s ease both; }
-}
+/* Theme Circular Reveal (View Transitions API). Reduced motion falls back to a gentle 200ms crossfade. */
+html.theme-transition::view-transition-old(root),
+html.theme-transition::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.theme-transition::view-transition-old(root) { z-index: 1; }
+html.theme-transition::view-transition-new(root) { z-index: 2; }
+html.theme-transition.theme-rm-fade::view-transition-old(root) { animation: glimThemeFadeOut .2s ease both; }
+html.theme-transition.theme-rm-fade::view-transition-new(root) { animation: glimThemeFadeIn .2s ease both; }
+@keyframes glimThemeFadeOut { from { opacity: 1; } to { opacity: 0; } }
 @keyframes glimThemeFadeIn { from { opacity: 0; } to { opacity: 1; } }
 html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; }
+@keyframes glimThemeIconSpin {
+  from { opacity: .55; transform: rotate(-38deg) scale(.76); }
+  to { opacity: 1; transform: rotate(0deg) scale(1); }
+}
+[data-theme-toggle="button"][data-theme-pop="true"] svg { animation: glimThemeIconSpin .36s var(--ease-out) both; }
+.btn[data-theme-toggle="button"]:active:not(:disabled) { transform: scale(.92); }
 
 /* Ruled-notebook storyboard for Motion Idea specs */
 .idea-storyboard {

@@ -31,8 +31,9 @@
 .ms-recording input::file-selector-button { cursor: pointer; margin-right: 10px; color: var(--brand-fg); padding-block: 8px; }
 .ms-recording video { max-height: 38dvh; background: var(--bg); }
 .ms-toolbar { margin-bottom: 8px; }
-.ms-toolbar span { margin-right: auto; font: 12px var(--mono); color: var(--text-2); }
-.ms-tpl-select { width: auto; height: 28px; padding: 0 24px 0 9px; font-size: 12.5px; }
+.ms-toolbar > span { margin-right: auto; font: 12px var(--mono); color: var(--text-2); }
+.ms-toolbar .select-wrap { width: auto; }
+.ms-tpl-select { width: auto; height: 28px; padding: 0 8px 0 9px; font-size: 12.5px; }
 .ms-split { height: clamp(300px, 43dvh, 540px); border: 1px solid var(--line-2); border-radius: var(--r-md); overflow: hidden; }
 .ms-editor, .ms-preview { height: 100%; }
 .ms-editor, .ms-editor .cm-editor, .ms-editor .cm-scroller { min-width: 0; max-width: 100%; overflow-x: auto; }

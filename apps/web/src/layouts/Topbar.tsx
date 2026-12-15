@@ -15,15 +15,17 @@ import { useLocale } from '../i18n/locale.js'
 import { ApiClientError, authApi } from '../lib/api-client.js'
 import { pureGalleryStore } from '../lib/preferences.js'
 import { compactQuery, useMediaQuery } from '../lib/useMediaQuery.js'
-import { Preferences } from './Preferences.js'
+import { Preferences, ThemeToggleButton } from './Preferences.js'
 
 export type Panel = 'drawer' | 'search' | 'capture' | 'basket' | 'shortcuts'
 export const roleMessageKeys = { MEMBER: 'member', CURATOR: 'curator', ADMIN: 'administrator' } as const
 
-export function AccountMenu({ user, trigger, onOpenShortcuts }: {
+export function AccountMenu({ user, trigger, onOpenShortcuts, side = 'bottom', align = 'end' }: {
   user: UserDto
   trigger: ReactElement
   onOpenShortcuts: () => void
+  side?: 'top' | 'bottom' | 'left' | 'right'
+  align?: 'start' | 'center' | 'end'
 }) {
   const { t, locale } = useLocale()
   const compact = useMediaQuery(compactQuery)
@@ -61,7 +63,7 @@ export function AccountMenu({ user, trigger, onOpenShortcuts }: {
   }
 
   return (
-    <Menu trigger={trigger}>
+    <Menu trigger={trigger} side={side} align={align}>
       <div className="account-summary">
         <strong className="truncate">{user.name}</strong>
         <span>{t(roleMessageKeys[user.role])}</span>
@@ -69,7 +71,7 @@ export function AccountMenu({ user, trigger, onOpenShortcuts }: {
       <MenuItem onClick={togglePure}>
         <Eye />{t(pure ? 'exit_pure_view' : 'pure_view')}{!compact && <kbd>V</kbd>}
       </MenuItem>
-      <Preferences menu compact={compact} />
+      <Preferences menu />
       <MenuItem onClick={onOpenShortcuts}>
         <Keyboard />{t('shortcuts')}<kbd>?</kbd>
       </MenuItem>
@@ -136,7 +138,7 @@ export function Topbar({ user, mobile, collapsed, onExpandSidebar, open }: {
             {items.length > 0 && <span className={bump ? 'basket-badge bump' : 'basket-badge'}>{items.length}</span>}
           </Button>
         </Tooltip>
-        {!compact && <Preferences />}
+        {!compact && <ThemeToggleButton />}
         {showBrand && (
           <AccountMenu user={user} onOpenShortcuts={() => open('shortcuts')} trigger={
             <Button size="icon" className="avatar" aria-label={t('account')}>

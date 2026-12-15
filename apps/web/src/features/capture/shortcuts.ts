@@ -1,6 +1,6 @@
 export function isEditing(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable ||
-    !!target.closest('input, textarea, select, [role="textbox"], [contenteditable="true"]'))
+    !!target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [role="listbox"], [role="option"], [contenteditable="true"]'))
 }
 
 export function ignoredKey(event: KeyboardEvent) {

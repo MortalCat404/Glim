@@ -31,11 +31,11 @@ export function Dialog({ title, open, onClose, children, drawer = false, initial
         <BaseDialog.Popup className={drawer ? 'drawer' : 'dialog'} ref={panel} tabIndex={-1} initialFocus={initialFocus ?? panel}>
           <div className={drawer ? 'sr-only' : 'dialog-header'}>
             <BaseDialog.Title>{title}</BaseDialog.Title>
-            {!drawer && <BaseDialog.Close render={<Button size="icon" variant="ghost" aria-label={t('close')} />}>
+            {!drawer && <BaseDialog.Close render={<Button size="icon" variant="ghost" className="dialog-close" aria-label={t('close')} />}>
               <X />
             </BaseDialog.Close>}
           </div>
-          {children}
+          {drawer ? children : <div className="dialog-body">{children}</div>}
         </BaseDialog.Popup>
       </BaseDialog.Portal>
     </BaseDialog.Root>

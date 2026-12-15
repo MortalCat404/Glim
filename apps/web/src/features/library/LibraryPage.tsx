@@ -8,6 +8,7 @@ import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { Minus, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FilterChip } from '../../components/ui/Badge.js'
+import { Select } from '../../components/ui/Select.js'
 import { compactQuery, useMediaQuery } from '../../lib/useMediaQuery.js'
 import { domainList, sorts, validateFilters, type Filters } from '../../layouts/navigation.js'
 import { discoveryApi, useDebouncedTerm, type GalleryAsset, type SearchPage } from '../search/api.js'
@@ -348,11 +349,11 @@ export function LibraryPage({
     </Popover.Root>
   )
   const sortSelect = (
-    <select aria-label={copy.sort} className="gl-sort" value={sort}
+    <Select size="sm" aria-label={copy.sort} className="gl-sort" value={sort}
       onChange={event => change({ sort: sorts.find(key => key === event.target.value) ?? 'featured' })}>
       {sorts.map(key =>
         <option value={key} key={key}>{copy[key]}</option>)}
-    </select>
+    </Select>
   )
   const resultCount = (
     <span role="status">{first ? `${first.totalCount} ${copy.results}` : search.isPending ? copy.loading : null}</span>

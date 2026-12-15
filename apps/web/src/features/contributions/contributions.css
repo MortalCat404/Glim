@@ -57,7 +57,7 @@
   flex-wrap: wrap;
 }
 .contribution-toolbar { justify-content: space-between; margin-bottom: 14px; }
-.contribution-controls .input { font-size: var(--t-sm); }
+.contribution-controls .select-wrap { width: auto; min-width: 130px; }
 .contribution-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(236px, 100%), 1fr));

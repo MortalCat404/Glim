@@ -48,6 +48,7 @@
 .capture-link svg { position: absolute; left: 12px; color: var(--text-2); }
 .capture-link .input { padding-left: 36px; height: 42px; }
 .capture-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.capture-row .select-wrap { width: auto; }
 .capture-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 0 80px; }
 .capture-match {
   background: var(--accent-soft);

@@ -81,7 +81,7 @@ describe('my contributions', () => {
   it('uses standard cards, shortcuts, compact motion and direct bookmarks without a media request', () => {
     const html = render('en', data)
     for (const value of ['Avery', 'Admin', 'Published Assets', 'Total Citations', 'Citations (7d)', '+4',
-      'Inbox Pending', 'href="/inbox"', 'Most cited', 'Newest', 'Standard', 'Gallery', 'Slow dolly',
+      'Inbox Pending', 'href="/inbox"', 'Most cited', 'data-value="citations"', 'Standard', 'Gallery', 'Slow dolly',
       '/media/' + asset.id + '/thumb_480/2', 'data-compact="true"', bookmark.sourceUrl,
       'View details', 'aria-keyshortcuts="S"', 'aria-keyshortcuts="B"', 'aria-keyshortcuts="C"', 'aria-keyshortcuts="V"']) {
       expect(html).toContain(value)
@@ -94,7 +94,7 @@ describe('my contributions', () => {
   it.each([
     ['en', ['Citation Feed', '2 drafts unreviewed for 7+ days', 'Sam’s Studio', 'cited “Sunrise”',
       'copied the prompt for “Sunrise” (Code agent)', 'added “Sunrise” to the reference basket', 'saved #A-421 to a collection']],
-    ['zh-CN', ['我的贡献与被引用', '按引用次数', '最新发布', '简约看图', '引用动态', '有 2 条草稿超过 7 天未整理',
+    ['zh-CN', ['我的贡献与被引用', '按引用次数', '简约看图', '引用动态', '有 2 条草稿超过 7 天未整理',
       'Sam 的 Studio', '引用了「Sunrise」', '复制了「Sunrise」的提示词，用于编程助手', '将「Sunrise」加入引用篮', '将#A-421收入合集']],
   ] as const)('renders all four sources, localized targets, codes and dates in %s', (locale, phrases) => {
     const html = render(locale, data)

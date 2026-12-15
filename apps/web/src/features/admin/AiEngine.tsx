@@ -110,9 +110,10 @@ export function EngineForm({ settings, saved, onSaved }: {
     <form onSubmit={save} onChange={edit} method="post" autoComplete="off">
       <fieldset className="admin-engine" disabled={busy}>
         <label className="field">{c.mode}
-          <Select name="mode" value={mode} onChange={e => {
+          <Select name="mode" value={mode} disabled={busy} onChange={e => {
             setMode(AiEngineModeSchema.parse(e.target.value))
             setClear(false)
+            edit()
           }}>
             {AiEngineModeSchema.options.map(value => <option key={value} value={value}>{c[value]}</option>)}
           </Select>
