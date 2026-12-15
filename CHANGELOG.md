@@ -108,3 +108,6 @@ All notable changes to Glim are recorded here following
     preview copy), Detail Drawer (flex-expanded prompt editor, 3+2 exclusion chips), Inbox last-item CTA,
     Admin form alignment, unified Chinese terminology (`引用篮`/`合集`/`Agent`/`收藏理由`), and `390×844`
     mobile layouts (2-row Library controls at `y=181px`, stacked Audit Log cards, spacious mobile Topbar).
+- Added **My Contributions & Citations** (`/me`) workspace page and `GET /api/v1/me/contributions` endpoint:
+  repeatable-read snapshot of personal published asset stats, 7-day citation delta, stale (>7d) inbox
+  reminder, sortable personal gallery (`AssetCard` + Detail Drawer), and privacy-safe Web/MCP citation feed.

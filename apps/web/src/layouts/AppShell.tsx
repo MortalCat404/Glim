@@ -116,9 +116,12 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
     close()
     setDetailAssetId(id)
   }
+  function refreshAssets() {
+    void client.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox', 'collections', 'me'].includes(String(q.queryKey[0])) })
+  }
   function saved() {
     close()
-    void client.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox', 'collections'].includes(String(q.queryKey[0])) })
+    refreshAssets()
   }
   const shell: ShellActions = {
     user, openCapture, openAssetDetail,
@@ -251,7 +254,7 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
           onOpenChange={open => setPanel(open ? 'basket' : null)} />
         {detailAssetId && (
           <AssetDetailDrawer assetId={detailAssetId} userId={user.id}
-            onArchived={() => void client.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox', 'collections'].includes(String(q.queryKey[0])) })}
+            onArchived={refreshAssets}
             onClose={() => setDetailAssetId(undefined)} />
         )}
         {draggingFiles && (

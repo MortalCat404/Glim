@@ -39,7 +39,7 @@ const workspace = createRoute({
   getParentRoute: () => root, id: 'workspace',
   component: lazyRouteComponent(() => import('./routes/Workspace.js'), 'Workspace'),
 })
-const pages = (['discover', 'library', 'inbox', 'collections', 'agents', 'admin'] as const).map(page =>
+const pages = (['discover', 'library', 'inbox', 'collections', 'me', 'agents', 'admin'] as const).map(page =>
   createRoute({
     getParentRoute: () => workspace,
     path: page,

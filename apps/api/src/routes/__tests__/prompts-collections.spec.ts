@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import {
   ApiErrorSchema, AssetTombstoneDtoSchema, CitationDtoSchema, CollectionDtoSchema, CompilePromptResponseSchema,
-  McpGetAssetOutputSchema, UserDtoSchema,
+  McpGetAssetOutputSchema, MyContributionsResponseSchema, UserDtoSchema,
 } from '@glim/contracts'
 import { renderAssetMarkdownSpec } from '@glim/core/prompts'
 import {
@@ -33,6 +33,18 @@ function request(app: ApiApp, path: string, auth: string, body?: unknown, method
 
 describe('reference HTTP boundaries', () => {
   afterEach(() => { vi.restoreAllMocks() })
+  it('requires a web session before validating the contributions sort', async () => {
+    const app = createApp({ db: {} as GlimDb, config, registerRoutes })
+    expect((await request(app, 'me/contributions', '')).status).toBe(401)
+    expect((await request(app, 'me/contributions', 'Bearer ' + newToken())).status).toBe(403)
+    vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue({
+      type: 'web', role: 'MEMBER', status: 'ACTIVE', userId: 'u', projectSpaceIds: [],
+    })
+    for (const sort of ['unknown', '', 'newest&sort=citations']) {
+      expect((await request(app, 'me/contributions?sort=' + sort, '')).status).toBe(400)
+    }
+  })
+
   it('uses the shared renderer and sends private Markdown only after authorization', async () => {
     const now = new Date()
     const asset = {
@@ -128,6 +140,12 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     return { cookie: response.headers.getSetCookie()[0]!.split(';')[0]!, id: UserDtoSchema.parse(await response.json()).id }
   }
 
+  async function inviteMember() {
+    const email = randomUUID() + '@example.org'
+    const invitation = await api('admin/invites', owner, { role: 'MEMBER', email })
+    return accept((await invitation.json() as { invitePath: string }).invitePath, email)
+  }
+
   beforeAll(async () => {
     const url = new URL(process.env.DATABASE_URL!)
     url.searchParams.set('options', `-c search_path=${schema},public`)
@@ -147,9 +165,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     const admin = await accept(await bootstrapAdmin(db, config.appOrigin, email, 'Admin'), email)
     owner = admin.cookie
     userId = admin.id
-    const secondEmail = randomUUID() + '@example.org'
-    const invitation = await api('admin/invites', owner, { role: 'MEMBER', email: secondEmail })
-    member = (await accept((await invitation.json() as { invitePath: string }).invitePath, secondEmail)).cookie
+    member = (await inviteMember()).cookie
     const clientId = randomUUID()
     const scopes = ['glim:read', 'glim:cite'] as const
     await db.insert(oauthClients).values({ clientId, id: clientId, redirectUris: [] })
@@ -300,5 +316,93 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     expect((await api(path + '/items/' + fast, owner, undefined, 'DELETE')).status).toBe(204)
     expect((await api(path, owner, undefined, 'DELETE')).status).toBe(204)
     expect((await api(path, owner)).status).toBe(404)
+  })
+
+  it('protects the contributions endpoint and returns an empty dashboard for a new account', async () => {
+    expect((await api('me/contributions', '')).status).toBe(401)
+    expect((await api('me/contributions', bearer)).status).toBe(403)
+    const response = await api('me/contributions?ownerId=' + userId, member)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    expect(await response.json()).toEqual({
+      stats: { publishedCount: 0, totalCitations: 0, weeklyCitations: 0, inboxPendingCount: 0, staleInboxCount: 0 },
+      assets: [], recentCitations: [],
+    })
+  })
+
+  it('scopes cards, draft ages and citation provenance to the readable active assets of one owner', async () => {
+    const contributor = await inviteMember()
+    const base = { ownerId: contributor.id, mediaType: 'IMAGE', processState: 'READY' } as const
+    const popular = randomUUID(), newest = randomUUID(), pending = randomUUID(), retired = randomUUID()
+    const past = new Date(Date.now() - 8 * 86400_000)
+    const [restricted] = await db.select({ spaceId: assets.spaceId }).from(assets).where(eq(assets.id, project))
+    const hidden = randomUUID()
+    await db.insert(assets).values([
+      { ...base, id: popular, code: 'A-201', createdAt: past, title: 'Study',
+        sourceDomain: 'example.org', sourceUrl: 'https://example.org/study?sig=private-token#hidden' },
+      { ...base, id: newest, code: 'A-202', mediaType: 'UI_MOTION', motionKind: 'CODE', motionCode: 'const x = 1' },
+      { ...base, id: retired, code: 'A-203', status: 'ARCHIVED', archivedAt: past, archiveReason: 'retired' },
+      { ...base, id: pending, code: 'A-204', spaceType: 'PERSONAL_DRAFT', createdAt: past },
+      { ...base, code: 'A-205', spaceType: 'PERSONAL_DRAFT' },
+      { ...base, code: 'A-206', spaceType: 'PERSONAL_DRAFT', createdAt: past,
+        status: 'ARCHIVED', archivedAt: past, archiveReason: 'retired' },
+      { ...base, id: hidden, code: 'A-207', spaceType: 'PROJECT_SPACE', spaceId: restricted!.spaceId },
+    ])
+    const [technique] = await db.select({ id: techniques.id }).from(techniques).limit(1)
+    await db.insert(annotations).values({ assetId: popular, techniqueId: technique!.id })
+    const collection = CollectionDtoSchema.parse(await (await api('collections', owner, { name: 'Private study' })).json())
+    const cite = async (auth: string, fields: object) => {
+      const result = await api('citations', auth, { assetId: popular, idempotencyKey: randomUUID(), ...fields })
+      expect(result.status).toBe(200)
+      return CitationDtoSchema.parse(await result.json())
+    }
+    const earlier = await cite(owner, { source: 'WEB_BASKET', assetId: newest })
+    await db.update(citations).set({ createdAt: past }).where(eq(citations.id, earlier.id))
+    await cite(owner, { source: 'WEB_COPY', target: 'IMAGE_GEN' })
+    await cite(owner, { source: 'COLLECTION', collectionId: collection.id })
+    await cite(bearer, { source: 'MCP_AGENT' })
+    await db.insert(citations).values([pending, retired, hidden, slow].map(assetId => ({
+      assetId, userId, source: 'WEB_COPY' as const, idempotencyKey: randomUUID(),
+    })))
+
+    const load = async (query = '') => MyContributionsResponseSchema.parse(
+      await (await api('me/contributions' + query, contributor.cookie)).json())
+    const data = await load()
+    expect(data.stats).toEqual({
+      publishedCount: 2, totalCitations: 4, weeklyCitations: 3, inboxPendingCount: 2, staleInboxCount: 1,
+    })
+    expect(data.assets).toMatchObject([
+      { id: popular, citationCount: 3, sourceUrl: 'https://example.org/study', techniqueIds: [technique!.id] },
+      { id: newest, motionKind: 'CODE', motionCode: 'const x = 1', citationCount: 1 },
+    ])
+    expect((await load('?sort=citations')).assets).toEqual(data.assets)
+    expect((await load('?sort=newest')).assets.map(row => row.id)).toEqual([newest, popular])
+    expect(data.recentCitations).toMatchObject([
+      { assetId: popular, source: 'MCP_AGENT', actorName: 'Tester', agentClientName: 'Reference test' },
+      { assetId: popular, source: 'COLLECTION', agentClientName: null },
+      { assetId: popular, source: 'WEB_COPY', target: 'IMAGE_GEN', actorName: 'Tester', agentClientName: null },
+      { assetId: newest, source: 'WEB_BASKET', assetTitle: null },
+    ])
+    const json = JSON.stringify(data)
+    expect(json).not.toMatch(/@|Private study|private-token|hidden|internal-key|collectionId|userId|grantId/)
+    for (const value of [collection.id, grantId, userId, pending, retired, hidden, slow]) expect(json).not.toContain(value)
+  })
+
+  it('counts beyond both display limits and breaks tied timestamps by descending ID', async () => {
+    const contributor = await inviteMember()
+    const ids = Array.from({ length: 101 }, () => randomUUID()).sort().reverse()
+    const createdAt = new Date()
+    await db.insert(assets).values(ids.map((id, index) => ({
+      id, code: 'A-' + (300 + index), mediaType: 'IMAGE' as const, ownerId: contributor.id,
+      createdAt, citationCount: index === 100 ? 21 : 0,
+    })))
+    const events = Array.from({ length: 21 }, () => randomUUID()).sort().reverse()
+    await db.insert(citations).values(events.map(id => ({
+      id, assetId: ids[100]!, userId, source: 'WEB_COPY' as const, idempotencyKey: randomUUID(), createdAt,
+    })))
+    const data = MyContributionsResponseSchema.parse(await (await api('me/contributions?sort=newest', contributor.cookie)).json())
+    expect(data.assets.map(row => row.id)).toEqual(ids.slice(0, 100))
+    expect(data.recentCitations.map(row => row.id)).toEqual(events.slice(0, 20))
+    expect(data.stats).toMatchObject({ publishedCount: 101, totalCitations: 21, weeklyCitations: 21 })
   })
 })

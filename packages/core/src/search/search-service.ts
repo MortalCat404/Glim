@@ -11,7 +11,7 @@ export type SearchAssetsParams = McpSearchAssetsInput & {
   sort?: 'featured' | 'citations' | 'newest' | 'relevance' | undefined
 }
 
-const cards = {
+export const galleryCardFields = {
   ...galleryFields,
   // Qualify the outer id explicitly in the correlated projection (Drizzle strips
   // column qualifiers from single-table SELECT fields).
@@ -74,7 +74,7 @@ export async function searchAssets(db: GlimDbOrTx, actor: ActorContext, params: 
     ? [desc(assets.citationCount), ...newest]
     : [...(params.sort === 'featured' ? featured : []), ...quality, ...newest]
   const [rows, [total]] = await Promise.all([
-    db.select(cards).from(assets).where(filters).orderBy(...order).offset(offset).limit(limit + 1),
+    db.select(galleryCardFields).from(assets).where(filters).orderBy(...order).offset(offset).limit(limit + 1),
     db.select({ value: count() }).from(assets).where(filters),
   ])
   return {
@@ -98,11 +98,11 @@ export async function getDiscoverFeed(db: GlimDbOrTx, actor: ActorContext, media
     sql`row_number() over (partition by ${assets.mediaType} order by ${sql.join(order, sql`, `)})`,
     sql`case ${assets.mediaType} when 'VIDEO' then 1 when 'IMAGE' then 2 else 3 end`,
   ]
-  const [hero] = await db.select(cards).from(assets).where(readable).orderBy(...order).limit(1)
+  const [hero] = await db.select(galleryCardFields).from(assets).where(readable).orderBy(...order).limit(1)
   const heroAsset = hero ?? null
   const frequency = countDistinct(assets.id)
   const [curatedAssets, frequent, recentActivity] = await Promise.all([
-    db.select(cards).from(assets).where(and(readable, hero && ne(assets.id, hero.id),
+    db.select(galleryCardFields).from(assets).where(and(readable, hero && ne(assets.id, hero.id),
       mediaType && eq(assets.mediaType, mediaType))).orderBy(...curatedOrder).limit(8),
     db.select({ technique: techniques, frequency }).from(assets)
       .innerJoin(annotations, eq(annotations.assetId, assets.id))

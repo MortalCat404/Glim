@@ -25,6 +25,41 @@ const asset = {
   annotations: [annotation], ...timestamps,
 } satisfies AssetDto
 
+describe('my contributions', () => {
+  const stats = { publishedCount: 1, totalCitations: 2, weeklyCitations: 1, inboxPendingCount: 0, staleInboxCount: 0 }
+  const citation = {
+    id, assetId: id, assetCode: asset.code, assetTitle: null, actorName: 'Alex', agentClientName: null,
+    source: 'WEB_COPY', target: 'CODE_AGENT', createdAt: now,
+  } satisfies C.ContributionCitationDto
+
+  it('accepts the complete gallery projection and rejects non-card fields', () => {
+    const summary = C.AssetSummaryDtoSchema.strip().parse({ ...asset, techniqueIds: [techniqueId] })
+    const response = { stats, assets: [summary], recentCitations: [citation] }
+    expect(C.MyContributionsResponseSchema.parse(response)).toEqual(response)
+    expect(C.MyContributionsResponseSchema.safeParse({ ...response, email: 'private' }).success).toBe(false)
+    expect(C.AssetSummaryDtoSchema.safeParse({ ...summary, originalStorageKey: 'private' }).success).toBe(false)
+    expect(C.AssetSummaryDtoSchema.safeParse({ ...summary, techniqueIds: ['bad'] }).success).toBe(false)
+  })
+
+  it('requires non-negative integer counts for every metric', () => {
+    for (const key of Object.keys(stats)) {
+      for (const value of [-1, 1.5, undefined]) {
+        expect(C.ContributionStatsDtoSchema.safeParse({ ...stats, [key]: value }).success).toBe(false)
+      }
+    }
+  })
+
+  it('allows nullable agent and target fields without disclosing identity or collection metadata', () => {
+    const agent = { ...citation, source: 'MCP_AGENT', agentClientName: 'Studio', target: null }
+    expect(C.ContributionCitationDtoSchema.parse(agent)).toEqual(agent)
+    for (const patch of [{ email: 'private' }, { collectionId: id }, { collectionName: 'private' }, { grantId: id },
+      { id: 'bad' }, { assetId: 'bad' }, { assetCode: '123' }, { actorName: ' ' }, { source: 'UNKNOWN' },
+      { createdAt: 'yesterday' }, { target: 'UNKNOWN' }]) {
+      expect(C.ContributionCitationDtoSchema.safeParse({ ...citation, ...patch }).success).toBe(false)
+    }
+  })
+})
+
 it('keeps the media filters in display order and protects the frozen constants', () => {
   expect(C.DOMAIN_MEDIA_APPLICABILITY).toEqual({
     VIDEO: ['camera_movement', 'editing', 'lighting', 'color', 'composition', 'typography'],

@@ -2,6 +2,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router'
 import { AdminPage } from '../features/admin/index.js'
 import { AgentsPage } from '../features/agents/index.js'
 import { CollectionsPage } from '../features/collections/index.js'
+import { ContributionsPage } from '../features/contributions/index.js'
 import { useReferenceActions } from '../features/detail/index.js'
 import { DiscoverPage } from '../features/discover/index.js'
 import { InboxPage } from '../features/inbox/index.js'
@@ -32,6 +33,7 @@ export function WorkspacePage({ page }: { page: Page }) {
     case 'library': return <Gallery page={page} filters={filters} />
     case 'inbox': return <InboxPage />
     case 'collections': return <CollectionsPage userId={user.id} view={filters.view} />
+    case 'me': return <ContributionsPage />
     case 'agents': return <AgentsPage />
     case 'admin': return <AdminPage currentUserId={user.id} role={user.role} />
   }

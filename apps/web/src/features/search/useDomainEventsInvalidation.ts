@@ -3,7 +3,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { authApi } from '../../lib/api-client.js'
 
-const catalog = ['discover', 'search', 'technique', 'assets', 'asset', 'inbox', 'collections', 'basket']
+const catalog = ['discover', 'search', 'technique', 'assets', 'asset', 'inbox', 'collections', 'basket', 'me']
 export function invalidateDiscovery(client: QueryClient, type: DomainEventType) {
   const keys = type === 'TAXONOMY_CHANGED' ? [...catalog, 'taxonomy'] : catalog
   return client.invalidateQueries({ predicate: query => keys.includes(String(query.queryKey[0])) })

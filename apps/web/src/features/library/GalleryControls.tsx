@@ -47,14 +47,19 @@ export function GalleryControls({ media, setMedia, pure, setPure, compact = fals
           )
         })}
       </div>
-      {!compact && <div className="gl-mode" role="group" aria-label={copy.standard}>
-        <button type="button" aria-pressed={!pure} onClick={() => setPure(false)}>{copy.standard}</button>
-        <button type="button" aria-pressed={pure} onClick={() => setPure(true)} aria-keyshortcuts="V">
-          <Eye />{copy.pure} <kbd>V</kbd>
-        </button>
-      </div>}
+      {!compact && <GalleryViewModes pure={pure} setPure={setPure} />}
     </div>
   )
+}
+
+export function GalleryViewModes({ pure, setPure }: { pure: boolean; setPure: (pure: boolean) => void }) {
+  const { copy } = useCopy()
+  return <div className="gl-mode" role="group" aria-label={copy.standard}>
+    <button type="button" aria-pressed={!pure} onClick={() => setPure(false)}>{copy.standard}</button>
+    <button type="button" aria-pressed={pure} onClick={() => setPure(true)} aria-keyshortcuts="V">
+      <Eye />{copy.pure} <kbd>V</kbd>
+    </button>
+  </div>
 }
 
 export function GalleryViewToggle({ pure, setPure }: { pure: boolean; setPure: (pure: boolean) => void }) {

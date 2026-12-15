@@ -4,11 +4,11 @@ import {
 } from '@glim/contracts'
 import {
   Bookmark, Bot, Camera, Compass, Folder, Frame, Image, Inbox, LayoutGrid, Lightbulb,
-  MousePointer2, Palette, Scissors, Shield, Spline, Type, Video, type LucideIcon,
+  MousePointer2, Palette, Scissors, Shield, Spline, Star, Type, Video, type LucideIcon,
 } from 'lucide-react'
 import type { MessageKey } from '../i18n/locale.js'
 
-export type Page = 'discover' | 'library' | 'inbox' | 'collections' | 'agents' | 'admin'
+export type Page = 'discover' | 'library' | 'inbox' | 'collections' | 'me' | 'agents' | 'admin'
 export const sorts = ['featured', 'citations', 'newest', 'relevance'] as const
 export interface Filters {
   collectionId?: string
@@ -93,7 +93,10 @@ const personal: Destination[] = [
 ]
 
 export function navigation(role: UserRole): { title?: MessageKey; links: Destination[] }[] {
-  const workspace: Destination[] = [{ label: 'agents', icon: Bot, to: '/agents' }]
+  const workspace: Destination[] = [
+    { label: 'me', icon: Star, to: '/me' },
+    { label: 'agents', icon: Bot, to: '/agents' },
+  ]
   if (role === 'ADMIN' || role === 'CURATOR') workspace.push({ label: role === 'ADMIN' ? 'admin' : 'taxonomy', icon: Shield, to: '/admin' })
   return [
     { links: primary },

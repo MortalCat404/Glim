@@ -26,6 +26,8 @@
   "favorites": "My Favorites",
   "collections": "Shared Collections",
   "workspace": "Workspace",
+  "me": "My Contributions",
+  "contributions_title": "My Contributions & Citations",
   "agents": "Agent Grants",
   "taxonomy": "Taxonomy",
   "license_type": "License",

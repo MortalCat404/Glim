@@ -41,7 +41,7 @@ describe('Workspace route integration', () => {
 
   it.each([
     ['discover', 'gl-discover'], ['library', 'gl-library'], ['inbox', 'inbox-page'],
-    ['collections', 'ref-collections'], ['agents', 'PKCE S256'], ['admin', 'admin-form'],
+    ['collections', 'ref-collections'], ['me', 'My Contributions &amp; Citations'], ['agents', 'PKCE S256'], ['admin', 'admin-form'],
   ] as const)('renders the real %s page with its workspace context', (page, marker) => {
     vi.stubGlobal('localStorage', { getItem: () => 'en' })
     const client = new QueryClient()
@@ -53,7 +53,7 @@ describe('Workspace route integration', () => {
       </QueryClientProvider></LocaleProvider>
     </RouterContextProvider>)
     expect(html).toContain(marker)
-    if (['inbox', 'collections', 'agents', 'admin'].includes(page)) {
+    if (['inbox', 'collections', 'me', 'agents', 'admin'].includes(page)) {
       expect(html).toContain('class="page-shell ')
       expect(html).toContain('<header class="page-header">')
     }

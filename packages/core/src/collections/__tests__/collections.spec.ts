@@ -3,10 +3,18 @@ import type { WebActorContext } from '@glim/contracts'
 import { assets, citations, domainEvents, type GlimDb } from '@glim/db'
 import { auditService } from '../../audit/index.js'
 import { expect, it, vi } from 'vitest'
-import { archiveAsset, getAssetDetailOrTombstone, recordCitation, resolveSharePick, toggleFavorite } from '../index.js'
+import { archiveAsset, getAssetDetailOrTombstone, getMyContributions, recordCitation, resolveSharePick, toggleFavorite } from '../index.js'
 
 const actor: WebActorContext = { userId: 'member', role: 'MEMBER', type: 'web', status: 'ACTIVE', projectSpaceIds: [] }
 const assetId = randomUUID()
+
+it('rejects agent and inactive actors before reading contributions', async () => {
+  const db = { transaction: vi.fn() } as unknown as GlimDb
+  await expect(getMyContributions(db, { ...actor, type: 'mcp', grantId: randomUUID(), grantRevoked: false,
+    grantExpiresAt: null, scopes: ['glim:read'], allowConfidentialRead: false })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  await expect(getMyContributions(db, { ...actor, status: 'DISABLED' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  expect(db.transaction).not.toHaveBeenCalled()
+})
 
 it('validates destructive input, citation keys and pick sizes before querying', async () => {
   const db = { transaction: vi.fn(), select: vi.fn() } as unknown as GlimDb

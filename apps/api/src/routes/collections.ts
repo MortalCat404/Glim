@@ -1,5 +1,5 @@
 import {
-  addCollectionItem, createCollection, deleteCollection, getCollectionDetail, listAssetCitations,
+  addCollectionItem, createCollection, deleteCollection, getCollectionDetail, getMyContributions, listAssetCitations,
   listCollections, recordCitation, removeCollectionItem, resolveSharePick, toggleFavorite, updateCollection,
 } from '@glim/core/collections'
 import type { Context } from 'hono'
@@ -17,6 +17,11 @@ export function registerCollectionRoutes(app: ApiApp, deps: ApiDeps): void {
   const { db } = deps
   const path = '/api/v1/collections'
   const handle = (action: Parameters<typeof referenceHandler>[1]) => referenceHandler(deps, action)
+  app.get('/api/v1/me/contributions', handle(async (c, actor) => {
+    if ((c.req.queries('sort')?.length ?? 0) > 1) throw new AuthError('VALIDATION_ERROR')
+    const sort = z.enum(['citations', 'newest']).default('citations').parse(c.req.query('sort'))
+    return c.json(await getMyContributions(db, actor, { sort }))
+  }))
   app.get('/api/v1/picks/resolve', handle(async (c, actor) => {
     if (c.req.queries('pick')?.length !== 1) throw new AuthError('VALIDATION_ERROR')
     return c.json(await resolveSharePick(db, actor, c.req.query()))

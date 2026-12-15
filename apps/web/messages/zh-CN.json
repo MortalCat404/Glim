@@ -26,6 +26,8 @@
   "favorites": "我的收藏",
   "collections": "共享合集",
   "workspace": "工作区",
+  "me": "我的贡献",
+  "contributions_title": "我的贡献与被引用",
   "agents": "Agent 授权",
   "taxonomy": "技法策展",
   "license_type": "授权类型",
