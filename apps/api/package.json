@@ -27,7 +27,7 @@
     "@glim/core": "workspace:*",
     "@glim/db": "workspace:*",
     "@glim/storage": "workspace:*",
-    "@hono/node-server": "2.1.11",
+    "@hono/node-server": "2.2.0",
     "@hono/zod-openapi": "1.6.4",
     "@modelcontextprotocol/server": "2.5.0",
     "better-auth": "1.7.30",
