@@ -174,6 +174,14 @@ export function CollectionsPage({ userId, view, onOpenAsset }: CollectionsPagePr
       onClose={() => { if (!busy) setEdit(undefined) }}
       onConfirm={submit}
     />
-    {assetId && <AssetDetailDrawer assetId={assetId} userId={userId} onClose={() => { setAssetId(undefined); refresh() }} />}
+    {assetId && (
+      <AssetDetailDrawer
+        assetId={assetId}
+        userId={userId}
+        navItems={visible?.map(row => ({ id: row.asset.id, title: row.asset.title || row.asset.code }))}
+        onFavoriteChange={() => refresh()}
+        onClose={() => { setAssetId(undefined); refresh() }}
+      />
+    )}
   </PageShell>
 }

@@ -2,7 +2,7 @@ import type { ContributionCitationDto, ContributionStatsDto } from '@glim/contra
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Bot, Clock3, Copy, Folder, Inbox, Plus, ShoppingBasket } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Badge } from '../../components/ui/Badge.js'
 import { Button } from '../../components/ui/Button.js'
 import { PageHeader, PageShell } from '../../components/ui/PageShell.js'
@@ -72,13 +72,18 @@ export function ContributionsPage() {
   const copy = contributionsCopy[locale]
   const [sort, setSort] = useState<ContributionSort>('citations')
   const view = usePureGallery()
-  const { actions, overlays } = useReferenceActions(user.id)
+  const { actions, setNavList, overlays } = useReferenceActions(user.id)
   const query = useQuery({
     queryKey: contributionKey(user.id, sort),
     queryFn: ({ signal }) => loadContributions(sort, signal),
     placeholderData: keepPreviousData, retry: false, gcTime: 0,
   })
   const { data } = query
+  const navList = useMemo(
+    () => (data?.assets ?? []).map(item => ({ id: item.id, title: item.title || item.code })),
+    [data?.assets],
+  )
+  useEffect(() => { setNavList(navList) }, [navList, setNavList])
   const capture = <Button variant="primary" onClick={() => openCapture('media')}><Plus aria-hidden />{t('capture')}</Button>
   return <PageShell className="contributions-page">
     <PageHeader title={t('contributions_title')} actions={capture}
@@ -89,7 +94,10 @@ export function ContributionsPage() {
         <div className="contribution-content">
           <section aria-labelledby="my-assets-heading" aria-busy={query.isFetching}>
             <div className="contribution-toolbar">
-              <h2 id="my-assets-heading">{copy.assets}</h2>
+              <div className="contribution-heading">
+                <h2 id="my-assets-heading">{copy.assets}</h2>
+                <span className="contribution-sub">{copy.assetsSub}</span>
+              </div>
               {!!data.assets.length && <div className="contribution-controls">
                 <Select aria-label={copy.sort} value={sort}
                   onChange={event => setSort(event.target.value === 'newest' ? 'newest' : 'citations')}>
@@ -102,7 +110,7 @@ export function ContributionsPage() {
             {data.assets.length ? <>
               <div className="contribution-gallery" data-pure={view.pure}>
                 {data.assets.map(asset => <AssetCard key={asset.id} asset={asset} pure={view.pure}
-                  ratio="4 / 3" {...actions} onSelectAsset={openAssetDetail} />)}
+                  ratio="4 / 3" {...actions} />)}
               </div>
               {data.stats.publishedCount > data.assets.length && <p className="contribution-limit">{copy.limit(data.assets.length)}</p>}
             </> : <div className="contribution-empty">

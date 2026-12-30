@@ -1,10 +1,11 @@
 import {
-  CollectionDtoSchema, DomainSlugSchema, LicenseTypeSchema, MediaTypeSchema, SharePickQuerySchema, TechniqueDtoSchema,
-  type DomainSlug, type LicenseType, type MediaType, type UserRole,
+  AssetOriginSchema, CollectionDtoSchema, DomainSlugSchema, LicenseTypeSchema, MediaTypeSchema,
+  SharePickQuerySchema, TechniqueDtoSchema,
+  type AssetOrigin, type DomainSlug, type LicenseType, type MediaType, type UserRole,
 } from '@glim/contracts'
 import {
-  Bookmark, Bot, Camera, Compass, Folder, Frame, Image, Inbox, LayoutGrid, Lightbulb,
-  MousePointer2, Palette, Scissors, Shield, Spline, Star, Type, Video, type LucideIcon,
+  Bookmark, Bot, Brush, Camera, ChartColumn, Compass, Component, Folder, Frame, Globe, Image, Inbox, LayoutGrid,
+  Lightbulb, MousePointer2, Palette, Scissors, Shield, Spline, Star, Type, Video, type LucideIcon,
 } from 'lucide-react'
 import type { MessageKey } from '../i18n/locale.js'
 
@@ -17,6 +18,7 @@ export interface Filters {
   useTags?: string[]
   styleTags?: string[]
   licenseType?: LicenseType
+  origin?: AssetOrigin
   media?: MediaType
   domain?: DomainSlug | DomainSlug[]
   view?: 'favorites'
@@ -46,10 +48,12 @@ export function validateFilters(input: Record<string, unknown>): Filters {
   const domains = list(input.domain).filter((slug): slug is DomainSlug => DomainSlugSchema.safeParse(slug).success)
   const collection = CollectionDtoSchema.shape.id.safeParse(input.collectionId)
   const license = LicenseTypeSchema.safeParse(input.licenseType)
+  const origin = AssetOriginSchema.safeParse(input.origin)
   const sort = sorts.find(key => key === input.sort)
   const exclude = list(input.exclude).filter(id => TechniqueDtoSchema.shape.id.safeParse(id).success).slice(0, 100)
   if (collection.success) filters.collectionId = collection.data
   if (license.success) filters.licenseType = license.data
+  if (origin.success) filters.origin = origin.data
   if (sort) filters.sort = sort
   if (exclude.length) filters.exclude = exclude
   for (const key of ['useTags', 'styleTags'] as const) {
@@ -69,12 +73,22 @@ export function validateFilters(input: Record<string, unknown>): Filters {
   return filters
 }
 
+export const PRIMARY_DOMAIN_SLUGS: readonly DomainSlug[] = [
+  'motion', 'web_interaction', 'camera_movement', 'lighting', 'art_style', 'diagram',
+]
+
+export const DOMAIN_DISPLAY_ORDER: readonly DomainSlug[] = [
+  ...PRIMARY_DOMAIN_SLUGS,
+  ...DomainSlugSchema.options.filter(slug => !PRIMARY_DOMAIN_SLUGS.includes(slug)),
+]
+
 const domainIcons: Record<DomainSlug, LucideIcon> = {
-  camera_movement: Camera, lighting: Lightbulb, composition: Frame, color: Palette,
-  motion: Spline, editing: Scissors, typography: Type,
+  motion: Spline, web_interaction: Globe, camera_movement: Camera, lighting: Lightbulb,
+  art_style: Brush, diagram: ChartColumn, composition: Frame, color: Palette,
+  editing: Scissors, typography: Type, ui_component: Component,
 }
 
-export const domains = DomainSlugSchema.options.map(domain => ({
+export const domains = DOMAIN_DISPLAY_ORDER.map(domain => ({
   label: domain, icon: domainIcons[domain], to: '/library' as const, search: { domain },
 }))
 

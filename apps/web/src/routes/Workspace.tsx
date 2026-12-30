@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, Navigate, Outlet, useMatches } from '@tanstack/react-router'
+import { GlimAnimatedMark } from '../components/ui/BrandLockup.js'
 import { Button } from '../components/ui/Button.js'
 import { useLocale } from '../i18n/locale.js'
 import { AppShell } from '../layouts/AppShell.js'
@@ -23,7 +24,27 @@ export function Workspace() {
     gcTime: 0,
     retry: false,
   })
-  if (session.isPending) return <div className="session-check" role="status">{t('session_check')}</div>
+  if (session.isPending) {
+    return (
+      <div className="session-check" role="status" aria-live="polite">
+        <div className="session-check-mark" aria-hidden="true">
+          <GlimAnimatedMark
+            className="session-check-svg"
+            flapClassName="session-check-flap"
+            sheenClassName="session-check-sheen"
+            ringClassName="session-check-ring"
+            sparkClassName="session-check-spark"
+            ringStrokeWidth={6}
+            sheenOpacity={0.85}
+          />
+        </div>
+        <span className="session-check-label">
+          <span className="session-check-dot" aria-hidden="true" />
+          <span>{t('session_check')}</span>
+        </span>
+      </div>
+    )
+  }
   if (session.isError) {
     if (session.error instanceof ApiClientError && session.error.status === 401) {
       return <LoginRedirect />

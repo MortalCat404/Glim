@@ -58,6 +58,7 @@ describe('single active sandbox', () => {
   })
   afterEach(() => {
     controller.pauseAll()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
@@ -117,6 +118,117 @@ describe('single active sandbox', () => {
     vi.advanceTimersByTime(20)
     expect(controller.activeId).toBe('two')
   })
+
+  it('cancels pending hovers and requires a new hover 120ms after the last scroll', () => {
+    const host = new EventTarget()
+    vi.stubGlobal('window', host)
+    const stop = controller.watchHoverScroll()
+    controller.requestActivate('pending')
+    vi.advanceTimersByTime(149)
+    host.dispatchEvent(new Event('scroll'))
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(100)
+    host.dispatchEvent(new Event('scroll'))
+    vi.advanceTimersByTime(119)
+    controller.requestActivate('passing')
+    expect(vi.getTimerCount()).toBe(0)
+    expect(controller.activeId).toBeNull()
+    vi.advanceTimersByTime(1)
+    controller.requestActivate('settled')
+    vi.advanceTimersByTime(149)
+    expect(controller.activeId).toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(controller.activeId).toBe('settled')
+    controller.deactivate('settled')
+    stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('shares one passive scroll listener and leaves explicit play and active owners alone', () => {
+    const host = new EventTarget()
+    vi.stubGlobal('window', host)
+    const add = vi.spyOn(host, 'addEventListener')
+    const remove = vi.spyOn(host, 'removeEventListener')
+    const first = controller.watchHoverScroll()
+    const second = controller.watchHoverScroll()
+    expect(add).toHaveBeenCalledExactlyOnceWith('scroll', expect.any(Function), { passive: true })
+    first()
+    expect(remove).not.toHaveBeenCalled()
+    host.dispatchEvent(new Event('scroll'))
+    controller.activateImmediate('detail')
+    host.dispatchEvent(new Event('scroll'))
+    controller.requestActivate('passing')
+    vi.advanceTimersByTime(300)
+    expect(controller.activeId).toBe('detail')
+    second()
+    expect(remove).toHaveBeenCalledExactlyOnceWith('scroll', add.mock.calls[0]![1])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not reset an in-flight hover countdown on repeated pointer moves over the same card', () => {
+    controller.requestActivate('a')
+    vi.advanceTimersByTime(100)
+    controller.requestActivate('a')
+    vi.advanceTimersByTime(50)
+    expect(controller.activeId).toBe('a')
+    controller.deactivate('a')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('auto-activates the hovered card after scrolling settles without requiring pointer leave/re-enter', () => {
+    const win = new EventTarget()
+    const docEl = new EventTarget()
+    let hitElement: Element | null = null
+    const doc = Object.assign(new EventTarget(), {
+      documentElement: docEl,
+      elementFromPoint: vi.fn(() => hitElement),
+    })
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', doc)
+
+    const cardA = { parentElement: null, isConnected: true, matches: () => false } as unknown as Element
+    const cardB = { parentElement: null, isConnected: true, matches: () => false } as unknown as Element
+    const childOfB = { parentElement: cardB, isConnected: true, matches: () => false } as unknown as Element
+    const stopA = controller.watchHoverTarget(cardA, () => controller.requestActivate('a'), 'a')
+    const stopB = controller.watchHoverTarget(cardB, () => controller.requestActivate('b'), 'b')
+
+    // User's fine pointer rests at (300, 260) while card A is active, then scrolls onto card B.
+    doc.dispatchEvent(Object.assign(new Event('pointermove'), { pointerType: 'mouse', clientX: 300, clientY: 260 }))
+    controller.activateImmediate('a')
+    hitElement = childOfB
+
+    win.dispatchEvent(new Event('scroll'))
+    // During scroll cooldown (120ms), card B cannot mount early even if pointerenter fired mid-scroll.
+    vi.advanceTimersByTime(80)
+    controller.requestActivate('b')
+    expect(controller.activeId).toBe('a')
+
+    // 120ms after the last scroll event, settle triggers once: old hover card A deactivates and B queues 150ms.
+    vi.advanceTimersByTime(40)
+    expect(controller.activeId).toBeNull()
+    vi.advanceTimersByTime(149)
+    expect(controller.activeId).toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(controller.activeId).toBe('b')
+
+    // Scrolling onto empty space deactivates card B and leaves zero timers (0Hz idle).
+    hitElement = null
+    win.dispatchEvent(new Event('scroll'))
+    vi.advanceTimersByTime(120)
+    expect(controller.activeId).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+
+    // pauseAll (detail modal mutex) cancels any pending settle timer cleanly.
+    hitElement = childOfB
+    win.dispatchEvent(new Event('scroll'))
+    controller.pauseAll()
+    vi.advanceTimersByTime(500)
+    expect(controller.activeId).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+
+    stopA()
+    stopB()
+  })
 })
 
 describe('viewport sandbox pool', () => {
@@ -162,6 +274,20 @@ describe('read-only fallback', () => {
     }))
     expect(html).not.toMatch(/<iframe|Play preview/)
     expect(html).toMatch(/Hover.*Fade.*Visible/)
+  })
+
+  it('uses icon-only pause/play HUD without stop or replay buttons in detail controls mode', () => {
+    const html = renderToStaticMarkup(createElement(MotionSandbox, {
+      motionKind: 'CODE',
+      motionCode: 'export default () => null',
+      appOrigin: 'https://host.example',
+      sandboxOrigin: 'https://other.example',
+      mode: 'immediate',
+      controls: 'detail',
+    }))
+    expect(html).toContain('class="dstage-hud"')
+    expect(html).toContain('class="dstage-play"')
+    expect(html).not.toMatch(/Stop preview|停止预览|Replay|重播|ms-sandbox-bar/)
   })
 })
 

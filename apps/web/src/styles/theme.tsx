@@ -189,6 +189,15 @@ export function runThemeTransition(options: {
   try {
     vt = doc.startViewTransition(() => {
       options.apply(true)
+      const activeArt = typeof doc.querySelector === 'function'
+        ? doc.querySelector<HTMLImageElement>('[data-auth-art-active="true"]')
+        : null
+      if (activeArt && !activeArt.complete && typeof activeArt.decode === 'function') {
+        return Promise.race([
+          activeArt.decode().catch(() => undefined),
+          new Promise<void>(resolve => setTimeout(resolve, 120)),
+        ]) as unknown as void
+      }
     })
   } catch {
     root.classList.remove(...THEME_CLASSES)

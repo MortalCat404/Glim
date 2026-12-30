@@ -1,18 +1,42 @@
-import type { AnnotationDto, AssetDto, TechniqueDto, TechniqueRelationDto } from '@glim/contracts'
+import type { AnnotationDto, AssetDto, DomainSlug, GalleryCardDto, TechniqueDto, TechniqueRelationDto } from '@glim/contracts'
 import { ApiClientError } from '../../lib/api-client.js'
 import { useEffect, useState } from 'react'
+import { domainList, type Filters } from '../../layouts/navigation.js'
 
 export type GalleryAsset = Pick<AssetDto,
-  'id' | 'code' | 'title' | 'whySaved' | 'mediaType' | 'licenseType' | 'spaceType' | 'status' | 'processState' |
+  'id' | 'code' | 'title' | 'whySaved' | 'mediaType' | 'origin' | 'licenseType' | 'spaceType' | 'status' | 'processState' |
   'currentVersion' | 'width' | 'height' | 'durationMs' | 'thumbHash' | 'dominantColors' | 'motionKind' |
   'motionCode' | 'motionIdea' | 'motionParams' | 'useTags' | 'styleTags' | 'isFeatured' | 'citationCount' |
   'completeness' | 'createdAt' | 'updatedAt'
-> & Partial<Pick<AssetDto, 'sourceUrl' | 'sourceDomain' | 'sha256'>> & { techniqueIds?: string[] }
+> & Partial<Pick<AssetDto, 'sourceUrl' | 'sourceDomain' | 'sha256'>>
+  & Partial<Pick<GalleryCardDto, 'techniqueIds' | 'motionCodeHash'>>
+
+export const galleryCache = { gcTime: 60_000, staleTime: 15_000, refetchOnWindowFocus: false, retry: false } as const
 export interface SearchPage {
   matchedTechniques: TechniqueDto[]
   items: GalleryAsset[]
   nextCursor: string | null
-  totalCount: number
+  totalCount: number | null
+}
+export interface SearchFacets {
+  totalAssets: number
+  matchedAssets: number
+  domains: Partial<Record<DomainSlug, number>>
+  origins: { all: number; TEAM: number; SEED: number }
+}
+
+export function buildFacetCriteria(filters: Filters) {
+  const params = new URLSearchParams()
+  if (filters.q) params.set('query', filters.q)
+  if (filters.media) params.set('mediaType', filters.media)
+  if (filters.origin) params.set('origin', filters.origin)
+  for (const slug of domainList(filters.domain)) params.append('domains', slug)
+  if (filters.technique) params.set('techniqueIds', filters.technique)
+  for (const id of filters.exclude ?? []) params.append('excludeTechniqueIds', id)
+  for (const tag of filters.useTags ?? []) params.append('useTags', tag)
+  for (const tag of filters.styleTags ?? []) params.append('styleTags', tag)
+  if (filters.licenseType) params.set('licenseType', filters.licenseType)
+  return params.toString()
 }
 export interface DiscoverFeed {
   heroAsset: GalleryAsset | null

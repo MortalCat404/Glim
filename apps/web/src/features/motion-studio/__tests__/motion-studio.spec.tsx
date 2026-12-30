@@ -7,7 +7,7 @@ import { LocaleProvider } from '../../../i18n/locale.js'
 import { ThemeProvider } from '../../../styles/theme.js'
 import { captureApi } from '../../capture/api.js'
 import { editorState } from '../MotionCodeEditor.js'
-import { MotionStudioWorkbench, prepareMotion } from '../MotionStudioWorkbench.js'
+import { formatPreviewIssue, MotionStudioWorkbench, prepareMotion } from '../MotionStudioWorkbench.js'
 import { curvePoints, uploadRecording } from '../recording.js'
 
 function render(initialMode: MotionEntryKind) {
@@ -63,7 +63,7 @@ describe('Motion studio', () => {
     const now = new Date().toISOString()
     const meta = { spaceType: 'PERSONAL_DRAFT', licenseType: 'CONFIDENTIAL' } as const
     const asset: AssetDto = {
-      ...meta, id: randomUUID(), code: 'A-1', ownerId: 'member', mediaType: 'UI_MOTION', motionKind: 'RECORDING',
+      ...meta, id: randomUUID(), code: 'A-1', ownerId: 'member', mediaType: 'UI_MOTION', origin: 'TEAM', motionKind: 'RECORDING',
       title: null, whySaved: null, licenseInfo: null, sourceUrl: null, sourceDomain: null, spaceId: null,
       motionIdea: null, motionCode: null, motionParams: null, status: 'ACTIVE', processState: 'PENDING',
       processError: null, currentVersion: 1, width: null, height: null, durationMs: null, sha256: null, phash: null,
@@ -114,5 +114,23 @@ describe('Motion studio', () => {
       mediaType: 'UI_MOTION', motionKind: 'IDEA', motionIdea: { trigger: 'Press', change: 'Lift', endState: 'Rest' },
       title: 'Lift button', whySaved: 'Clear feedback', spaceType: 'TEAM_PUBLIC', licenseType: 'INTERNAL_ORIGINAL',
     })
+  })
+
+  it('surfaces exact sandbox error reasons and clears on rendered', () => {
+    const fakeCopy = {
+      errImport: 'Unsupported import', errLocalImport: 'Local component import',
+      errNoComponent: 'No exported component',
+      errCompile: 'Compile failed', errRuntime: 'Runtime error',
+      errTooLarge: 'Too large', errCsp: 'Blocked by CSP', previewError: 'Fallback',
+    } as Parameters<typeof formatPreviewIssue>[1]
+    expect(formatPreviewIssue({ type: 'rendered', durationMs: 3 }, fakeCopy)).toBeNull()
+    expect(formatPreviewIssue({ type: 'error', code: 'DISALLOWED_IMPORT', message: 'Unsupported import: three' }, fakeCopy))
+      .toEqual({ code: 'Unsupported import', detail: 'Unsupported import: three' })
+    expect(formatPreviewIssue({ type: 'error', code: 'DISALLOWED_IMPORT', message: 'Unsupported import: @/components/ui/receipt-printer' }, fakeCopy))
+      .toEqual({ code: 'Local component import', detail: 'Unsupported import: @/components/ui/receipt-printer' })
+    expect(formatPreviewIssue({ type: 'error', code: 'NO_COMPONENT', message: 'Export a React component' }, fakeCopy))
+      .toEqual({ code: 'No exported component', detail: 'Export a React component' })
+    expect(formatPreviewIssue({ type: 'csp-violation', blockedURI: 'https://cdn.invalid', violatedDirective: 'img-src' }, fakeCopy))
+      .toEqual({ code: 'Blocked by CSP', detail: 'img-src' })
   })
 })

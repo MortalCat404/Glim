@@ -13,13 +13,13 @@ import { validateFilters, type Filters, type Page } from '../layouts/navigation.
 function Gallery({ page, filters }: { page: 'discover' | 'library'; filters: Filters }) {
   const { user, onSelectTechnique, onSearch, openCapture, openSearch } = useAppShell()
   const navigate = useNavigate()
-  const { actions, overlays } = useReferenceActions(user.id)
+  const { actions, setNavList, overlays } = useReferenceActions(user.id)
   return <>
     {page === 'discover'
-      ? <DiscoverPage {...actions} onSelectTechnique={onSelectTechnique} onSearch={onSearch}
+      ? <DiscoverPage {...actions} onSyncNav={setNavList} onSelectTechnique={onSelectTechnique} onSearch={onSearch}
           onCapture={() => openCapture('media')} onOpenSearch={openSearch}
           onOpenInbox={() => void navigate({ to: '/inbox', search: {} })} />
-      : <LibraryPage filters={filters} {...actions} onCapture={() => openCapture('media')}
+      : <LibraryPage filters={filters} {...actions} onSyncNav={setNavList} onCapture={() => openCapture('media')}
           onFiltersChange={search => void navigate({ to: '/library', search, replace: true, resetScroll: false })} />}
     {overlays}
   </>

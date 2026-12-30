@@ -19,7 +19,7 @@ const user: UserDto = {
 const technique = { id: randomUUID(), nameEn: 'Slow dolly', nameZh: '缓慢推镜' }
 const asset: AssetSummaryDto = {
   id: randomUUID(), code: 'A-420', title: 'Sunrise', whySaved: null, licenseType: 'COMMERCIAL',
-  mediaType: 'IMAGE', spaceType: 'TEAM_PUBLIC', status: 'ACTIVE', processState: 'READY', currentVersion: 2,
+  mediaType: 'IMAGE', origin: 'TEAM', spaceType: 'TEAM_PUBLIC', status: 'ACTIVE', processState: 'READY', currentVersion: 2,
   width: 960, height: 720, durationMs: null, thumbHash: null, dominantColors: [], techniqueIds: [technique.id],
   motionCode: null, motionKind: null, motionIdea: null, motionParams: null, sha256: 'a'.repeat(64),
   sourceDomain: null, sourceUrl: null, useTags: [], styleTags: [], completeness: 90, citationCount: 12,
@@ -69,13 +69,17 @@ function render(locale: Locale, response: MyContributionsResponse, sidebar?: 'fu
 }
 
 describe('my contributions', () => {
-  it.each(['full', 'rail'] as const)('places the active Star link before Agent grants in the %s sidebar', mode => {
-    const html = render('en', data, mode)
-    expect(html).toContain('aria-label="My Contributions"')
-    expect(html).toMatch(/aria-current="page"[^>]*aria-label="My Contributions"|aria-label="My Contributions"[^>]*aria-current="page"/)
-    expect(html).toContain('lucide-star')
-    expect(html.indexOf('href="/me"')).toBeGreaterThan(-1)
-    expect(html.indexOf('href="/me"')).toBeLessThan(html.indexOf('href="/agents"'))
+  it('places the active Star link before Agent grants in the full sidebar and marks Workspace active in rail mode', () => {
+    const fullHtml = render('en', data, 'full')
+    expect(fullHtml).toContain('aria-label="My Contributions"')
+    expect(fullHtml).toMatch(/aria-current="page"[^>]*aria-label="My Contributions"|aria-label="My Contributions"[^>]*aria-current="page"/)
+    expect(fullHtml).toContain('lucide-star')
+    expect(fullHtml.indexOf('href="/me"')).toBeGreaterThan(-1)
+    expect(fullHtml.indexOf('href="/me"')).toBeLessThan(fullHtml.indexOf('href="/agents"'))
+
+    const railHtml = render('en', data, 'rail')
+    expect(railHtml).toContain('aria-label="Workspace"')
+    expect(railHtml).toMatch(/class="nav-link is-active"[^>]*aria-label="Workspace"|aria-label="Workspace"[^>]*class="nav-link is-active"/)
   })
 
   it('uses standard cards, shortcuts, compact motion and direct bookmarks without a media request', () => {
@@ -83,7 +87,7 @@ describe('my contributions', () => {
     for (const value of ['Avery', 'Admin', 'Published Assets', 'Total Citations', 'Citations (7d)', '+4',
       'Inbox Pending', 'href="/inbox"', 'Most cited', 'data-value="citations"', 'Standard', 'Gallery', 'Slow dolly',
       '/media/' + asset.id + '/thumb_480/2', 'data-compact="true"', bookmark.sourceUrl,
-      'View details', 'aria-keyshortcuts="S"', 'aria-keyshortcuts="B"', 'aria-keyshortcuts="C"', 'aria-keyshortcuts="V"']) {
+      'data-interactive="true"', 'glim-cp-btn', 'glim-bm-btn', 'aria-keyshortcuts="S"', 'aria-keyshortcuts="B"', 'aria-keyshortcuts="C"', 'aria-keyshortcuts="V"']) {
       expect(html).toContain(value)
     }
     expect(html).not.toContain('/media/' + bookmark.id)

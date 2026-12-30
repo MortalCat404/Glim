@@ -93,15 +93,18 @@ export class ViewportSandboxPool {
 
 export const viewportSandboxPool = new ViewportSandboxPool(24)
 
-export function useViewportSandboxSlot(id: string) {
+const skipSubscription = () => () => {}
+
+export function useViewportSandboxSlot(id: string, enabled = true) {
   const active = useSyncExternalStore(
-    viewportSandboxPool.subscribe, () => viewportSandboxPool.isActive(id), () => false,
+    enabled ? viewportSandboxPool.subscribe : skipSubscription,
+    () => enabled && viewportSandboxPool.isActive(id), () => false,
   )
   const actions = useMemo(() => ({
     join: (ratio?: number) => viewportSandboxPool.join(id, ratio),
     setHovered: (hovered: boolean) => viewportSandboxPool.setHovered(id, hovered),
     leave: () => viewportSandboxPool.leave(id),
   }), [id])
-  useLayoutEffect(() => actions.leave, [actions])
+  useLayoutEffect(() => enabled ? actions.leave : undefined, [actions, enabled])
   return { active, ...actions }
 }

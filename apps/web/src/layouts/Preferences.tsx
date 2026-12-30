@@ -72,8 +72,8 @@ export function Preferences({ menu = false }: { menu?: boolean } = {}) {
   </>
   return (
     <>
-      <LocaleSwitch />
       <ThemeToggleButton />
+      <LocaleSwitch />
     </>
   )
 }

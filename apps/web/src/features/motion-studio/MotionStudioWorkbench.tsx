@@ -1,26 +1,35 @@
 import {
   CreateAssetRequestSchema, LicenseTypeSchema, MotionEntryKindSchema, MotionIdeaSpecSchema,
-  type AssetDto, type LicenseType, type CreateAssetRequest, type MotionEntryKind,
+  type AssetDto, type CreateAssetRequest, type DomainDto, type LicenseType, type MotionEntryKind,
+  type TechniqueDto, type UserRole,
 } from '@glim/contracts'
-import { Braces, Clapperboard, Lightbulb, Play, RotateCcw } from 'lucide-react'
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { Braces, ChevronDown, Clapperboard, Lightbulb, Play, RotateCcw, Sparkles, Wand2, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type MutableRefObject } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
-import { MotionSandbox, validateSandboxOrigin } from '../../components/sandbox/index.js'
-import { LicenseSelect } from '../../components/ui/LicenseBadge.js'
+import { MotionSandbox, validateSandboxOrigin, type SandboxCaptureFn, type SandboxEvent } from '../../components/sandbox/index.js'
 import { Button } from '../../components/ui/Button.js'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.js'
+import { Input } from '../../components/ui/Input.js'
+import { LicenseBadge, LicenseSelect } from '../../components/ui/LicenseBadge.js'
 import { Select } from '../../components/ui/Select.js'
 import { Textarea } from '../../components/ui/Textarea.js'
 import { useLocale } from '../../i18n/locale.js'
 import { useTheme } from '../../styles/theme.js'
 import { captureApi } from '../capture/api.js'
+import { CoverPicker } from '../capture/CoverPicker.js'
+import { deriveAutoTitle, evaluateEasingCurve, extractSpecsFromCode } from '../capture/motion-parser.js'
+import { usePresets } from '../search/copy.js'
+import { ProposeTechniqueDialog, TechniquePicker } from '../taxonomy/index.js'
 import { useMotionCopy } from './copy.js'
 import { MotionCodeEditor } from './MotionCodeEditor.js'
-import { curvePoints, motionParams, presets, recordingInfo, uploadRecording } from './recording.js'
+import { motionParams, presets, recordingInfo, uploadRecording } from './recording.js'
+import '../capture/capture.css'
 import './studio.css'
 
 export interface MotionStudioProps {
   initialMode?: MotionEntryKind
-  onSaved?: (asset: AssetDto) => void
+  userRole?: UserRole | undefined
+  onSaved?: (asset: AssetDto, opts?: { keepOpen?: boolean }) => void
 }
 
 const icons = { CODE: Braces, RECORDING: Clapperboard, IDEA: Lightbulb }
@@ -113,7 +122,85 @@ function watchWidth(update: () => void) {
   return () => media.removeEventListener('change', update)
 }
 
-function CodePane({ code, change }: { code: string; change: (value: string) => void }) {
+interface ModeDraft {
+  title: string
+  titleEdited: boolean
+  whySaved: string
+  spaceType: 'PERSONAL_DRAFT' | 'TEAM_PUBLIC'
+  licenseType: LicenseType
+  useTags: string[]
+  techniqueId: string
+  specPoints: string[]
+  askAi: string
+  keepTiming: boolean
+  specsEditedManually: boolean
+  extractedCodeSnapshot: string | null
+  durationMs: string
+  easing: string
+  stiffness: string
+  damping: string
+  mass: string
+  trigger: string
+  change: string
+  endState: string
+}
+
+function createInitialDraft(kind: MotionEntryKind): ModeDraft {
+  return {
+    title: '',
+    titleEdited: false,
+    whySaved: '',
+    spaceType: 'PERSONAL_DRAFT',
+    licenseType: 'INTERNAL_ORIGINAL',
+    useTags: [],
+    techniqueId: '',
+    specPoints: [],
+    askAi: '',
+    keepTiming: false,
+    specsEditedManually: false,
+    extractedCodeSnapshot: null,
+    durationMs: '',
+    easing: kind === 'RECORDING' ? 'ease-out' : '',
+    stiffness: '',
+    damping: '',
+    mass: '',
+    trigger: '',
+    change: '',
+    endState: '',
+  }
+}
+
+type PreviewIssue = { code: string; detail?: string }
+
+export function formatPreviewIssue(
+  event: SandboxEvent,
+  c: ReturnType<typeof useMotionCopy>,
+): PreviewIssue | null {
+  if (event.type === 'rendered') return null
+  if (event.type === 'csp-violation') {
+    return { code: c.errCsp, detail: event.violatedDirective || event.blockedURI }
+  }
+  const detail = event.message.trim()
+  if (event.code === 'DISALLOWED_IMPORT' && /Unsupported import:\s*(?:[@~]\/|\.\.?\/)/.test(detail)) {
+    return { code: c.errLocalImport, detail }
+  }
+  const heading = event.code === 'DISALLOWED_IMPORT' ? c.errImport
+    : event.code === 'NO_COMPONENT' ? c.errNoComponent
+    : event.code === 'COMPILE_ERROR' ? c.errCompile
+    : event.code === 'RUNTIME_ERROR' ? c.errRuntime
+    : event.code === 'CODE_TOO_LARGE' ? c.errTooLarge
+    : c.previewError
+  return detail ? { code: heading, detail } : { code: heading }
+}
+
+function CodePane({
+  code, change, onExtract, captureRef,
+}: {
+  code: string
+  change: (value: string) => void
+  onExtract: () => void
+  captureRef: MutableRefObject<SandboxCaptureFn | null>
+}) {
   const c = useMotionCopy()
   const { t } = useLocale()
   const { theme } = useTheme()
@@ -121,16 +208,16 @@ function CodePane({ code, change }: { code: string; change: (value: string) => v
   const sandbox = validateSandboxOrigin(typeof window === 'undefined' ? '' : window.location.origin, sandboxOrigin)
   const [preview, setPreview] = useState(code)
   const [revision, reload] = useState(0)
-  const [failed, setFailed] = useState(false)
+  const [issue, setIssue] = useState<PreviewIssue | null>(null)
   const stack = useSyncExternalStore(watchWidth, () => window.matchMedia(narrow).matches, () => false)
   useEffect(() => {
     if (preview === code) return
-    const timer = setTimeout(() => { setPreview(code); setFailed(false) }, 350)
+    const timer = setTimeout(() => { setPreview(code); setIssue(null) }, 350)
     return () => clearTimeout(timer)
   }, [code, preview])
   function run(source: string) {
     setPreview(source)
-    setFailed(false)
+    setIssue(null)
     reload(n => n + 1)
   }
   const templates = starterTemplates(c.starter)
@@ -151,6 +238,7 @@ function CodePane({ code, change }: { code: string; change: (value: string) => v
         <option value="card">{c.tplCard}</option>
         <option value="progress">{c.tplProgress}</option>
       </Select>
+      <Button size="sm" variant="ghost" onClick={onExtract}><Wand2 />{c.extractCode}</Button>
       <Button size="sm" variant="ghost" onClick={() => {
         const value = templates[tpl]
         change(value)
@@ -158,6 +246,7 @@ function CodePane({ code, change }: { code: string; change: (value: string) => v
       }}><RotateCcw />{c.reset}</Button>
       <Button size="sm" onClick={() => run(code)}><Play />{c.run}</Button>
     </div>
+    <p className="ms-preview-hint">{c.previewHint}</p>
     <div className="ms-split">
       <Group orientation={stack ? 'vertical' : 'horizontal'}>
         <Panel defaultSize="54%" minSize="27%"><MotionCodeEditor value={code} onChange={change} /></Panel>
@@ -167,9 +256,14 @@ function CodePane({ code, change }: { code: string; change: (value: string) => v
             <strong>{c.preview}</strong>
             {!sandbox.enabled && <p>{t('sandbox_hint')}</p>}
             <MotionSandbox key={revision} mode="immediate" motionKind="CODE" motionCode={preview} theme={theme}
-              sandboxOrigin={sandboxOrigin}
-              onEvent={event => setFailed(event.type !== 'rendered')} />
-            {failed && <p className="error" role="alert">{c.previewError}</p>}
+              sandboxOrigin={sandboxOrigin} captureRef={captureRef}
+              onEvent={event => setIssue(formatPreviewIssue(event, c))} />
+            {issue && (
+              <div className="ms-preview-err" role="alert">
+                <strong>{issue.code}</strong>
+                {issue.detail && <code>{issue.detail}</code>}
+              </div>
+            )}
           </section>
         </Panel>
       </Group>
@@ -177,31 +271,61 @@ function CodePane({ code, change }: { code: string; change: (value: string) => v
   </>
 }
 
-function Parameters({ recording }: { recording: boolean }) {
+function Parameters({
+  draft, onPatch,
+}: {
+  draft: ModeDraft
+  onPatch: (patch: Partial<ModeDraft>) => void
+}) {
   const c = useMotionCopy()
   const list = useId()
-  const [easing, setEasing] = useState(recording ? 'ease-out' : '')
-  const points = curvePoints(easing.trim())
+  const springObj = {
+    ...(draft.stiffness && Number(draft.stiffness) > 0 ? { stiffness: Number(draft.stiffness) } : {}),
+    ...(draft.damping !== '' && Number(draft.damping) >= 0 ? { damping: Number(draft.damping) } : {}),
+    ...(draft.mass && Number(draft.mass) > 0 ? { mass: Number(draft.mass) } : {}),
+  }
+  const evaluated = evaluateEasingCurve(draft.easing, Object.keys(springObj).length ? springObj : undefined)
+
   return <fieldset className="ms-params">
     <legend>{c.curves} · {c.optional}</legend>
     <label className="field">{c.duration}
-      <input className="input" type="number" name="durationMs" min="0" step="1" placeholder="320" />
+      <input
+        className="input" type="number" name="durationMs" min="0" step="1" placeholder="320"
+        value={draft.durationMs} onChange={e => onPatch({ durationMs: e.target.value })}
+      />
     </label>
     <label className="field ms-easing">{c.easing}
-      <input className="input" list={list} name="easing" placeholder="cubic-bezier(0.2, 0, 0, 1)"
-        value={easing} onChange={e => setEasing(e.target.value)} aria-invalid={!!easing && !points} />
-      <datalist id={list}>{Object.keys(presets).map(p => <option key={p} value={p} />)}
-        <option value="cubic-bezier(0.2, 0, 0, 1)">{c.custom}</option>
+      <input
+        className="input" list={list} name="easing" placeholder="cubic-bezier(0.22, 1, 0.36, 1)"
+        value={draft.easing}
+        onChange={e => onPatch({ easing: e.target.value })}
+        aria-invalid={Boolean(draft.easing.trim()) && !evaluated.valid}
+      />
+      <datalist id={list}>
+        {Object.keys(presets).map(p => <option key={p} value={p} />)}
+        <option value="cubic-bezier(0.22, 1, 0.36, 1)">{c.custom}</option>
+        <option value="spring(380, 18, 1)">Spring (380, 18, 1)</option>
       </datalist>
-      {points && <svg aria-hidden="true" viewBox="0 0 40 24" fill="none" stroke="currentColor">
-        <path opacity=".3" d="M2 2V22H38" />
-        <path strokeWidth="2" d={`M2 22C${points.map((n, i) => i % 2 ? 22 - 20 * n : 2 + 36 * n).join(' ')} 38 2`} />
-      </svg>}
+      {evaluated.valid && evaluated.path && (
+        <svg aria-hidden="true" viewBox="0 0 76 34" fill="none" stroke="currentColor">
+          <path opacity=".28" strokeWidth="1" d="M4 6V28H72" />
+          <path strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d={evaluated.path} />
+        </svg>
+      )}
+      {Boolean(draft.easing.trim()) && !evaluated.valid && (
+        <span className="ms-curve-err" role="alert">{c.invalidCurveShort}</span>
+      )}
     </label>
-    {(['stiffness', 'damping', 'mass'] as const).map((key, i) =>
+    {(['stiffness', 'damping', 'mass'] as const).map((key, i) => (
       <label className="field" key={key}>{c[key]}
-        <input className="input" type="number" name={key} min="0" step="any" placeholder={['380', '18', '1'][i]} />
-      </label>)}
+        <input
+          className="input" type="number" name={key} min="0" step="any"
+          placeholder={['380', '18', '1'][i]}
+          value={draft[key]}
+          onChange={e => onPatch({ [key]: e.target.value })}
+        />
+      </label>
+    ))}
   </fieldset>
 }
 
@@ -210,19 +334,34 @@ function Recording({ file, select, active }: {
 }) {
   const c = useMotionCopy()
   const [source, setSource] = useState('')
+  const [dragging, setDragging] = useState(false)
   useEffect(() => {
     if (!active || !file) return
     const url = URL.createObjectURL(file)
     setSource(url)
     return () => URL.revokeObjectURL(url)
   }, [file, active])
-  return <div className="ms-recording">
-    <label className="field">{c.recording} · MP4 / MOV / WebM
-      <input type="file" accept="video/mp4,video/webm,video/quicktime"
-        onChange={e => select(e.target.files?.[0])} />
-    </label>
-    {active && file && source && <video src={source} playsInline controls preload="metadata" />}
-  </div>
+  return (
+    <div
+      className="ms-recording"
+      data-active={dragging}
+      onDragOver={e => { e.preventDefault(); setDragging(true) }}
+      onDragLeave={e => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDragging(false) }}
+      onDrop={e => {
+        e.preventDefault()
+        setDragging(false)
+        const dropped = e.dataTransfer?.files?.[0]
+        if (dropped) select(dropped)
+      }}
+    >
+      <label className="field">{c.recording} · MP4 / MOV / WebM
+        <input type="file" accept="video/mp4,video/webm,video/quicktime"
+          onChange={e => select(e.target.files?.[0])} />
+      </label>
+      <small className="tx-hint">{c.recordingDrop}</small>
+      {active && file && source && <video src={source} playsInline controls preload="metadata" />}
+    </div>
+  )
 }
 
 export function prepareMotion(mode: MotionEntryKind, data: FormData, code: string, file?: File) {
@@ -232,13 +371,31 @@ export function prepareMotion(mode: MotionEntryKind, data: FormData, code: strin
     spaceType: data.get('spaceType') === 'TEAM_PUBLIC' ? 'TEAM_PUBLIC' : 'PERSONAL_DRAFT',
     licenseType: LicenseTypeSchema.parse(data.get('licenseType') ?? 'INTERNAL_ORIGINAL'),
   } as const
-  const input: CreateAssetRequest = { ...meta, mediaType: 'UI_MOTION', motionKind: mode }
+  const rawUseTags = String(data.get('useTags') ?? '').trim()
+  const useTags = rawUseTags ? rawUseTags.split(',').map(s => s.trim()).filter(Boolean) : []
+  const input: CreateAssetRequest = {
+    ...meta,
+    ...(useTags.length ? { useTags } : {}),
+    mediaType: 'UI_MOTION',
+    motionKind: mode,
+  }
   if (mode === 'IDEA') {
     const idea = MotionIdeaSpecSchema.safeParse({
       trigger: data.get('trigger'), change: data.get('change'), endState: data.get('endState'),
     })
     if (!idea.success) return { error: 'incomplete' } as const
     input.motionIdea = idea.data
+    const rawSpecs = String(data.get('specPoints') ?? '').trim()
+    const specPoints = rawSpecs ? rawSpecs.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 12) : []
+    const askAi = String(data.get('askAi') ?? '').trim()
+    const keepTiming = data.get('keepTiming') === 'true' || data.get('keepTiming') === 'on'
+    if (specPoints.length || askAi || keepTiming) {
+      input.motionParams = {
+        ...(specPoints.length && { specPoints }),
+        ...(askAi && { askAi }),
+        ...(keepTiming && { keepTiming: true }),
+      }
+    }
   } else {
     try {
       const params = motionParams(data)
@@ -254,40 +411,121 @@ export function prepareMotion(mode: MotionEntryKind, data: FormData, code: strin
   return { input, meta }
 }
 
-function Idea() {
+function Idea({ draft, onPatch }: { draft: ModeDraft; onPatch: (patch: Partial<ModeDraft>) => void }) {
   const c = useMotionCopy()
   return <div className="ms-idea">
     <strong>{c.ideaBadge}</strong>
-    {(['trigger', 'change', 'endState'] as const).map((key, i) =>
+    {(['trigger', 'change', 'endState'] as const).map((key, i) => (
       <label className="field" key={key}>{c[key]}
-        <Textarea name={key} required rows={2}
-          placeholder={[c.triggerHint, c.changeHint, c.endHint][i]} />
-      </label>)}
+        <Textarea
+          name={key} required rows={2}
+          placeholder={[c.triggerHint, c.changeHint, c.endHint][i]}
+          value={draft[key]}
+          onChange={e => onPatch({ [key]: e.target.value })}
+        />
+      </label>
+    ))}
   </div>
 }
 
-export function MotionStudioWorkbench({ initialMode = 'CODE', onSaved }: MotionStudioProps) {
+export function MotionStudioWorkbench({ initialMode = 'CODE', userRole = 'MEMBER', onSaved }: MotionStudioProps) {
   const c = useMotionCopy()
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
   const [mode, setMode] = useState(initialMode)
-  const [license, setLicense] = useState<LicenseType>('INTERNAL_ORIGINAL')
-  const [code, change] = useState(() => starter(c.starter))
-  const [file, select] = useState<File>()
+  const [drafts, setDrafts] = useState<Record<MotionEntryKind, ModeDraft>>(() => ({
+    CODE: createInitialDraft('CODE'),
+    RECORDING: createInitialDraft('RECORDING'),
+    IDEA: createInitialDraft('IDEA'),
+  }))
+  const [code, changeCode] = useState(() => starter(c.starter))
+  const [file, selectFile] = useState<File>()
+  const [covers, setCovers] = useState<Record<MotionEntryKind, File | null>>({ CODE: null, RECORDING: null, IDEA: null })
+  const [capturingCover, setCapturingCover] = useState(false)
   const [completed, setCompleted] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [keepOpen, setKeepOpen] = useState(false)
+  const [specsOpen, setSpecsOpen] = useState(false)
+  const [specDraft, setSpecDraft] = useState('')
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false)
+  const [techniques, setTechniques] = useState<TechniqueDto[]>([])
+  const [domains, setDomains] = useState<DomainDto[]>([])
+  const [proposeQuery, setProposeQuery] = useState<string | null>(null)
   const [error, setError] = useState<'invalidFile' | 'invalidCurve' | 'invalidCode' | 'incomplete' | 'failed' | 'partial'>()
   const [saved, setSaved] = useState('')
   const upload = useRef<AbortController | null>(null)
+  const formRef = useRef<HTMLFormElement>(null)
+  const sandboxCaptureRef = useRef<SandboxCaptureFn | null>(null)
+
   useEffect(() => () => upload.current?.abort(), [])
+  useEffect(() => {
+    const controller = new AbortController()
+    void captureApi.taxonomy(controller.signal).then(snapshot => {
+      if (controller.signal.aborted) return
+      setDomains(snapshot.domains)
+      setTechniques(snapshot.techniques.filter(row => row.status === 'ACTIVE'))
+    }).catch(() => {
+      if (!controller.signal.aborted) { setDomains([]); setTechniques([]) }
+    })
+    return () => controller.abort()
+  }, [])
+
+  const draft = drafts[mode]
+  function patchDraft(patch: Partial<ModeDraft>, targetMode: MotionEntryKind = mode) {
+    setDrafts(prev => ({ ...prev, [targetMode]: { ...prev[targetMode], ...patch } }))
+  }
+
+  function applyCodeExtraction() {
+    const extracted = extractSpecsFromCode(code)
+    patchDraft({
+      specPoints: extracted.specPoints,
+      askAi: extracted.askAi,
+      specsEditedManually: false,
+      extractedCodeSnapshot: code,
+      ...(extracted.params.durationMs !== undefined ? { durationMs: String(extracted.params.durationMs) } : {}),
+      ...(extracted.params.easing ? { easing: extracted.params.easing } : {}),
+      ...(extracted.params.spring?.stiffness !== undefined ? { stiffness: String(extracted.params.spring.stiffness) } : {}),
+      ...(extracted.params.spring?.damping !== undefined ? { damping: String(extracted.params.spring.damping) } : {}),
+      ...(extracted.params.spring?.mass !== undefined ? { mass: String(extracted.params.spring.mass) } : {}),
+    }, 'CODE')
+    setSpecsOpen(true)
+  }
+
+  function requestExtract() {
+    if (drafts.CODE.specsEditedManually && (drafts.CODE.specPoints.length > 0 || drafts.CODE.askAi.trim())) {
+      setConfirmOverwrite(true)
+      return
+    }
+    applyCodeExtraction()
+  }
+
+  const specsStale = mode === 'CODE'
+    && draft.extractedCodeSnapshot !== null
+    && draft.extractedCodeSnapshot !== code
+
+  function addSpecBullet() {
+    const clean = specDraft.trim()
+    if (!clean || draft.specPoints.length >= 12) return
+    patchDraft({ specPoints: [...draft.specPoints, clean], specsEditedManually: true })
+    setSpecDraft('')
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
     const form = event.currentTarget
     const data = new FormData(form)
-    const draft = prepareMotion(mode, data, code, file)
-    if ('error' in draft) return setError(draft.error)
-    const { input, meta } = draft
+    data.set('title', draft.title)
+    data.set('whySaved', draft.whySaved)
+    data.set('spaceType', draft.spaceType)
+    data.set('licenseType', draft.licenseType)
+    if (draft.useTags.length) data.set('useTags', draft.useTags.join(','))
+    if (draft.specPoints.length) data.set('specPoints', draft.specPoints.join('\n'))
+    if (draft.askAi.trim()) data.set('askAi', draft.askAi.trim())
+    if (draft.keepTiming) data.set('keepTiming', 'true')
+
+    const prepared = prepareMotion(mode, data, code, file)
+    if ('error' in prepared) return setError(prepared.error)
+    const { input, meta } = prepared
     setError(undefined)
     setSaved('')
     setBusy(true)
@@ -299,54 +537,323 @@ export function MotionStudioWorkbench({ initialMode = 'CODE', onSaved }: MotionS
         setCompleted(session)
         input.uploadSessionId = session
       }
-      const { asset } = await captureApi.create(CreateAssetRequestSchema.parse(input))
+      let { asset } = await captureApi.create(CreateAssetRequestSchema.parse(input))
+      if (draft.techniqueId) {
+        const note = await captureApi.annotate(asset.id, { techniqueId: draft.techniqueId, scopeType: 'WHOLE' })
+        asset = { ...asset, annotations: [...asset.annotations, note] }
+      }
+      let coverFile = mode !== 'RECORDING' ? covers[mode] : null
+      if (!coverFile && mode === 'CODE') {
+        coverFile = await sandboxCaptureRef.current?.().catch(() => null) ?? null
+      }
+      if (coverFile) {
+        try {
+          asset = await captureApi.uploadAndSetCover(asset.id, coverFile)
+        } catch {
+          // Keep the saved motion asset even if optional cover attachment fails.
+        }
+      }
       setCompleted(undefined)
       setSaved(asset.code)
-      form.reset()
-      setLicense('INTERNAL_ORIGINAL')
-      select(undefined)
-      onSaved?.(asset)
+      setDrafts(prev => ({ ...prev, [mode]: createInitialDraft(mode) }))
+      if (mode === 'RECORDING') selectFile(undefined)
+      else setCovers(prev => ({ ...prev, [mode]: null }))
+      onSaved?.(asset, { keepOpen })
     } catch { setError(session ? 'partial' : 'failed') }
     finally { setBusy(false) }
   }
 
-  return <form className="ms-studio" onSubmit={submit} aria-busy={busy}
-    onInput={() => { setError(undefined); setSaved('') }}>
-    <fieldset disabled={busy} inert={busy}>
-      <div className="ms-tabs" role="group" aria-label={c.entry}>
-        {MotionEntryKindSchema.options.map(kind => {
-          const Icon = icons[kind]
-          return <button type="button" key={kind} aria-pressed={mode === kind} disabled={!!completed}
-            onClick={() => { setMode(kind); setError(undefined); setSaved('') }}><Icon />{c[kind]}</button>
-        })}
-      </div>
-      <div className="ms-layout">
-        <div className="ms-source">
-          {mode === 'CODE' && <CodePane code={code} change={change} />}
-          <fieldset hidden={mode !== 'RECORDING'} disabled={mode !== 'RECORDING' || !!completed}>
-            <Recording file={file} select={select} active={mode === 'RECORDING'} />
-          </fieldset>
-          <div hidden={mode !== 'IDEA'}><fieldset disabled={mode !== 'IDEA'}><Idea /></fieldset></div>
-          {mode !== 'IDEA' && <Parameters key={mode} recording={mode === 'RECORDING'} />}
+  const readySource = mode === 'CODE' ? Boolean(code.trim())
+    : mode === 'RECORDING' ? Boolean(file)
+    : Boolean(draft.trigger.trim() && draft.change.trim() && draft.endState.trim())
+  const readyIntent = Boolean(draft.title.trim() || draft.whySaved.trim())
+  const readySpecs = Boolean(draft.techniqueId || draft.specPoints.length || draft.askAi.trim() || draft.easing.trim() || draft.stiffness)
+  const readiness = Number(readySource) + Number(readyIntent) + Number(readySpecs)
+  const specCount = draft.specPoints.length + (draft.askAi.trim() ? 1 : 0) + (draft.keepTiming ? 1 : 0)
+
+  return (
+    <>
+      <form
+        ref={formRef}
+        className="ms-studio"
+        onSubmit={submit}
+        aria-busy={busy}
+        onInput={() => { setError(undefined); setSaved('') }}
+        onKeyDown={e => {
+          if (proposeQuery !== null || confirmOverwrite) return
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy) {
+            e.preventDefault()
+            e.stopPropagation()
+            formRef.current?.requestSubmit()
+          }
+        }}
+      >
+        <div className="ms-body" inert={busy}>
+          <div className="ms-tabs" role="group" aria-label={c.entry}>
+            {MotionEntryKindSchema.options.map(kind => {
+              const Icon = icons[kind]
+              return <button type="button" key={kind} aria-pressed={mode === kind} disabled={!!completed}
+                onClick={() => { setMode(kind); setError(undefined); setSaved('') }}><Icon />{c[kind]}</button>
+            })}
+          </div>
+          <div className="ms-layout">
+            <div className="ms-source">
+              {mode === 'CODE' && <CodePane code={code} change={changeCode} onExtract={requestExtract} captureRef={sandboxCaptureRef} />}
+              <fieldset hidden={mode !== 'RECORDING'} disabled={mode !== 'RECORDING' || !!completed}>
+                <Recording
+                  file={file}
+                  select={next => {
+                    selectFile(next)
+                    if (next && !drafts.RECORDING.titleEdited) {
+                      patchDraft({ title: deriveAutoTitle(next) }, 'RECORDING')
+                    }
+                  }}
+                  active={mode === 'RECORDING'}
+                />
+              </fieldset>
+              <div hidden={mode !== 'IDEA'}>
+                <fieldset disabled={mode !== 'IDEA'}>
+                  <Idea draft={drafts.IDEA} onPatch={p => patchDraft(p, 'IDEA')} />
+                </fieldset>
+              </div>
+              {mode !== 'IDEA' && <Parameters key={mode} draft={draft} onPatch={p => patchDraft(p)} />}
+            </div>
+
+            <div className="capture-inspector">
+              <div className="capture-scroll">
+                <input
+                  type="text"
+                  name="title"
+                  className="capture-title-input"
+                  aria-label={c.title}
+                  placeholder={c.titleHint}
+                  value={draft.title}
+                  onChange={e => patchDraft({ title: e.target.value, titleEdited: true })}
+                />
+
+                <label className="field">
+                  {c.why}
+                  <Textarea
+                    name="whySaved"
+                    rows={3}
+                    placeholder={c.whyHint}
+                    value={draft.whySaved}
+                    onChange={e => patchDraft({ whySaved: e.target.value })}
+                  />
+                </label>
+
+                {mode !== 'RECORDING' && (
+                  <CoverPicker
+                    compact
+                    file={covers[mode]}
+                    onChangeFile={next => setCovers(prev => ({ ...prev, [mode]: next }))}
+                    onCaptureFrame={mode === 'CODE' ? () => {
+                      if (capturingCover || busy) return
+                      setCapturingCover(true)
+                      void sandboxCaptureRef.current?.().then(captured => {
+                        if (captured) setCovers(prev => ({ ...prev, CODE: captured }))
+                      }).catch(() => {}).finally(() => setCapturingCover(false))
+                    } : undefined}
+                    capturing={capturingCover}
+                    autoHint={mode === 'CODE'
+                      ? (locale === 'en' ? 'Auto-captured from live preview on save, or upload/paste your own.' : '保存时将自动从预览截取封面，也可手动上传或截取当前帧')
+                      : undefined}
+                    disabled={busy}
+                    enableGlobalPaste={!busy && proposeQuery === null && !confirmOverwrite}
+                  />
+                )}
+
+                <div className="field">
+                  <label>{c.technique}</label>
+                  <TechniquePicker
+                    techniques={techniques}
+                    domains={domains}
+                    value={draft.techniqueId}
+                    disabled={busy}
+                    onChange={techniqueId => patchDraft({ techniqueId })}
+                    onPropose={q => setProposeQuery(q)}
+                  />
+                </div>
+
+                <div className="field">
+                  <label>{c.whenToUse}</label>
+                  <div className="capture-cues">
+                    {usePresets.map(preset => {
+                      const active = draft.useTags.includes(preset.slug)
+                      return (
+                        <button
+                          key={preset.slug}
+                          type="button"
+                          className="capture-cue"
+                          aria-pressed={active}
+                          onClick={() => patchDraft({
+                            useTags: active ? draft.useTags.filter(x => x !== preset.slug) : [...draft.useTags, preset.slug],
+                          })}
+                        >
+                          {locale === 'en' ? preset.en : preset.zh}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {specsStale && (
+                  <div className="ms-stale-bar" role="status">
+                    <span>{c.staleSpecs}</span>
+                    <Button size="sm" variant="ghost" onClick={requestExtract}>{c.reExtractCode}</Button>
+                  </div>
+                )}
+
+                <div className="capture-card">
+                  <button
+                    type="button"
+                    className="capture-card-hd"
+                    aria-expanded={specsOpen}
+                    onClick={() => setSpecsOpen(v => !v)}
+                  >
+                    <Sparkles style={{ width: 14, height: 14, color: 'var(--brand-fg)' }} />
+                    <span>{c.specsGuide}</span>
+                    {specsStale ? (
+                      <span className="capture-card-badge warn">!</span>
+                    ) : specCount > 0 ? (
+                      <span className="capture-card-badge">{specCount}</span>
+                    ) : null}
+                    <ChevronDown style={{ width: 14, height: 14, transform: specsOpen ? 'rotate(180deg)' : undefined, transition: 'transform .16s var(--ease-out)' }} />
+                  </button>
+                  {specsOpen && (
+                    <div className="capture-card-body">
+                      {mode === 'CODE' && (
+                        <Button size="sm" variant="secondary" onClick={requestExtract}>
+                          <Wand2 />{c.extractCode}
+                        </Button>
+                      )}
+                      {draft.specPoints.length > 0 && (
+                        <div className="capture-spec-list">
+                          {draft.specPoints.map((bullet, idx) => (
+                            <div key={idx} className="capture-spec-item">
+                              <span>• {bullet}</span>
+                              <button
+                                type="button"
+                                aria-label="Remove spec"
+                                onClick={() => patchDraft({
+                                  specPoints: draft.specPoints.filter((_, i) => i !== idx),
+                                  specsEditedManually: true,
+                                })}
+                              >
+                                <X style={{ width: 12, height: 12 }} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <Input
+                        value={specDraft}
+                        placeholder={c.specsPlaceholder}
+                        onChange={e => setSpecDraft(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            addSpecBullet()
+                          }
+                        }}
+                      />
+                      <label className="field">
+                        {c.askAi}
+                        <Input
+                          value={draft.askAi}
+                          placeholder={c.askAiHint}
+                          onChange={e => patchDraft({ askAi: e.target.value, specsEditedManually: true })}
+                        />
+                      </label>
+                      <label className="capture-check">
+                        <input
+                          type="checkbox"
+                          checked={draft.keepTiming}
+                          onChange={e => patchDraft({ keepTiming: e.target.checked })}
+                        />
+                        <span>{c.keepTiming}</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                {error && <p className="error" role="alert">{error === 'failed' ? t('request_failed') : c[error]}</p>}
+                {saved && <p role="status">{c.saved} · {saved}</p>}
+              </div>
+
+              <div className="capture-foot">
+                <div className="capture-foot-meta">
+                  <label className="field">
+                    {c.destination}
+                    <Select
+                      name="spaceType"
+                      value={draft.spaceType}
+                      onChange={e => patchDraft({ spaceType: e.target.value === 'TEAM_PUBLIC' ? 'TEAM_PUBLIC' : 'PERSONAL_DRAFT' })}
+                    >
+                      <option value="PERSONAL_DRAFT">{c.draft}</option>
+                      <option value="TEAM_PUBLIC">{c.team}</option>
+                    </Select>
+                  </label>
+                  <LicenseSelect value={draft.licenseType} onChange={licenseType => patchDraft({ licenseType })} disabled={busy} />
+                </div>
+                <div className="capture-foot-row">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <LicenseBadge license={draft.licenseType} />
+                    <span className="capture-dots" title={c.readiness(readiness)} aria-label={c.readiness(readiness)}>
+                      <span className="capture-dot" data-on={readySource} />
+                      <span className="capture-dot" data-on={readyIntent} />
+                      <span className="capture-dot" data-on={readySpecs} />
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <label className="capture-check">
+                      <input type="checkbox" checked={keepOpen} onChange={e => setKeepOpen(e.target.checked)} />
+                      <span>{c.keepOpen}</span>
+                    </label>
+                    <Button type="submit" variant="primary" disabled={busy}>
+                      {busy ? c.saving : completed ? t('retry') : mode === 'IDEA' ? c.saveNote : c.save}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div className="ms-meta">
-          <label className="field">{c.title}<input className="input" name="title" placeholder={c.titleHint} /></label>
-          <label className="field">{c.why}
-            <Textarea name="whySaved" rows={3} placeholder={c.whyHint} />
-          </label>
-          <LicenseSelect value={license} onChange={setLicense} disabled={busy} />
-          <label className="field">{c.destination}
-            <Select name="spaceType" defaultValue="PERSONAL_DRAFT">
-              <option value="PERSONAL_DRAFT">{c.draft}</option><option value="TEAM_PUBLIC">{c.team}</option>
-            </Select>
-          </label>
-          {error && <p className="error" role="alert">{error === 'failed' ? t('request_failed') : c[error]}</p>}
-          {saved && <p role="status">{c.saved} · {saved}</p>}
-          <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? c.saving : completed ? t('retry') : mode === 'IDEA' ? c.saveNote : c.save}
-          </Button>
-        </div>
-      </div>
-    </fieldset>
-  </form>
+      </form>
+
+      <ConfirmDialog
+        open={confirmOverwrite}
+        title={c.overwriteTitle}
+        description={c.overwriteDesc}
+        confirmLabel={c.overwriteConfirm}
+        tone="warning"
+        onConfirm={() => { setConfirmOverwrite(false); applyCodeExtraction() }}
+        onClose={() => setConfirmOverwrite(false)}
+      />
+
+      {proposeQuery !== null && (
+        <ProposeTechniqueDialog
+          open
+          domains={domains}
+          techniques={techniques}
+          role={userRole}
+          context={{
+            initialQuery: proposeQuery,
+            whySaved: draft.whySaved.trim() || null,
+          }}
+          layer="elevated"
+          onClose={() => setProposeQuery(null)}
+          onUseExisting={tech => {
+            patchDraft({ techniqueId: tech.id })
+            setProposeQuery(null)
+          }}
+          onProposed={created => {
+            setTechniques(prev => [...prev, created])
+            setProposeQuery(null)
+          }}
+        />
+      )}
+    </>
+  )
 }

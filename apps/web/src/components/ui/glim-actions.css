@@ -1,0 +1,468 @@
+/* ============================================================================
+   Finalized Copy Prompt Icon (Proposal A: Glim Spark Card)
+   & Confirmed Apple Fluid Bookmark Button (Colorless -> Purple Bird + Flying Spark)
+   Zero backdrop-filter; compositor-only GPU properties; 0Hz idle at rest.
+   ============================================================================ */
+
+/* --- Copy Prompt Icon & Copied Morph --- */
+.glim-cp-ico {
+  overflow: visible;
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.gl-ov.glim-cp-btn .glim-cp-ico {
+  width: 16px;
+  height: 16px;
+}
+
+.btn.sm .glim-cp-ico,
+.gl-pill .glim-cp-ico {
+  width: 15px;
+  height: 15px;
+}
+
+.glim-cp-ico .cp-back {
+  opacity: 0.52;
+  transition: transform 0.24s var(--ease-out), opacity 0.2s ease;
+}
+
+.glim-cp-ico .cp-front {
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glim-cp-ico .cp-glyph {
+  transform-box: view-box;
+  transform-origin: 13.4px 14px;
+  transition: opacity 0.15s ease, transform 0.2s var(--ease-out);
+}
+
+.glim-cp-ico .cp-spark {
+  fill: #f2b476;
+  stroke: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glim-cp-ico .cp-check {
+  stroke: #5bd39a;
+  stroke-width: 2.1;
+  opacity: 0;
+  stroke-dasharray: 14;
+  stroke-dashoffset: 14;
+  transition: stroke-dashoffset 0.24s cubic-bezier(0.22, 1, 0.36, 1) 0.04s, opacity 0.15s ease;
+}
+
+.btn.primary .glim-cp-ico .cp-check {
+  stroke: #ffffff;
+}
+
+.glim-cp-btn.is-copied .glim-cp-ico .cp-glyph {
+  opacity: 0;
+  transform: scale(0.76);
+}
+
+.glim-cp-btn.is-copied .glim-cp-ico .cp-check {
+  opacity: 1;
+  stroke-dashoffset: 0;
+}
+
+.glim-cp-btn.is-copied .glim-cp-ico .cp-front {
+  transform: translate(1px, -1.2px);
+}
+
+.glim-cp-btn.is-copied .glim-cp-ico .cp-spark {
+  transform: scale(1.24) rotate(12deg);
+}
+
+.gl-ov.glim-cp-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+}
+
+.gl-ov.glim-cp-btn:hover {
+  border-color: rgba(242, 180, 118, 0.48);
+}
+
+.gl-ov.glim-cp-btn.is-copied {
+  border-color: rgba(91, 211, 154, 0.58);
+  background: rgba(16, 32, 26, 0.92);
+}
+
+.btn.primary.glim-cp-btn.is-copied {
+  background: #239b68;
+  border-color: transparent;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 18px -6px rgba(35, 155, 104, 0.62);
+}
+
+.btn.glim-cp-btn:not(.primary).is-copied,
+.gl-pill.glim-cp-btn.is-copied {
+  border-color: color-mix(in srgb, #5bd39a 50%, var(--line));
+  color: var(--ok);
+}
+
+/* --- Confirmed Apple Fluid Bookmark Button --- */
+.gl-ov.glim-bm-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  touch-action: none;
+  transition: opacity 0.16s var(--ease-out), background 0.15s var(--ease-out),
+    border-color 0.18s ease, box-shadow 0.18s ease, color 0.16s ease;
+}
+
+.gl-ov.glim-bm-btn:active,
+.btn.glim-bm-btn:active {
+  transform: none;
+}
+
+.gl-ov.glim-bm-btn.is-saved,
+.gl-ov.glim-bm-btn.saved {
+  color: #f5f0ff;
+  background: rgba(18, 14, 32, 0.9);
+  border-color: rgba(146, 118, 255, 0.52);
+  box-shadow: inset 0 1px 0 rgba(186, 164, 255, 0.28), 0 6px 18px -6px rgba(108, 74, 204, 0.64);
+}
+
+.gl-ov.glim-bm-btn.is-saved:hover {
+  background: rgba(28, 21, 50, 0.96);
+}
+
+.btn.glim-bm-btn {
+  touch-action: none;
+  transition: opacity 0.16s var(--ease-out), background 0.15s var(--ease-out),
+    border-color 0.18s ease, box-shadow 0.18s ease, color 0.16s ease;
+}
+
+.btn.glim-bm-btn.is-saved,
+.btn.glim-bm-btn.saved-btn {
+  color: #e9e2ff;
+  background: rgba(28, 21, 50, 0.9);
+  border-color: rgba(146, 118, 255, 0.46);
+  box-shadow: inset 0 1px 0 rgba(186, 164, 255, 0.24), 0 6px 18px -8px rgba(108, 74, 204, 0.52);
+}
+
+.btn.glim-bm-btn.is-saved:hover,
+.btn.glim-bm-btn.saved-btn:hover {
+  background: rgba(36, 27, 64, 0.96);
+}
+
+[data-theme="light"] .btn.glim-bm-btn.is-saved,
+[data-theme="light"] .btn.glim-bm-btn.saved-btn {
+  color: #5a39bf;
+  background: color-mix(in srgb, var(--brand) 10%, #ffffff);
+  border-color: rgba(108, 74, 204, 0.38);
+  box-shadow: inset 0 1px 0 #ffffff, 0 6px 16px -8px rgba(108, 74, 204, 0.26);
+}
+
+[data-theme="light"] .btn.glim-bm-btn.is-saved:hover,
+[data-theme="light"] .btn.glim-bm-btn.saved-btn:hover {
+  background: color-mix(in srgb, var(--brand) 15%, #ffffff);
+}
+
+.btn.glim-bm-btn[data-detail="1"] {
+  min-width: 86px;
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn.glim-bm-btn[data-detail="1"]:not(.is-saved) {
+  background: color-mix(in srgb, var(--surface-3) 56%, transparent);
+  border-color: var(--line-2);
+  color: var(--text-2);
+}
+
+.btn.glim-bm-btn[data-detail="1"]:not(.is-saved):hover {
+  background: var(--surface-2);
+  border-color: var(--line-3);
+  color: var(--text);
+}
+
+[data-theme="light"] .btn.glim-bm-btn[data-detail="1"]:not(.is-saved) {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(48, 37, 55, 0.14);
+  color: var(--text);
+}
+
+.btn.glim-bm-btn[data-detail="1"] .bm-lbl {
+  display: inline-block;
+  line-height: 1;
+  transition: opacity 0.16s ease, filter 0.16s ease;
+}
+
+.btn.glim-bm-btn[data-detail="1"] .bm-lbl.blur-swap {
+  opacity: 0.45;
+  filter: blur(1.5px);
+}
+
+.glim-bm-btn {
+  position: relative;
+  will-change: transform;
+}
+
+.glim-bm-btn.is-cancelling {
+  opacity: 0.78;
+}
+
+.glim-bm-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 1.5px solid rgba(242, 180, 118, 0.78);
+  opacity: 0;
+  transform: scale(0.92);
+  will-change: transform, opacity;
+}
+
+.glim-bm-ring.pop {
+  animation: glimBmHalo 380ms var(--ease-out) both;
+}
+
+.glim-bm {
+  width: 17px;
+  height: 17px;
+  display: block;
+  flex: none;
+  overflow: visible;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.btn.icon .glim-bm {
+  width: 18px;
+  height: 18px;
+}
+
+.glim-bm .bm-plain {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.68;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.92;
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  will-change: opacity, transform;
+}
+
+.glim-bm .bm-bird-body {
+  fill: #7c5ce8;
+  opacity: 0;
+  will-change: clip-path, opacity;
+}
+
+.glim-bm .bm-bird-head {
+  fill: #9e83ff;
+  opacity: 0;
+  transform-box: view-box;
+  transform-origin: 140px 111px;
+  will-change: transform, opacity;
+}
+
+[data-theme="light"] .btn .glim-bm .bm-bird-body {
+  fill: #6c4acc;
+}
+
+[data-theme="light"] .btn .glim-bm .bm-bird-head {
+  fill: #8566e6;
+}
+
+.glim-bm .bm-spark-flash {
+  fill: #f2b476;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.glim-bm .bm-spark-flash.launch {
+  animation: glimSparkLaunch 260ms var(--ease-out) both;
+}
+
+@keyframes glimSparkLaunch {
+  0% { opacity: 0; transform: scale(0.85); }
+  35% { opacity: 1; transform: scale(1.14); }
+  100% { opacity: 0; transform: translate(26px, -24px) scale(0.88); }
+}
+
+@keyframes glimBmHalo {
+  0% { opacity: 0; transform: scale(0.92); }
+  30% { opacity: 0.74; }
+  100% { opacity: 0; transform: scale(1.46); }
+}
+
+/* --- Sidebar / Rail "我的收藏" catch glow & count tick --- */
+.sb-fav-ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  overflow: visible;
+  transition: color 0.22s ease, opacity 0.16s ease;
+}
+
+.sidebar[data-mode="rail"] .sb-fav-ico {
+  width: 17px;
+  height: 17px;
+}
+
+.sb-fav-ico .pill-ring {
+  stroke: #f2b476;
+  stroke-width: 1.8;
+  fill: none;
+  opacity: 0;
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transform: scale(0.9);
+}
+
+.nav-link.sb-catch {
+  background: color-mix(in srgb, var(--accent) 16%, var(--brand-soft)) !important;
+  color: var(--text) !important;
+}
+
+.nav-link.sb-catch .sb-fav-ico {
+  opacity: 1;
+  color: var(--accent-fg);
+}
+
+.nav-link.sb-catch .sb-fav-ico .pill-ring {
+  animation: glimBmHalo 400ms var(--ease-out) both;
+}
+
+.sb-cnt-tick {
+  display: inline-block;
+  animation: sbCntTick 200ms var(--ease-out) both;
+}
+
+@keyframes sbCntTick {
+  from { opacity: 0.3; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* --- Flying Orange Square (#F2B476) WAAPI GPU Arc --- */
+.glim-spark-fly {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 2.2px;
+  background: #f2b476;
+  pointer-events: none;
+  z-index: 9998;
+  box-shadow: 0 0 12px rgba(242, 180, 118, 0.84), 0 0 2px rgba(255, 255, 255, 0.78);
+  will-change: transform, opacity;
+}
+
+/* --- Reusable Apple Spring Segmented Control --- */
+.spring-seg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.spring-seg .s-thumb {
+  --thumb-bg: var(--surface-4);
+  --thumb-line: rgba(255, 255, 255, 0.08);
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 9px;
+  z-index: 1;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.28));
+  pointer-events: none;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+/* One pixel of overlap hides fractional seams between the fill and the fixed caps. */
+.spring-seg .s-thumb::before,
+.spring-seg .s-end,
+.spring-seg .s-fill {
+  position: absolute;
+  box-sizing: border-box;
+  inset: 0 auto 0 0;
+  width: 9px;
+  background: var(--thumb-bg);
+  border-block: 1px solid var(--thumb-line);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+}
+
+.spring-seg .s-thumb::before {
+  content: '';
+  border-radius: 8px 0 0 8px;
+  border-left: 1px solid var(--thumb-line);
+}
+
+.spring-seg .s-end {
+  border-radius: 0 8px 8px 0;
+  border-right: 1px solid var(--thumb-line);
+  will-change: transform;
+}
+
+.spring-seg .s-fill {
+  left: 8px;
+  width: 1px;
+  transform-origin: left;
+  will-change: transform;
+}
+
+[data-theme="light"] .spring-seg .s-thumb {
+  --thumb-bg: #ffffff;
+  --thumb-line: rgba(48, 37, 55, 0.08);
+  filter: drop-shadow(0 1px 2px rgba(48, 37, 55, 0.1)) drop-shadow(0 4px 3px rgba(48, 37, 55, 0.12));
+}
+
+.spring-seg button {
+  position: relative;
+  z-index: 2;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--text-2);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: color 0.16s var(--ease-out);
+}
+
+.spring-seg button.on {
+  color: var(--text);
+  font-weight: 580;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spring-seg button:hover:not(.on) {
+    color: var(--text);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glim-cp-btn.is-copied .glim-cp-ico .cp-front,
+  .glim-cp-btn.is-copied .glim-cp-ico .cp-spark {
+    transform: none !important;
+  }
+  .glim-bm-ring.pop,
+  .glim-bm .bm-spark-flash.launch,
+  .sb-cnt-tick,
+  .nav-link.sb-catch .sb-fav-ico .pill-ring {
+    animation: none !important;
+  }
+}

@@ -64,19 +64,36 @@ export function AdminPage({ currentUserId, role }: { currentUserId: string; role
   const tab = role === 'CURATOR' ? 'taxonomy' : selected
   const title = t(role === 'CURATOR' ? 'taxonomy' : 'admin')
   const visible: Tab[] = role === 'CURATOR' ? ['taxonomy'] : allTabs
-  return <PageShell className="access-page">
-    <PageHeader title={title} />
-    <div className="access-tabs" role="group" aria-label={title}>
-      {visible.map(name => {
-        const Icon = tabs[name]
-        return <button type="button" key={name} aria-pressed={name === tab}
-          onClick={() => select(name)}><Icon />{c[name]}</button>
-      })}
-    </div>
-    {tab === 'members' && <Members currentUserId={currentUserId} />}
-    {tab === 'taxonomy' && <TaxonomyProposals />}
-    {tab === 'grants' && <section className="access-card"><h2><KeyRound />{c.grants}</h2><Grants team /></section>}
-    {tab === 'audit' && <AuditLog />}
-    {tab === 'ai' && <AiEngine />}
+  const singleColumn = visible.length === 1
+
+  return <PageShell className="access-page admin-page">
+    {singleColumn ? (
+      <div className="admin-layout admin-layout--single">
+        <PageHeader title={title} description={c.curationSubtitle} />
+        <div className="admin-body">
+          <TaxonomyProposals />
+        </div>
+      </div>
+    ) : (
+      <div className="admin-layout">
+        <aside className="admin-nav-col">
+          <PageHeader title={title} />
+          <div className="admin-side-nav" role="group" aria-label={title}>
+            {visible.map(name => {
+              const Icon = tabs[name]
+              return <button type="button" key={name} aria-pressed={name === tab}
+                onClick={() => select(name)}><Icon aria-hidden="true" />{c[name]}</button>
+            })}
+          </div>
+        </aside>
+        <div className="admin-body">
+          {tab === 'members' && <Members currentUserId={currentUserId} />}
+          {tab === 'taxonomy' && <TaxonomyProposals />}
+          {tab === 'grants' && <section className="access-card"><h2><KeyRound />{c.grants}</h2><Grants team /></section>}
+          {tab === 'audit' && <AuditLog />}
+          {tab === 'ai' && <AiEngine />}
+        </div>
+      </div>
+    )}
   </PageShell>
 }

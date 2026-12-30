@@ -65,6 +65,7 @@
   --accent-fg: oklch(from #f5be86 l c h);
   --accent-soft: oklch(from var(--accent) l c h / 14%);
   --ok: oklch(from #3dba7e l c h);
+  --ok-fg: #4fd193;
   --ok-soft: rgb(61 186 126 / 13%);
   --warn: oklch(from #e6c23a l c h);
   --warn-fg: #ebcb52;
@@ -100,9 +101,10 @@
   --accent-fg: oklch(from #8d4c12 l c h);
   --accent-soft: oklch(from var(--accent) l c h / 22%);
   --ok: oklch(from #19794b l c h);
+  --ok-fg: #146c43;
   --ok-soft: rgb(61 186 126 / 12%);
   --warn: oklch(from #826600 l c h);
-  --warn-fg: #8f7100;
+  --warn-fg: #7a5c00;
   --warn-soft: rgb(230 194 58 / 16%);
   --danger: oklch(from #c4312a l c h);
   --danger-soft: rgb(229 88 79 / 10%);

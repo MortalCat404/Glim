@@ -1,14 +1,18 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { PASSWORD_MIN_LENGTH, type ErrorCode } from '@glim/contracts'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from '@tanstack/react-router'
 import { describe, expect, it, vi } from 'vitest'
 import en from '../../../../messages/en.json' with { type: 'json' }
 import zh from '../../../../messages/zh-CN.json' with { type: 'json' }
+import { ToastProvider } from '../../../components/ui/Toast.js'
 import { LocaleProvider } from '../../../i18n/locale.js'
 import { m } from '../../../i18n/paraglide/messages.js'
+import { AUTH_ARTWORKS } from '../../../layouts/AuthLayout.js'
 import { ApiClientError, authApi } from '../../../lib/api-client.js'
 import { ThemeProvider } from '../../../styles/theme.js'
+import { AuthPage } from '../AuthPage.js'
 import { OAuthConsentPage } from '../OAuthConsentPage.js'
 import { isAllowedOAuthRedirect, parseConsentQuery, resolveLoginReturnTarget } from '../oauth-consent.js'
 import { authErrorKey, validateAuthForm } from '../validators.js'
@@ -174,5 +178,93 @@ describe('OAuth 2.1 consent helpers & screen', () => {
 
     const invalidHtml = render('?invalid=1')
     expect(invalidHtml).toContain('授权请求无效')
+    expect(invalidHtml).toContain('class="auth-card"')
+    expect(invalidHtml).not.toContain('class="auth-split-card"')
+  })
+})
+
+describe('editorial split-card AuthPage', () => {
+  function renderAuth(mode: 'login' | 'invite' | 'reset', opts: { locale?: 'zh-CN' | 'en'; theme?: 'dark' | 'light' } = {}) {
+    const locale = opts.locale ?? 'zh-CN'
+    const theme = opts.theme ?? 'dark'
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => (key === 'glim.locale' ? locale : key === 'glim.theme' ? theme : null),
+    })
+    const queryClient = new QueryClient()
+    const router = createRouter({
+      routeTree: createRootRoute(),
+      history: createMemoryHistory({ initialEntries: [mode === 'login' ? '/login' : `/${mode}/tok`] }),
+    })
+    const html = renderToStaticMarkup(
+      createElement(
+        ThemeProvider,
+        null,
+        createElement(
+          LocaleProvider,
+          null,
+          createElement(
+            QueryClientProvider,
+            { client: queryClient },
+            createElement(
+              ToastProvider,
+              null,
+              createElement(RouterContextProvider, {
+                router,
+                children: createElement(AuthPage, mode === 'login' ? { mode } : { mode, token: 'tok' }),
+              }),
+            ),
+          ),
+        ),
+      ),
+    )
+    queryClient.clear()
+    return html
+  }
+
+  it('renders the split-card layout, themed artwork carousel, vector lockup, and forgot-password hint on login', () => {
+    const darkZh = renderAuth('login', { locale: 'zh-CN', theme: 'dark' })
+    expect(darkZh).toContain('class="auth-split-card"')
+    expect(darkZh).toContain('class="auth-stage-pattern"')
+    expect(darkZh).toContain('class="auth-stage-lights"')
+    expect(darkZh).toContain('class="auth-brand-lockup"')
+    expect(darkZh).toContain('class="auth-brand-en-svg"')
+    expect(darkZh).toContain('class="auth-brand-zh-svg"')
+    expect(darkZh).toContain('data-auth-art-active="true"')
+    expect(darkZh).toContain('01 · 飞白拾灵')
+    expect(darkZh).toContain('02 · 暗房灯台')
+    expect(darkZh).toContain('欢迎回来')
+    expect(darkZh).toContain('忘记密码？')
+    expect(darkZh).toContain('仅限团队受邀成员登录')
+    // No unimplemented Feishu SSO or OTP code fields
+    expect(darkZh).not.toContain('飞书 SSO')
+    expect(darkZh).not.toContain('验证码')
+
+    const lightEn = renderAuth('login', { locale: 'en', theme: 'light' })
+    expect(lightEn).toContain('data-locale="en"')
+    expect(lightEn).toContain('auth-visual-pane is-light')
+    expect(lightEn).toContain('01 · Brush &amp; Glim')
+    expect(lightEn).toContain('02 · Sunlit Lightbox')
+    expect(lightEn).toContain('Welcome Back!')
+    expect(lightEn).toContain('Forgot password?')
+    expect(AUTH_ARTWORKS.dark).toHaveLength(2)
+    expect(AUTH_ARTWORKS.light).toHaveLength(2)
+  })
+
+  it('keeps 0-SMTP password activation fields on invite and reset inside the split card', () => {
+    const inviteHtml = renderAuth('invite')
+    expect(inviteHtml).toContain('class="auth-split-card"')
+    expect(inviteHtml).toContain('加入团队空间')
+    expect(inviteHtml).toContain('name="name"')
+    expect(inviteHtml).toContain('name="email"')
+    expect(inviteHtml).toContain('name="password"')
+    expect(inviteHtml).toContain('name="confirmPassword"')
+    expect(inviteHtml).not.toContain('忘记密码？')
+
+    const resetHtml = renderAuth('reset')
+    expect(resetHtml).toContain('class="auth-split-card"')
+    expect(resetHtml).toContain('重置密码')
+    expect(resetHtml).not.toContain('name="email"')
+    expect(resetHtml).toContain('name="password"')
+    expect(resetHtml).toContain('name="confirmPassword"')
   })
 })

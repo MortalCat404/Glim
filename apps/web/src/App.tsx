@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createRootRoute, createRoute, createRouter, defaultStringifySearch, lazyRouteComponent, Navigate, Outlet, RouterProvider,
 } from '@tanstack/react-router'
+import { BrandTransitionProvider } from './components/transition/BrandTransition.js'
+import { ErrorBoundary } from './components/ui/ErrorBoundary.js'
 import { ToastProvider } from './components/ui/Toast.js'
 import { LocaleProvider } from './i18n/locale.js'
 import { validateFilters } from './layouts/navigation.js'
@@ -72,7 +74,13 @@ export function App() {
     <ThemeProvider>
       <LocaleProvider>
         <QueryClientProvider client={client}>
-          <ToastProvider><RouterProvider router={router} /></ToastProvider>
+          <ToastProvider>
+            <BrandTransitionProvider>
+              <ErrorBoundary>
+                <RouterProvider router={router} />
+              </ErrorBoundary>
+            </BrandTransitionProvider>
+          </ToastProvider>
         </QueryClientProvider>
       </LocaleProvider>
     </ThemeProvider>

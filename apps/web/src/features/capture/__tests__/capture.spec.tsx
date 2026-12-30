@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '../../../i18n/locale.js'
-import { captureApi } from '../api.js'
+import { canManageCover, captureApi, normalizeCoverFileName, validateCoverFile } from '../api.js'
 import { CaptureWorkbench } from '../CaptureWorkbench.js'
 import { DuplicateNotice } from '../DuplicateNotice.js'
 import { trimShortcut } from '../FilmstripTrimmer.js'
@@ -97,3 +97,51 @@ it.each([['art.svg', 'image/png'], ['art.png', 'image/svg+xml'], ['art.html', 't
     expect(markup).not.toContain('capture-name')
     expect(markup).toContain('name="licenseType"')
   })
+
+it('validates, normalizes clipboard filenames and uploads/removes custom covers', async () => {
+  expect(validateCoverFile(new File(['<svg/>'], 'x.svg', { type: 'image/svg+xml' }))).toBe('svg')
+  expect(validateCoverFile(new File(['x'], 'clip.mp4', { type: 'video/mp4' }))).toBe('unsupported')
+  expect(validateCoverFile(new File(['x'], 'ok.png', { type: 'image/png' }))).toBeUndefined()
+  expect(normalizeCoverFileName(new File(['x'], 'blob', { type: 'image/png' }))).toBe('blob.png')
+  expect(normalizeCoverFileName(new File(['x'], 'shot.jpeg', { type: 'image/jpeg' }))).toBe('shot.jpeg')
+  expect(normalizeCoverFileName(new File(['x'], 'shot.jpg', { type: 'image/png' }))).toBe('shot.png')
+  expect(canManageCover({ mediaType: 'UI_MOTION', motionKind: 'IDEA', sourceUrl: null, sourceDomain: null, sha256: null })).toBe(true)
+  expect(canManageCover({ mediaType: 'UI_MOTION', motionKind: 'CODE', sourceUrl: null, sourceDomain: null, sha256: null })).toBe(true)
+  expect(canManageCover({ mediaType: 'IMAGE', motionKind: null, sourceUrl: 'https://example.org', sourceDomain: 'example.org', sha256: null })).toBe(true)
+  expect(canManageCover({ mediaType: 'IMAGE', motionKind: null, sourceUrl: 'https://example.org', sourceDomain: 'example.org', sha256: 'a'.repeat(64) })).toBe(false)
+  expect(canManageCover({ mediaType: 'VIDEO', motionKind: null, sourceUrl: null, sourceDomain: null, sha256: 'a'.repeat(64) })).toBe(false)
+
+  const sessionId = randomUUID()
+  const assetId = randomUUID()
+  const now = new Date().toISOString()
+  const updated = {
+    id: assetId, code: 'A-99', ownerId: 'u1', spaceType: 'PERSONAL_DRAFT', spaceId: null,
+    licenseType: 'INTERNAL_ORIGINAL', licenseInfo: null, mediaType: 'UI_MOTION', origin: 'TEAM',
+    title: 'Note', whySaved: null, sourceUrl: null, sourceDomain: null, status: 'ACTIVE',
+    processState: 'READY', processError: null, currentVersion: 2, width: null, height: null,
+    durationMs: null, sha256: null, phash: null, thumbHash: null, dominantColors: [],
+    motionKind: 'IDEA', motionCode: null, motionParams: null,
+    motionIdea: { trigger: 'Tap', change: 'Grow', endState: 'Open' },
+    useTags: [], styleTags: [], completeness: 30, isFeatured: false, citationCount: 0,
+    annotations: [], createdAt: now, updatedAt: now,
+  }
+  vi.stubGlobal('location', { origin: 'https://glim.example.org' })
+  const fetcher = vi.fn(async (url: string | URL, init: RequestInit) => {
+    const s = String(url)
+    if (s.endsWith('/uploads/init')) return Response.json({
+      sessionId, method: 'PUT', headers: {}, uploadUrl: `/api/v1/uploads/${sessionId}/binary`,
+      expiresAt: now,
+    })
+    if (s.endsWith('/binary')) return new Response(null, { status: 204 })
+    if (s.endsWith('/cover') && init.method === 'PUT') return Response.json(updated)
+    if (s.endsWith('/cover') && init.method === 'DELETE') return Response.json({ ...updated, currentVersion: 3 })
+    throw new Error('Unexpected ' + s)
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const file = new File(['png-bytes'], 'clipboard', { type: 'image/png' })
+  const res = await captureApi.uploadAndSetCover(assetId, file)
+  expect(res.currentVersion).toBe(2)
+  expect(JSON.parse(String(fetcher.mock.calls[0]?.[1].body))).toMatchObject({ fileName: 'clipboard.png', mediaType: 'IMAGE' })
+  const removed = await captureApi.removeCover(assetId)
+  expect(removed.currentVersion).toBe(3)
+})

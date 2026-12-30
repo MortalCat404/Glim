@@ -1,99 +1,69 @@
 import type { DomainDto, TechniqueDto } from '@glim/contracts'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Columns2, Copy, GitMerge, Plus, ShoppingBasket } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
-import { Select } from '../../components/ui/Select.js'
-import { Input } from '../../components/ui/Input.js'
-import { Textarea } from '../../components/ui/Textarea.js'
-import { Dialog } from '../../components/ui/Dialog.js'
+import { useQuery } from '@tanstack/react-query'
+import { Award, BookOpen, Columns2, Copy, Pencil, Plus, ShoppingBasket } from 'lucide-react'
+import { useContext, useState } from 'react'
+import { flashCopyButton, GlimCopyIcon } from '../../components/ui/GlimCopyIcon.js'
+import { AppShellContext } from '../../layouts/AppShell.js'
 import { discoveryApi, type TechniqueDetail } from '../search/api.js'
 import { names, summary, useCopy } from '../search/copy.js'
-import { invalidateDiscovery } from '../search/useDomainEventsInvalidation.js'
+import { useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
+import { ProposeTechniqueDialog, TechniqueEditorDialog } from '../taxonomy/index.js'
 import { MediaCanvas, type GalleryActions } from './AssetCard.js'
 
-export function ProposeTag({ domains, domainId, compact }: { domains: DomainDto[]; domainId?: string | undefined; compact?: boolean }) {
+export function ProposeTag({
+  domains, domainId, compact, techniques,
+}: {
+  domains: DomainDto[]
+  domainId?: string | undefined
+  compact?: boolean
+  techniques?: readonly TechniqueDto[]
+}) {
   const { copy } = useCopy()
   const [open, setOpen] = useState(false)
   return <>
-    <button type="button" className="gl-pill" title={copy.propose} aria-label={copy.propose}
-      onClick={() => setOpen(true)}>
+    <button
+      type="button"
+      className="gl-pill"
+      title={copy.propose}
+      aria-label={copy.propose}
+      onClick={() => setOpen(true)}
+    >
       <Plus />{!compact && copy.propose}
     </button>
-    {open && <ProposeTagDialog domains={domains} domainId={domainId} onClose={() => setOpen(false)} />}
+    {open && (
+      <ProposeTagDialog
+        domains={domains}
+        domainId={domainId}
+        techniques={techniques}
+        onClose={() => setOpen(false)}
+      />
+    )}
   </>
 }
 
-export function ProposeTagDialog({ domains, domainId, onClose }: {
-  domains: DomainDto[]; domainId?: string | undefined; onClose: () => void
+export function ProposeTagDialog({
+  domains, domainId, techniques, onClose,
+}: {
+  domains: DomainDto[]
+  domainId?: string | undefined
+  techniques?: readonly TechniqueDto[] | undefined
+  onClose: () => void
 }) {
-  const { locale, copy, t } = useCopy()
-  const client = useQueryClient()
-  const mutation = useMutation({
-    mutationFn: (body: object) => discoveryApi<TechniqueDto>('/techniques/propose', undefined, body),
-    onSuccess: () => invalidateDiscovery(client, 'TAXONOMY_CHANGED'),
-  })
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const values = new FormData(event.currentTarget)
-    const body = Object.fromEntries(Array.from(values, ([key, value]) => [key, String(value).trim()])
-      .filter(([, value]) => value))
-    if (!body.nameZh && !body.nameEn) {
-      event.currentTarget.querySelector('input')?.focus()
-      return
-    }
-    mutation.mutate(body)
-  }
-  return <Dialog title={copy.propose} open onClose={onClose}>
-    {mutation.isSuccess ? <p role="status">{copy.submitted}</p> : <form className="gl-form" onSubmit={submit}>
-      <label className="field">{t('domains')}<Select name="domainId" defaultValue={domainId} required>
-        {domains.map(domain => <option key={domain.id} value={domain.id}>{t(domain.slug)}</option>)}
-      </Select></label>
-      <label className="field">{copy.nameZh}<Input name="nameZh" maxLength={120} /></label>
-      <label className="field">{copy.nameEn}<Input name="nameEn" maxLength={120} /></label>
-      <small>{copy.languageHint}</small>
-      <label className="field">{copy.description}<Textarea name={locale === 'en' ? 'summaryEn' : 'summaryZh'} maxLength={2000} /></label>
-      {mutation.isError && <p role="alert">{t('request_failed')}</p>}
-      <button type="submit" className="btn primary" disabled={mutation.isPending}>{copy.submit}</button>
-    </form>}
-  </Dialog>
-}
-
-function MergeTag({ technique, techniques, onSelect }: {
-  technique: TechniqueDto; techniques: TechniqueDto[]; onSelect: (id: string) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const { t, locale, copy } = useCopy()
-  const client = useQueryClient()
-  const mutation = useMutation({
-    mutationFn: (targetId: string) => discoveryApi<TechniqueDto>('/techniques/merge', undefined, {
-      sourceId: technique.id, targetId,
-    }),
-    onSuccess: target => {
-      setOpen(false)
-      onSelect(target.id)
-      void invalidateDiscovery(client, 'TAXONOMY_CHANGED')
-    },
-  })
-  return <>
-    <button className="gl-pill" title={copy.merge} aria-label={copy.merge}
-      onClick={() => { mutation.reset(); setOpen(true) }}><GitMerge /></button>
-    <Dialog title={copy.merge} open={open} onClose={() => setOpen(false)}>
-      <form className="gl-form" onSubmit={event => {
-        event.preventDefault()
-        mutation.mutate(String(new FormData(event.currentTarget).get('targetId')))
-      }}>
-        <strong>{names(technique, locale)[0]}</strong>
-        <label className="field">{copy.destination}<Select required name="targetId" defaultValue="">
-          <option value="" disabled>—</option>
-          {techniques.filter(row => row.id !== technique.id && row.status === 'ACTIVE').map(row =>
-            <option key={row.id} value={row.id}>{names(row, locale)[0]} · {row.code}</option>)}
-        </Select></label>
-        <p>{copy.mergeHint}</p>
-        {mutation.isError && <p role="alert">{t('request_failed')}</p>}
-        <button className="btn primary" type="submit" disabled={mutation.isPending}>{copy.confirm}</button>
-      </form>
-    </Dialog>
-  </>
+  const shell = useContext(AppShellContext)
+  const snapshot = useTaxonomySnapshot()
+  const list = techniques ?? snapshot.data?.techniques ?? []
+  return (
+    <ProposeTechniqueDialog
+      open
+      domains={domains}
+      techniques={list}
+      role={shell?.user.role ?? 'MEMBER'}
+      context={{ domainId }}
+      layer="base"
+      onClose={onClose}
+      onUseExisting={tech => shell?.onSelectTechnique(tech.id)}
+    />
+  )
 }
 
 type Drawer = 'compare' | 'guide'
@@ -112,10 +82,16 @@ export interface InlineSmartTagBarProps {
   onToggleTechniqueBasket?: ((id: string) => void) | undefined
 }
 
-export function InlineSmartTagBar({ technique, techniques, domains, onSelectTechnique,
-  onSelectAsset, onToggleBasket, onToggleTechniqueBasket, initialDrawer }: InlineSmartTagBarProps) {
+const VISIBLE_ALIASES = 4
+
+export function InlineSmartTagBar({
+  technique, techniques, domains, onSelectTechnique,
+  onSelectAsset, onToggleBasket, onToggleTechniqueBasket, initialDrawer,
+}: InlineSmartTagBarProps) {
   const { locale, t, copy } = useCopy()
   const [drawer, setDrawer] = useState<Drawer | null>(initialDrawer ?? null)
+  const [aliasesExpanded, setAliasesExpanded] = useState(false)
+  const [editorOpen, setEditorOpen] = useState(false)
   const [message, setMessage] = useState('')
   const detail = useQuery({
     queryKey: ['technique', technique.id],
@@ -123,7 +99,8 @@ export function InlineSmartTagBar({ technique, techniques, domains, onSelectTech
     retry: false, gcTime: 0,
   })
   const data = detail.isError ? undefined : detail.data
-  const demo = data?.demoAsset ?? data?.examples[0]?.asset
+  const promotedDemo = data?.demoAsset ?? null
+  const demo = promotedDemo ?? data?.examples[0]?.asset
   const dedupe = (items: TechniqueDetail['relations']) =>
     [...new Map(items.map(row => [row.target.id, row] as const)).values()]
   const similar = dedupe(data?.relations.filter(row => row.type === 'CONFUSABLE') ?? [])
@@ -139,84 +116,268 @@ export function InlineSmartTagBar({ technique, techniques, domains, onSelectTech
   const [primary, secondary] = names(technique, locale)
   const snippet = locale === 'en' ? technique.promptSnippetEn || technique.promptSnippetZh
     : technique.promptSnippetZh || technique.promptSnippetEn
-  async function copyPrompt() {
-    try { await navigator.clipboard.writeText(snippet); setMessage(copy.copied) }
-    catch { setMessage(t('request_failed')) }
+  const guideText = locale === 'en'
+    ? technique.implementationGuideEn || technique.implementationGuideZh
+    : technique.implementationGuideZh || technique.implementationGuideEn
+  const summaryText = summary(technique, locale)
+  const fullSpecText = [
+    `[${technique.code}] ${technique.nameZh} / ${technique.nameEn}`,
+    summaryText && `${locale === 'en' ? 'When to use' : '适用场景'}: ${summaryText}`,
+    snippet && `${locale === 'en' ? 'Prompt cue' : 'AI 提示词'}: ${snippet}`,
+    guideText && `${locale === 'en' ? 'Implementation' : '实现方法'}: ${guideText}`,
+  ].filter(Boolean).join('\n')
+
+  const allAliases = [...new Set([...technique.aliasesZh, ...technique.aliasesEn].filter(Boolean))]
+  const shownAliases = aliasesExpanded ? allAliases : allAliases.slice(0, VISIBLE_ALIASES)
+  const hiddenAliasCount = Math.max(0, allAliases.length - VISIBLE_ALIASES)
+
+  async function copyText(text: string, btn: HTMLElement | null) {
+    try {
+      await navigator.clipboard.writeText(text)
+      flashCopyButton(btn)
+      setMessage(copy.copied)
+    } catch {
+      setMessage(t('request_failed'))
+    }
   }
-  return <section className="gl-knowledge" aria-label={primary}>
-    <div className="gl-overview" data-comparing={drawer === 'compare'}>
-      {drawer !== 'compare' && <div className="gl-demo">
-        {demo ? <MediaCanvas asset={demo} ratio="16 / 10" />
-          : <span>{technique.code}</span>}
-      </div>}
-      <div className="gl-definition">
-        <h2>{primary} {secondary !== primary && <small>{secondary}</small>}</h2>
-        <small>{[...technique.aliasesZh, ...technique.aliasesEn].join(' · ')}</small>
-        {drawer !== 'compare' && <p>{summary(technique, locale)}</p>}
-      </div>
-      <div className="gl-line gl-tag-actions">
-        <button className="gl-pill" disabled={!snippet} title={copy.prompt} aria-label={copy.prompt} onClick={copyPrompt}><Copy /></button>
-        {(onToggleTechniqueBasket || (demo && onToggleBasket)) && <button className="gl-pill" onClick={() => {
-          if (onToggleTechniqueBasket) onToggleTechniqueBasket(technique.id)
-          else if (demo) onToggleBasket?.(demo.id, demo)
-        }} title={copy.basket} aria-label={copy.basket}><ShoppingBasket /></button>}
-        <button className="gl-pill" aria-expanded={drawer === 'compare'} disabled={!similar.length}
-          aria-label={copy.compare} title={copy.compare} onClick={() => setDrawer(toggleDrawer(drawer, 'compare'))}>
-          <Columns2 /><span>{locale === 'en' ? 'Compare' : '易混对比'}</span></button>
-        <button className="gl-pill" aria-expanded={drawer === 'guide'}
-          aria-label={copy.guide} title={copy.guide} onClick={() => setDrawer(toggleDrawer(drawer, 'guide'))}>
-          <BookOpen /><span>{locale === 'en' ? 'Guide' : '实现方法'}</span></button>
-        <div className="gl-tag-secondary">
-          <ProposeTag compact domains={domains} domainId={technique.domainId} />
-          {data?.canManageTaxonomy && <MergeTag technique={technique} techniques={techniques} onSelect={onSelectTechnique} />}
+
+  return (
+    <section className="gl-knowledge" aria-label={primary}>
+      <div className="gl-overview" data-comparing={drawer === 'compare'}>
+        {drawer !== 'compare' && (
+          <div className="gl-demo">
+            {demo ? <MediaCanvas asset={demo} ratio="16 / 10" /> : <span>{technique.code}</span>}
+          </div>
+        )}
+        <div className="gl-definition">
+          <div className="gl-def-head">
+            <h2>{primary} {secondary !== primary && <small>{secondary}</small>}</h2>
+            {promotedDemo && (
+              <button
+                type="button"
+                className="gl-demo-badge"
+                disabled={!onSelectAsset}
+                onClick={() => onSelectAsset?.(promotedDemo.id)}
+              >
+                <Award />
+                <span>{locale === 'en' ? `Demo #${promotedDemo.code}` : `团队示范 #${promotedDemo.code}`}</span>
+              </button>
+            )}
+          </div>
+          {allAliases.length > 0 && (
+            <div className="gl-alias-row">
+              <small>{shownAliases.join(' · ')}</small>
+              {hiddenAliasCount > 0 && (
+                <button
+                  type="button"
+                  className="gl-alias-more"
+                  aria-expanded={aliasesExpanded}
+                  onClick={() => setAliasesExpanded(v => !v)}
+                >
+                  {aliasesExpanded ? (locale === 'en' ? 'Less' : '收起') : `+${hiddenAliasCount}`}
+                </button>
+              )}
+            </div>
+          )}
+          {drawer !== 'compare' && <p>{summaryText}</p>}
+        </div>
+        <div className="gl-line gl-tag-actions">
+          <button
+            className="gl-pill glim-cp-btn"
+            disabled={!snippet}
+            title={copy.prompt}
+            aria-label={copy.prompt}
+            onClick={event => void copyText(snippet, event.currentTarget)}
+          >
+            <GlimCopyIcon />
+          </button>
+          {(onToggleTechniqueBasket || (demo && onToggleBasket)) && (
+            <button
+              className="gl-pill"
+              onClick={() => {
+                if (onToggleTechniqueBasket) onToggleTechniqueBasket(technique.id)
+                else if (demo) onToggleBasket?.(demo.id, demo)
+              }}
+              title={copy.basket}
+              aria-label={copy.basket}
+            >
+              <ShoppingBasket />
+            </button>
+          )}
+          <button
+            className="gl-pill"
+            aria-expanded={drawer === 'compare'}
+            disabled={!similar.length}
+            aria-label={copy.compare}
+            title={copy.compare}
+            onClick={() => setDrawer(toggleDrawer(drawer, 'compare'))}
+          >
+            <Columns2 /><span>{locale === 'en' ? 'Compare' : '易混对比'}</span>
+          </button>
+          <button
+            className="gl-pill"
+            aria-expanded={drawer === 'guide'}
+            aria-label={copy.guide}
+            title={copy.guide}
+            onClick={() => setDrawer(toggleDrawer(drawer, 'guide'))}
+          >
+            <BookOpen /><span>{locale === 'en' ? 'Guide' : '实现方法'}</span>
+          </button>
+          <div className="gl-tag-secondary">
+            <ProposeTag compact domains={domains} domainId={technique.domainId} techniques={techniques} />
+            {data?.canManageTaxonomy && (
+              <button
+                type="button"
+                className="gl-pill"
+                title={locale === 'en' ? 'Edit entry' : '编辑词条'}
+                aria-label={locale === 'en' ? 'Edit entry' : '编辑词条'}
+                onClick={() => setEditorOpen(true)}
+              >
+                <Pencil /><span>{locale === 'en' ? 'Edit' : '编辑'}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
-    </div>
-    {message && <p role="status">{message}</p>}
-    {detail.isError && <button className="gl-pill" onClick={() => void detail.refetch()}>{t('retry')}</button>}
-    {drawer === 'compare' && comparison && <section className="gl-compare-panel">
-      <div className="gl-compare-tabs" role="group" aria-label={copy.compare}>
-        {similar.map(({ target: item }) => <button className="gl-pill" key={item.id}
-          aria-pressed={item.id === targetId} onClick={() => setComparisonId(item.id)}>{names(item, locale)[0]}</button>)}
-      </div>
-      <div className="gl-comparison gl-pair">
-        <p className="gl-distinction">{locale === 'en' ? comparison.comparisonNoteEn || comparison.comparisonNoteZh
-          : comparison.comparisonNoteZh || comparison.comparisonNoteEn}</p>
-        {[technique, comparison.target].map((item, i) => {
-          const preview = i === 0 ? data?.demoAsset : !target.isError && target.data?.demoAsset
-          return <div key={item.id} className="gl-pair-item">
-            <div className="gl-demo">
-              {preview ? <MediaCanvas asset={preview} ratio="16 / 10" />
-                : <span>{i === 1 && target.isPending ? copy.loading : copy.missing}</span>}
+
+      {message && <p role="status">{message}</p>}
+      {detail.isError && <button className="gl-pill" onClick={() => void detail.refetch()}>{t('retry')}</button>}
+
+      {drawer === 'compare' && comparison && (
+        <section className="gl-compare-panel">
+          <div className="gl-compare-tabs" role="group" aria-label={copy.compare}>
+            {similar.map(({ target: item }) => (
+              <button
+                className="gl-pill"
+                key={item.id}
+                aria-pressed={item.id === targetId}
+                onClick={() => setComparisonId(item.id)}
+              >
+                {names(item, locale)[0]}
+              </button>
+            ))}
+          </div>
+          <div className="gl-comparison gl-pair">
+            <p className="gl-distinction">
+              {locale === 'en'
+                ? comparison.comparisonNoteEn || comparison.comparisonNoteZh
+                : comparison.comparisonNoteZh || comparison.comparisonNoteEn}
+            </p>
+            {[technique, comparison.target].map((item, i) => {
+              const preview = i === 0 ? data?.demoAsset : !target.isError && target.data?.demoAsset
+              return (
+                <div key={item.id} className="gl-pair-item">
+                  <div className="gl-demo">
+                    {preview
+                      ? <MediaCanvas asset={preview} ratio="16 / 10" />
+                      : <span>{i === 1 && target.isPending ? copy.loading : copy.missing}</span>}
+                  </div>
+                  <div>
+                    <h3>
+                      {i === 0 ? primary : (
+                        <button className="gl-link" onClick={() => onSelectTechnique(item.id)}>
+                          {names(item, locale)[0]}
+                        </button>
+                      )}
+                    </h3>
+                    <p>{summary(item, locale)}</p>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {drawer === 'guide' && (
+        <div className="gl-guide-wrap">
+          <div className="gl-guide-cards">
+            <div className="gl-guide-card">
+              <span className="gl-guide-k">{locale === 'en' ? 'When to use it' : '适用场景'}</span>
+              <p>{summaryText || copy.missing}</p>
             </div>
-            <div>
-              <h3>{i === 0 ? primary :
-                <button className="gl-link" onClick={() => onSelectTechnique(item.id)}>{names(item, locale)[0]}</button>}</h3>
-              <p>{summary(item, locale)}</p>
+            <div className="gl-guide-card">
+              <div className="gl-guide-card-hd">
+                <span className="gl-guide-k">{locale === 'en' ? 'How to ask an AI' : '如何向 AI 描述'}</span>
+                <div className="gl-guide-copy-row">
+                  <button
+                    type="button"
+                    className="gl-pill sm"
+                    disabled={!snippet}
+                    onClick={event => void copyText(snippet, event.currentTarget)}
+                  >
+                    <Copy /><span>{locale === 'en' ? 'Copy one-liner' : '复制一句话'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="gl-pill sm"
+                    disabled={!fullSpecText}
+                    onClick={event => void copyText(fullSpecText, event.currentTarget)}
+                  >
+                    <Copy /><span>{locale === 'en' ? 'Copy full spec' : '复制完整规格'}</span>
+                  </button>
+                </div>
+              </div>
+              <p>{snippet || copy.missing}</p>
             </div>
           </div>
-        })}
-      </div>
-    </section>}
-    {drawer === 'guide' && <div className="gl-comparison">
-      {(['Zh', 'En'] as const).map(lang => <div key={lang} lang={lang === 'Zh' ? 'zh-CN' : 'en'}>
-        <strong>{technique[`name${lang}`]}</strong>
-        <p>{technique[`implementationGuide${lang}`] || copy.missing}</p>
-        <blockquote>{technique[`promptSnippet${lang}`] || copy.missing}</blockquote>
-      </div>)}
-      {!!related.length && <div className="gl-line">{copy.related}
-        {related.map(({ target }) => <button key={target.id} className="gl-pill"
-          onClick={() => onSelectTechnique(target.id)}>{names(target, locale)[0]}</button>)}
-      </div>}
-      {!!data?.examples.length && <div className="gl-line">{copy.examples}
-        {data.examples.map(({ asset, annotation }) => <button className="gl-pill" key={annotation.id}
-          disabled={!onSelectAsset} onClick={() => onSelectAsset?.(asset.id)}>
-          {asset.title || asset.code}
-          {annotation.scopeType === 'TIME_RANGE' && ` · ${annotation.startMs}–${annotation.endMs} ms`}
-          {annotation.region && ` · ${annotation.region.label || [annotation.region.x, annotation.region.y,
-            annotation.region.width, annotation.region.height].map(value => Math.round(100 * value) + '%').join(' ')}`}
-        </button>)}
-      </div>}
-    </div>}
-  </section>
+
+          <div className="gl-comparison">
+            {(['Zh', 'En'] as const).map(lang => (
+              <div key={lang} lang={lang === 'Zh' ? 'zh-CN' : 'en'}>
+                <strong>{technique[`name${lang}`]}</strong>
+                <p>{technique[`implementationGuide${lang}`] || copy.missing}</p>
+                <blockquote>{technique[`promptSnippet${lang}`] || copy.missing}</blockquote>
+              </div>
+            ))}
+            {!!related.length && (
+              <div className="gl-line">
+                {copy.related}
+                {related.map(({ target: item }) => (
+                  <button key={item.id} className="gl-pill" onClick={() => onSelectTechnique(item.id)}>
+                    {names(item, locale)[0]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!!data?.examples.length && (
+              <div className="gl-line">
+                {copy.examples}
+                {data.examples.map(({ asset, annotation }) => (
+                  <button
+                    className="gl-pill"
+                    key={annotation.id}
+                    disabled={!onSelectAsset}
+                    onClick={() => onSelectAsset?.(asset.id)}
+                  >
+                    {asset.title || asset.code}
+                    {annotation.scopeType === 'TIME_RANGE' && ` · ${annotation.startMs}–${annotation.endMs} ms`}
+                    {annotation.region && ` · ${annotation.region.label || [annotation.region.x, annotation.region.y,
+                      annotation.region.width, annotation.region.height].map(value => Math.round(100 * value) + '%').join(' ')}`}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {editorOpen && data?.canManageTaxonomy && (
+        <TechniqueEditorDialog
+          open
+          mode="edit"
+          technique={technique}
+          initialDemo={promotedDemo ? {
+            id: promotedDemo.id, code: promotedDemo.code, title: promotedDemo.title,
+            mediaType: promotedDemo.mediaType, currentVersion: promotedDemo.currentVersion,
+          } : null}
+          initialRelations={data.relations}
+          domains={domains}
+          techniques={techniques}
+          onClose={() => setEditorOpen(false)}
+          onMerged={merged => onSelectTechnique(merged.id)}
+        />
+      )}
+    </section>
+  )
 }

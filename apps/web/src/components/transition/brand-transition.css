@@ -1,0 +1,431 @@
+/* ============================================================================
+   拾灵 Glim · Brand Page Transition Overlay ("折页拾灵")
+   - Compositor-only properties: transform, opacity, clip-path
+   - Zero scale(0): all entrances start at scale(0.90–0.96) + opacity: 0
+   - Respects prefers-reduced-motion with gentle opacity crossfade
+   ============================================================================ */
+
+:root,
+[data-theme="dark"] {
+  --logo-ink: #f1eef7;
+  --veil-bg: #0b0a0f;
+  --veil-glow-1: rgba(108, 74, 204, 0.2);
+  --veil-glow-2: rgba(242, 180, 118, 0.11);
+  --veil-edge: rgba(169, 146, 255, 0.22);
+}
+
+[data-theme="light"] {
+  --logo-ink: #302637;
+  --veil-bg: #f6f5f9;
+  --veil-glow-1: rgba(108, 74, 204, 0.11);
+  --veil-glow-2: rgba(242, 180, 118, 0.15);
+  --veil-edge: rgba(108, 74, 204, 0.24);
+}
+
+.shl-transition {
+  --shl-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --shl-ease-io: cubic-bezier(0.77, 0, 0.175, 1);
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  user-select: none;
+  contain: layout paint style;
+}
+
+.shl-transition[data-phase="exit"],
+.shl-transition[data-phase="idle"] {
+  pointer-events: none;
+}
+
+.shl-transition[hidden] {
+  display: none;
+}
+
+.shl-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--veil-bg);
+  opacity: 0;
+  clip-path: inset(0 0 0% 0);
+  will-change: opacity, clip-path;
+}
+
+.shl-veil::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(560px 380px at 44% 48%, var(--veil-glow-1), transparent 70%),
+    radial-gradient(360px 280px at 56% 44%, var(--veil-glow-2), transparent 68%);
+  opacity: 0;
+  transform: scale(0.96);
+  will-change: opacity, transform;
+}
+
+.shl-veil::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 8%, var(--veil-edge) 50%, transparent 92%);
+  opacity: 0;
+}
+
+.shl-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  transform: translateY(0) scale(1);
+  opacity: 1;
+  will-change: transform, opacity;
+}
+
+.shl-lockup {
+  --h: 74px;
+  display: flex;
+  align-items: flex-end;
+  gap: calc(var(--h) * 0.2);
+}
+
+.shl-transition[data-locale="en"] .shl-lockup {
+  align-items: center;
+}
+
+.shl-transition[data-variant="compact"] .shl-lockup {
+  --h: 58px;
+}
+
+.shl-transition[data-variant="compact"] .shl-wordmark-wrap {
+  display: none;
+}
+
+.shl-mark-wrap {
+  position: relative;
+  width: calc(var(--h) * 0.9438);
+  height: var(--h);
+  flex: none;
+}
+
+.shl-mark {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.shl-body {
+  opacity: 0;
+  transform-box: view-box;
+  transform-origin: 248px 250px;
+  transform: translateY(14px) scale(0.94);
+  will-change: transform, opacity;
+}
+
+.shl-flap {
+  opacity: 0;
+  transform-box: view-box;
+  transform-origin: 140px 111px;
+  transform: rotate(-13deg) translate(-5px, 8px) scale(0.95);
+  will-change: transform, opacity;
+}
+
+.shl-sheen {
+  opacity: 0;
+  transform: translateX(-120px);
+  will-change: transform, opacity;
+}
+
+.shl-spark {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translate(13px, -14px) rotate(14deg) scale(0.9);
+  will-change: transform, opacity;
+}
+
+.shl-spark-ring {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.92);
+  will-change: transform, opacity;
+}
+
+.shl-wordmark-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--h) * 0.078);
+  padding-bottom: 1px;
+  flex: none;
+  color: var(--logo-ink);
+  opacity: 0;
+  transform: translateX(-10px);
+  clip-path: inset(0 100% 0 0);
+  will-change: transform, opacity, clip-path;
+}
+
+.shl-en-svg {
+  height: calc(var(--h) * 0.265);
+  width: auto;
+  display: block;
+  color: currentColor;
+}
+
+.shl-zh-svg {
+  height: calc(var(--h) * 0.615);
+  width: auto;
+  display: block;
+  color: currentColor;
+}
+
+.shl-transition[data-locale="en"] .shl-wordmark-wrap {
+  padding-bottom: 0;
+}
+
+.shl-transition[data-locale="en"] .shl-zh-svg {
+  display: none;
+}
+
+.shl-transition[data-locale="en"] .shl-en-svg {
+  height: calc(var(--h) * 0.54);
+}
+
+.shl-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+  opacity: 0;
+  transform: translateY(8px);
+  will-change: transform, opacity;
+}
+
+.shl-caption:empty {
+  display: none;
+}
+
+.shl-caption-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--accent);
+  flex: none;
+}
+
+@keyframes shlVeilIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes shlAmbientIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes shlBodyIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes shlFlapUnfold {
+  from { opacity: 0; transform: rotate(-13deg) translate(-5px, 8px) scale(0.95); }
+  to { opacity: 1; transform: rotate(0deg) translate(0, 0) scale(1); }
+}
+
+@keyframes shlSheenSweep {
+  0% { opacity: 0; transform: translateX(-140px); }
+  35% { opacity: 0.34; }
+  100% { opacity: 0; transform: translateX(260px); }
+}
+
+@keyframes shlSparkLand {
+  0% { opacity: 0; transform: translate(13px, -14px) rotate(14deg) scale(0.9); }
+  72% { opacity: 1; transform: translate(-1px, 1px) rotate(-1.5deg) scale(1.03); }
+  100% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+}
+
+@keyframes shlSparkHalo {
+  0% { opacity: 0; transform: scale(0.92); }
+  32% { opacity: 0.48; }
+  100% { opacity: 0; transform: scale(1.62); }
+}
+
+@keyframes shlWordmarkReveal {
+  from { opacity: 0; transform: translateX(-10px); clip-path: inset(0 100% 0 0); }
+  to { opacity: 1; transform: translateX(0); clip-path: inset(0 0% 0 0); }
+}
+
+@keyframes shlCaptionIn {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes shlStageOut {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(-12px) scale(0.97); }
+}
+
+@keyframes shlVeilLift {
+  from { clip-path: inset(0 0 0% 0); opacity: 1; }
+  to { clip-path: inset(0 0 100% 0); opacity: 1; }
+}
+
+@keyframes shlVeilFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes shlPageSettle {
+  from { opacity: 0.92; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.shl-page-settle {
+  animation: shlPageSettle 300ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* Active phase bindings — Full mode */
+.shl-transition[data-phase="enter"] .shl-veil,
+.shl-transition[data-phase="exit"] .shl-veil {
+  opacity: 1;
+}
+
+.shl-transition[data-phase="enter"] .shl-veil {
+  animation: shlVeilIn 220ms var(--shl-ease-out) both;
+}
+
+.shl-transition[data-phase="enter"] .shl-veil::before {
+  animation: shlAmbientIn 420ms var(--shl-ease-out) 80ms both;
+}
+
+.shl-transition[data-phase="enter"] .shl-body {
+  animation: shlBodyIn 310ms var(--shl-ease-out) 80ms both;
+}
+
+.shl-transition[data-phase="enter"] .shl-flap {
+  animation: shlFlapUnfold 340ms var(--shl-ease-out) 140ms both;
+}
+
+.shl-transition[data-phase="enter"] .shl-sheen {
+  animation: shlSheenSweep 420ms var(--shl-ease-out) 220ms both;
+}
+
+.shl-transition[data-phase="enter"] .shl-spark {
+  animation: shlSparkLand 320ms var(--shl-ease-out) 210ms both;
+}
+
+.shl-transition[data-phase="enter"] .shl-spark-ring {
+  animation: shlSparkHalo 440ms var(--shl-ease-out) 270ms both;
+}
+
+.shl-transition[data-phase="enter"] .shl-wordmark-wrap {
+  animation: shlWordmarkReveal 340ms var(--shl-ease-out) 250ms both;
+}
+
+.shl-transition[data-phase="enter"] .shl-caption {
+  animation: shlCaptionIn 260ms var(--shl-ease-out) 330ms both;
+}
+
+/* Compact mode tighter offsets */
+.shl-transition[data-variant="compact"][data-phase="enter"] .shl-veil {
+  animation-duration: 180ms;
+}
+
+.shl-transition[data-variant="compact"][data-phase="enter"] .shl-body {
+  animation: shlBodyIn 250ms var(--shl-ease-out) 50ms both;
+}
+
+.shl-transition[data-variant="compact"][data-phase="enter"] .shl-flap {
+  animation: shlFlapUnfold 270ms var(--shl-ease-out) 95ms both;
+}
+
+.shl-transition[data-variant="compact"][data-phase="enter"] .shl-spark {
+  animation: shlSparkLand 260ms var(--shl-ease-out) 150ms both;
+}
+
+.shl-transition[data-variant="compact"][data-phase="enter"] .shl-spark-ring {
+  animation: shlSparkHalo 360ms var(--shl-ease-out) 195ms both;
+}
+
+.shl-transition[data-variant="compact"][data-phase="enter"] .shl-caption {
+  animation: shlCaptionIn 220ms var(--shl-ease-out) 190ms both;
+}
+
+/* Exit phase: keep assembled logo visible briefly, lift lockup + upward curtain wipe */
+.shl-transition[data-phase="exit"] .shl-body,
+.shl-transition[data-phase="exit"] .shl-flap,
+.shl-transition[data-phase="exit"] .shl-spark,
+.shl-transition[data-phase="exit"] .shl-wordmark-wrap,
+.shl-transition[data-phase="exit"] .shl-caption {
+  opacity: 1;
+  transform: none;
+  clip-path: inset(0 0 0 0);
+}
+
+.shl-transition[data-phase="exit"] .shl-veil::before {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.shl-transition[data-phase="exit"] .shl-veil::after {
+  opacity: 1;
+}
+
+.shl-transition[data-phase="exit"] .shl-stage {
+  animation: shlStageOut 220ms var(--shl-ease-out) both;
+}
+
+.shl-transition[data-phase="exit"] .shl-veil {
+  animation: shlVeilLift 360ms var(--shl-ease-io) 40ms both;
+}
+
+.shl-transition[data-variant="compact"][data-phase="exit"] .shl-veil {
+  animation: shlVeilLift 290ms var(--shl-ease-io) 30ms both;
+}
+
+/* Reduced motion: gentle opacity crossfade, drop transforms, sheen, halo & curtain wipe */
+@media (prefers-reduced-motion: reduce) {
+  .shl-transition[data-phase="enter"] .shl-veil {
+    animation: shlVeilIn 180ms ease both !important;
+  }
+  .shl-transition[data-phase="enter"] .shl-veil::before {
+    animation: shlVeilIn 180ms ease both !important;
+    transform: none !important;
+  }
+  .shl-transition[data-phase="enter"] .shl-body,
+  .shl-transition[data-phase="enter"] .shl-flap,
+  .shl-transition[data-phase="enter"] .shl-spark,
+  .shl-transition[data-phase="enter"] .shl-wordmark-wrap,
+  .shl-transition[data-phase="enter"] .shl-caption {
+    animation: shlVeilIn 180ms ease both !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+  .shl-transition[data-phase="enter"] .shl-sheen,
+  .shl-transition[data-phase="enter"] .shl-spark-ring {
+    display: none !important;
+  }
+  .shl-transition[data-phase="exit"] .shl-stage {
+    animation: shlVeilFadeOut 180ms ease both !important;
+    transform: none !important;
+  }
+  .shl-transition[data-phase="exit"] .shl-veil {
+    animation: shlVeilFadeOut 200ms ease both !important;
+    clip-path: none !important;
+  }
+  .shl-page-settle {
+    animation: none !important;
+  }
+}

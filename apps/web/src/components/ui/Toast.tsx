@@ -1,5 +1,5 @@
 import { Toast as BaseToast } from '@base-ui/react/toast'
-import { X } from 'lucide-react'
+import { AlertTriangle, Check, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useLocale, type MessageKey } from '../../i18n/locale.js'
 
@@ -19,7 +19,7 @@ export interface ToastPayload {
 const manager = BaseToast.createToastManager<ToastPayload>()
 
 export function pushToast(data: ToastPayload, id?: string) {
-  manager.add({ id, data, title: data.title, description: data.description, timeout: 4000 })
+  manager.add({ id, data, title: data.title, description: data.description, timeout: 3600 })
 }
 
 export function dismissToast(id: string) {
@@ -45,8 +45,11 @@ function Toast() {
     <BaseToast.Portal>
       <BaseToast.Viewport className="toasts" aria-live="polite" aria-label={t('notifications')}>
         {toasts.map(toast => (
-          <BaseToast.Root key={toast.id} toast={toast} className="toast" data-tone={toast.data?.tone}>
-            <div>
+          <BaseToast.Root key={toast.id} toast={toast} swipeDirection="up" className="toast" data-tone={toast.data?.tone}>
+            <span className={toast.data?.tone === 'error' ? 'toast-ic wn' : 'toast-ic ok'} aria-hidden="true">
+              {toast.data?.tone === 'error' ? <AlertTriangle /> : <Check />}
+            </span>
+            <div className="toast-body">
               <BaseToast.Title />
               <BaseToast.Description className="toast-description" />
             </div>
@@ -58,7 +61,7 @@ function Toast() {
                 {toast.data.action.label}
               </BaseToast.Action>
             )}
-            <BaseToast.Close aria-label={t('close')}><X /></BaseToast.Close>
+            <BaseToast.Close className="toast-close" aria-label={t('close')}><X /></BaseToast.Close>
           </BaseToast.Root>
         ))}
       </BaseToast.Viewport>

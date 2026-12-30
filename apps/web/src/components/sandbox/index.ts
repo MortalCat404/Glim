@@ -1,6 +1,6 @@
 export { MotionSandbox, type MotionSandboxProps } from './MotionSandbox.js'
 export { SandboxFallback, type MotionPreview, type SandboxFallbackProps } from './SandboxFallback.js'
-export { SandboxFrame, type SandboxEvent, type SandboxFrameProps } from './SandboxFrame.js'
+export { SandboxFrame, type SandboxCaptureFn, type SandboxEvent, type SandboxFrameProps } from './SandboxFrame.js'
 export { validateSandboxOrigin, type SandboxConfig, type SandboxDisabledReason } from './sandbox-config.js'
 export { SingleActiveSandboxController, singleActiveSandbox, useSingleActiveSandbox } from './single-active.js'
 export { ViewportSandboxPool, viewportSandboxPool, useViewportSandboxSlot } from './viewport-pool.js'

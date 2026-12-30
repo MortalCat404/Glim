@@ -13,7 +13,7 @@ function fixture(): InboxItem {
   const now = new Date().toISOString()
   return {
     id: randomUUID(), title: null, ownerId: 'owner', spaceType: 'PERSONAL_DRAFT', spaceId: null, code: 'A-1',
-    whySaved: 'The light', mediaType: 'VIDEO', licenseType: 'INTERNAL_ORIGINAL', licenseInfo: null,
+    whySaved: 'The light', mediaType: 'VIDEO', origin: 'TEAM', licenseType: 'INTERNAL_ORIGINAL', licenseInfo: null,
     status: 'ACTIVE', processState: 'READY', processError: null, sourceUrl: 'https://example.org/source',
     sourceDomain: 'example.org', currentVersion: 2, durationMs: 5000, width: 640, height: 480,
     sha256: 'a'.repeat(64), phash: null, thumbHash: null, dominantColors: [], useTags: [], styleTags: [],

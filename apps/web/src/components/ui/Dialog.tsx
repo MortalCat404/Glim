@@ -11,10 +11,14 @@ interface DialogProps {
   onClose: () => void
   children: ReactNode
   drawer?: boolean
+  layer?: 'base' | 'elevated'
+  className?: string
   initialFocus?: BaseDialog.Popup.Props['initialFocus']
 }
 
-export function Dialog({ title, open, onClose, children, drawer = false, initialFocus }: DialogProps) {
+export function Dialog({
+  title, open, onClose, children, drawer = false, layer = 'base', className, initialFocus,
+}: DialogProps) {
   const { t } = useLocale()
   const panel = useRef<HTMLDivElement>(null)
   const owner = useId()
@@ -24,11 +28,12 @@ export function Dialog({ title, open, onClose, children, drawer = false, initial
     return () => playbackCoordinator.exitDetailMutex(owner)
   }, [owner, open])
 
+  const popupClass = [drawer ? 'drawer' : 'dialog', className].filter(Boolean).join(' ')
   return (
     <BaseDialog.Root open={open} onOpenChange={next => { if (!next) onClose() }}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="dialog-backdrop" />
-        <BaseDialog.Popup className={drawer ? 'drawer' : 'dialog'} ref={panel} tabIndex={-1} initialFocus={initialFocus ?? panel}>
+        <BaseDialog.Backdrop className="dialog-backdrop" data-layer={layer} />
+        <BaseDialog.Popup className={popupClass} data-layer={layer} ref={panel} tabIndex={-1} initialFocus={initialFocus ?? panel}>
           <div className={drawer ? 'sr-only' : 'dialog-header'}>
             <BaseDialog.Title>{title}</BaseDialog.Title>
             {!drawer && <BaseDialog.Close render={<Button size="icon" variant="ghost" className="dialog-close" aria-label={t('close')} />}>

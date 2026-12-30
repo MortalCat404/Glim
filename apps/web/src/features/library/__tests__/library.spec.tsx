@@ -1,28 +1,30 @@
 import { readFileSync } from 'node:fs'
-import { DOMAIN_MEDIA_APPLICABILITY, type TechniqueDto } from '@glim/contracts'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { DOMAIN_MEDIA_APPLICABILITY, type DomainEventType, type TechniqueDto } from '@glim/contracts'
+import { InfiniteQueryObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { rgbaToThumbHash } from 'thumbhash'
 import { describe, expect, it, vi } from 'vitest'
-import { MotionSandbox } from '../../../components/sandbox/index.js'
+import { MotionSandbox, singleActiveSandbox } from '../../../components/sandbox/index.js'
 import { LocaleProvider } from '../../../i18n/locale.js'
 import * as viewport from '../../../lib/useMediaQuery.js'
 import { authApi } from '../../../lib/api-client.js'
 import { DiscoverPage } from '../../discover/DiscoverPage.js'
 import type { DiscoverFeed, TechniqueDetail } from '../../search/api.js'
-import { invalidateDiscovery, subscribeDomainEvents } from '../../search/useDomainEventsInvalidation.js'
-import { filterTechniques } from '../../search/useTaxonomySnapshot.js'
+import { invalidateDiscovery, pendingLibraryUpdates, subscribeDomainEvents } from '../../search/useDomainEventsInvalidation.js'
+import { filterTechniques, populatedDomainSlugs, techniquesById } from '../../search/useTaxonomySnapshot.js'
 import { formatFacetTag, stylePresets, usePresets } from '../../search/copy.js'
-import { AssetCard, bindCardShortcuts, decodeThumbHash, filmstripFrame, type GalleryAsset } from '../AssetCard.js'
+import { AssetCard, bindCardShortcuts, decodeThumbHash, filmstripFrame, motionCodeQuery, type GalleryAsset } from '../AssetCard.js'
+import posters from '../seed-posters.json' with { type: 'json' }
 import { GalleryControls, galleryShortcut } from '../GalleryControls.js'
 import { InlineSmartTagBar, toggleDrawer } from '../InlineSmartTagBar.js'
+import { DOMAIN_DISPLAY_ORDER } from '../../../layouts/navigation.js'
 import { applicableDomains, LibraryPage } from '../LibraryPage.js'
 
 const pixel = new Uint8Array(8 * 8 * 4).fill(255)
 const thumbHash = Buffer.from(rgbaToThumbHash(8, 8, pixel)).toString('base64')
 const asset: GalleryAsset = {
-  id: 'video', title: 'Station', code: 'A-2', mediaType: 'VIDEO', licenseType: 'COMMERCIAL',
+  id: 'video', title: 'Station', code: 'A-2', mediaType: 'VIDEO', origin: 'TEAM', licenseType: 'COMMERCIAL',
   width: 1920, height: 1080, durationMs: 5000, processState: 'READY', currentVersion: 3,
   thumbHash, dominantColors: ['#222222'], motionCode: null, motionIdea: null, motionParams: null, motionKind: null,
   status: 'ACTIVE', whySaved: 'A quiet reveal', completeness: 80, isFeatured: true, citationCount: 2,
@@ -41,12 +43,122 @@ const render = (child: ReactNode, client = new QueryClient()) => renderToStaticM
 )
 
 describe('catalog presentation', () => {
-  it.each([['VIDEO', 6], ['IMAGE', 4], ['UI_MOTION', 2]] as const)('links %s to only applicable domains', (media, count) => {
+  it('shows stored thumbnails, recognized posters or a styled cover without loading code at rest', () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const motion: GalleryAsset = {
+      ...asset, code: 'A-1001', mediaType: 'UI_MOTION', motionKind: 'CODE', thumbHash: null,
+      motionParams: { easing: 'ease-out' }, motionCodeHash: posters['A-1001'][0]!,
+    }
+    const upload = render(<AssetCard asset={{ ...motion, sha256: 'a'.repeat(64), thumbHash }} />)
+    expect(upload).toContain('/media/video/thumb_480/3')
+    expect(upload).not.toContain('/seed-posters/')
+    for (const motionCodeHash of posters['A-1001']) {
+      const html = render(<AssetCard asset={{ ...motion, motionCodeHash }} />)
+      expect(html).toContain('/seed-posters/A-1001.webp')
+      expect(html).toContain('loading="lazy"')
+      expect(html).toContain('decoding="async"')
+      expect(html).not.toMatch(/<iframe|\/media\//)
+    }
+    for (const edits of [{ motionCodeHash: 'd'.repeat(64) }, { code: 'A-999' }]) {
+      const custom = render(<AssetCard asset={{ ...motion, ...edits }} />)
+      expect(custom).not.toMatch(/<iframe|\/seed-posters\/|\/media\//)
+      expect(custom).toContain('gl-motion-start')
+      expect(custom).toContain('ease-out')
+      expect(custom).toContain('Station')
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('renders a custom cover image on IDEA cards when thumbHash is set, and vertical steps when no cover exists', () => {
+    const baseIdea: GalleryAsset = {
+      ...asset, id: 'idea-1', code: 'A-2042', mediaType: 'UI_MOTION', motionKind: 'IDEA',
+      title: '收藏微交互', thumbHash: null, sha256: null,
+      motionIdea: { trigger: '按住按钮', change: '轻缩并回弹', endState: '保持高亮' },
+    }
+    const noCover = render(<AssetCard asset={baseIdea} />)
+    expect(noCover).toContain('gl-idea-card')
+    expect(noCover).toContain('gl-idea-step')
+    expect(noCover).toContain('收藏微交互')
+    expect(noCover).toContain('按住按钮')
+    expect(noCover).not.toContain('/media/idea-1/')
+
+    const withCover = render(<AssetCard asset={{ ...baseIdea, thumbHash, currentVersion: 2 }} />)
+    expect(withCover).toContain('/media/idea-1/thumb_480/2')
+    expect(withCover).toContain('gl-idea-pill')
+    expect(withCover).not.toContain('gl-idea-card')
+  })
+
+  it('shares a taxonomy index and caches only the hovered source until invalidation or a new revision', async () => {
+    const list = [push]
+    expect(techniquesById(list)).toBe(techniquesById(list))
+    expect(techniquesById([...list])).not.toBe(techniquesById(list))
+    const client = new QueryClient()
+    const motion = { ...asset, mediaType: 'UI_MOTION', motionKind: 'CODE', motionCodeHash: 'a'.repeat(64) } as const
+    const fetch = vi.fn(async () => Response.json({
+      asset: { ...motion, motionCode: 'example' }, capabilities: { canExportPrompt: true },
+    }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const options = motionCodeQuery(motion)
+      expect(await client.fetchQuery(options)).toBe('example')
+      expect(await client.fetchQuery(options)).toBe('example')
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(fetch).toHaveBeenCalledWith('/api/v1/assets/video', expect.objectContaining({ cache: 'no-store' }))
+      expect(client.getQueryData(options.queryKey)).toBe('example')
+      await invalidateDiscovery(client, 'ASSET_CHANGED')
+      await client.fetchQuery(options)
+      await client.fetchQuery(motionCodeQuery({ ...motion, motionCodeHash: 'b'.repeat(64) }))
+      expect(fetch).toHaveBeenCalledTimes(3)
+    } finally { client.clear() }
+  })
+
+  it.each([['VIDEO', 8], ['IMAGE', 6], ['UI_MOTION', 6]] as const)('keeps all display domains stably visible alongside %s media without auto-removing them', (media, count) => {
     const expected = DOMAIN_MEDIA_APPLICABILITY[media]
     expect(applicableDomains(media)).toEqual(expected)
     expect(expected).toHaveLength(count)
     const html = render(<LibraryPage initialMedia={media} />)
-    expect([...html.matchAll(/data-domain="([^"]+)"/g)].map(match => match[1])).toEqual(expected)
+    expect([...html.matchAll(/data-domain="([^"]+)"/g)].map(match => match[1])).toEqual(DOMAIN_DISPLAY_ORDER)
+  })
+
+  it('keeps media and empty-match domain orthogonal, forwards origin=SEED, and offers Show All Media in empty state', () => {
+    const client = new QueryClient()
+    const criteria = 'sort=featured&limit=36&mediaType=UI_MOTION&origin=SEED&domains=camera_movement'
+    client.setQueryData(['search', 'library', criteria], {
+      pageParams: [''],
+      pages: [{ matchedTechniques: [], items: [], totalCount: 0, nextCursor: null }],
+    })
+    const html = render(
+      <LibraryPage filters={{ media: 'UI_MOTION', origin: 'SEED', domain: 'camera_movement' }} />,
+      client,
+    )
+    expect(html).toContain('来源: 官方种子库')
+    expect(html).toContain('不限载体查看')
+    expect(html).toContain('data-domain="camera_movement"')
+    client.clear()
+  })
+
+  it('hides domains that have zero active techniques once taxonomy snapshot is loaded', () => {
+    const client = new QueryClient()
+    const taxonomy = {
+      updatedAt: new Date().toISOString(),
+      domains: [
+        { id: 'd-motion', slug: 'motion' as const, nameZh: '动效', nameEn: 'Motion', sortOrder: 5 },
+        { id: 'd-ui', slug: 'ui_component' as const, nameZh: 'UI 组件', nameEn: 'UI components', sortOrder: 8 },
+        { id: 'd-art', slug: 'art_style' as const, nameZh: '画风材质', nameEn: 'Art styles', sortOrder: 9 },
+      ],
+      techniques: [
+        { ...push, id: 't-motion', domainId: 'd-motion' },
+        { ...push, id: 't-ui-dep', domainId: 'd-ui', status: 'DEPRECATED' as const },
+      ],
+      relations: [],
+    }
+    expect([...populatedDomainSlugs(taxonomy)!]).toEqual(['motion'])
+    client.setQueryData(['taxonomy'], taxonomy)
+    const html = render(<LibraryPage initialMedia="UI_MOTION" />, client)
+    expect([...html.matchAll(/data-domain="([^"]+)"/g)].map(match => match[1])).toEqual(['motion'])
+    expect(html).not.toContain('data-domain="ui_component"')
+    client.clear()
   })
 
   it('keeps two compact rows and counts filters moved into the closed mobile popover', () => {
@@ -105,6 +217,12 @@ describe('catalog presentation', () => {
     expect(zhSandbox).toContain('只读模式')
     expect(zhSandbox).toContain('SANDBOX_ORIGIN')
     expect(zhSandbox).toContain('缓动曲线')
+    const codeCard = render(<AssetCard asset={{
+      ...asset, id: 'motion-1', mediaType: 'UI_MOTION', motionKind: 'CODE',
+      motionCode: 'export default () => null', durationMs: null,
+    }} />)
+    expect(codeCard).not.toContain('gl-bl')
+    expect(codeCard).toContain('交互示范')
   })
 
   it('opens and closes the side-by-side comparison and keeps both implementation languages', () => {
@@ -200,6 +318,189 @@ it('accepts only invalidation hints, rechecks the session on restore and focus, 
   expect(close).toHaveBeenCalledOnce()
 })
 
+describe('gallery session cache', () => {
+  const time = new Date().toISOString()
+  const user = {
+    id: 'member', role: 'MEMBER', name: 'Member', locale: 'en', email: 'member@example.org',
+    status: 'ACTIVE', createdAt: time, updatedAt: time,
+  } as const
+  function fixture() {
+    const client = new QueryClient()
+    client.setQueryData(['session'], user)
+    const target = Object.assign(new EventTarget(), { location: { reload: vi.fn() } })
+    vi.stubGlobal('window', target)
+    const source = { close: vi.fn(), onopen: vi.fn(), onerror: vi.fn(), onmessage: vi.fn() }
+    vi.stubGlobal('EventSource', class { constructor() { return source } })
+    const me = vi.spyOn(authApi, 'me').mockResolvedValue(user)
+    const stop = subscribeDomainEvents(client)
+    source.onopen()
+    client.setQueryData(['search'], [asset])
+    client.setQueryData(['taxonomy'], [push])
+    client.setQueryData(['asset', 'motion-code'], 'cached')
+    return { client, target, source, me, stop: () => { stop(); client.clear() } }
+  }
+  const tick = () => new Promise<void>(resolve => setImmediate(resolve))
+
+  function deepLibrary() {
+    const { client, target, source, stop, me } = fixture()
+    const location = Object.assign(target.location, { pathname: '/library' })
+    const viewport = Object.assign(target, { scrollY: 361 })
+    const loaded = crypto.randomUUID()
+    const key = ['search', 'library', 'sort=featured']
+    const page = (id: string, nextCursor: string | null) => ({
+      items: [{ ...asset, id }], matchedTechniques: [], nextCursor, totalCount: 3,
+    })
+    const fetchPage = vi.fn(async () => page(crypto.randomUUID(), null))
+    const observer = new InfiniteQueryObserver(client, {
+      queryKey: key, initialPageParam: '', queryFn: fetchPage, staleTime: Infinity,
+      initialData: { pages: [page(crypto.randomUUID(), 'second'), page(loaded, 'third')], pageParams: ['', 'second'] },
+      getNextPageParam: last => last.nextCursor,
+    })
+    const unsubscribe = observer.subscribe(() => {})
+    const emit = (type: DomainEventType, resourceId: string | null) => source.onmessage({ data: JSON.stringify({
+      id: crypto.randomUUID(), occurredAt: time, type, resourceId,
+    }) })
+    return { client, location, viewport, key, loaded, fetchPage, observer, emit, me, stop: () => { unsubscribe(); stop() } }
+  }
+
+  it('defers only the deep library for unseen assets and keeps page one invalidated through continuation loads', async () => {
+    const { client, key, fetchPage, observer, emit, stop } = deepLibrary()
+    const notify = vi.fn()
+    const unsubscribe = pendingLibraryUpdates.subscribe(notify)
+    try {
+      const id = crypto.randomUUID()
+      const other = ['search', 'library', 'sort=newest']
+      client.setQueryData(other, { pages: [{ items: [{ id }] }] })
+      const keys = [['discover'], ['inbox'], ['collections'], ['search', 'palette', 'a']]
+      for (const key of keys) client.setQueryData(key, {})
+      emit('ASSET_CHANGED', id)
+      emit('ASSET_CHANGED', crypto.randomUUID())
+      expect(fetchPage).not.toHaveBeenCalled()
+      expect(notify).toHaveBeenCalledOnce()
+      expect(pendingLibraryUpdates.getSnapshot()).toBe(true)
+      for (const queryKey of [key, other, ...keys]) expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true)
+      await observer.fetchNextPage()
+      expect(fetchPage).toHaveBeenCalledOnce()
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+      pendingLibraryUpdates.clear()
+      expect(notify).toHaveBeenCalledTimes(2)
+      expect(pendingLibraryUpdates.getSnapshot()).toBe(false)
+    } finally { unsubscribe(); stop() }
+  })
+
+  it.each(['loaded', 'archive', 'missing ID', 'near top', 'other route'])(
+    'refetches immediately despite a pending library update (%s)', async reason => {
+      const { location, viewport, loaded, fetchPage, emit, stop } = deepLibrary()
+      try {
+        emit('ASSET_CHANGED', crypto.randomUUID())
+        expect(fetchPage).not.toHaveBeenCalled()
+        if (reason === 'near top') viewport.scrollY = 360
+        if (reason === 'other route') location.pathname = '/discover'
+        emit(reason === 'archive' ? 'ASSET_ARCHIVED' : 'ASSET_CHANGED',
+          reason === 'loaded' ? loaded : reason === 'missing ID' ? null : crypto.randomUUID())
+        expect(fetchPage).toHaveBeenCalledOnce()
+        expect(pendingLibraryUpdates.getSnapshot()).toBe(false)
+        await tick()
+      } finally { stop() }
+    },
+  )
+
+  it.each(['USER_CHANGED', 'SESSION_REVOKED', 'GRANT_REVOKED', 'SPACE_CHANGED', 'SETTINGS_CHANGED'] as const)(
+    'does not defer %s while a library update is pending', async type => {
+      const { client, fetchPage, emit, me, stop } = deepLibrary()
+      try {
+        emit('ASSET_CHANGED', crypto.randomUUID())
+        singleActiveSandbox.activateImmediate('preview')
+        emit(type, null)
+        expect(singleActiveSandbox.activeId).toBeNull()
+        expect(client.getQueryData(['asset', 'motion-code'])).toBeUndefined()
+        expect(pendingLibraryUpdates.getSnapshot()).toBe(false)
+        expect(me).toHaveBeenCalledOnce()
+        await tick()
+        expect(fetchPage).toHaveBeenCalledOnce()
+      } finally { stop() }
+    },
+  )
+
+  it('authenticates focus without refetching healthy feeds, but refreshes on restore, error and reconnect', async () => {
+    const { client, target, source, me, stop } = fixture()
+    try {
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      target.dispatchEvent(new Event('focus'))
+      await tick()
+      expect(me).toHaveBeenCalledOnce()
+      expect(invalidate).not.toHaveBeenCalled()
+      target.dispatchEvent(new Event('pageshow'))
+      await tick()
+      expect(invalidate).toHaveBeenCalledOnce()
+      source.onerror()
+      await tick()
+      target.dispatchEvent(new Event('focus'))
+      await tick()
+      expect(me).toHaveBeenCalledTimes(4)
+      expect(invalidate).toHaveBeenCalledTimes(3)
+      source.onopen()
+      expect(invalidate).toHaveBeenCalledTimes(4)
+    } finally { stop() }
+  })
+
+  it('clears protected data when the session observer detects a role change before focus', () => {
+    const { client, target, stop } = fixture()
+    try {
+      singleActiveSandbox.activateImmediate('preview')
+      client.setQueryData(['session'], { ...user, role: 'CURATOR' })
+      expect(singleActiveSandbox.activeId).toBeNull()
+      expect(client.getQueryCache().getAll()).toHaveLength(0)
+      expect(target.location.reload).toHaveBeenCalledOnce()
+    } finally { stop() }
+  })
+
+  it('rechecks focus even while the previous gallery refresh is pending', async () => {
+    const { client, target, me, stop } = fixture()
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    try {
+      vi.spyOn(client, 'invalidateQueries').mockReturnValueOnce(pending)
+      target.dispatchEvent(new Event('pageshow'))
+      await tick()
+      target.dispatchEvent(new Event('focus'))
+      await tick()
+      expect(me).toHaveBeenCalledTimes(2)
+    } finally { finish(); stop() }
+  })
+
+  it('does not lose a revocation behind a pending focus check', async () => {
+    const { client, target, source, me, stop } = fixture()
+    try {
+      singleActiveSandbox.activateImmediate('preview')
+      me.mockResolvedValueOnce(user).mockRejectedValueOnce(Error('revoked'))
+      target.dispatchEvent(new Event('focus'))
+      source.onmessage({ data: JSON.stringify({
+        id: crypto.randomUUID(), occurredAt: time, resourceId: null, type: 'SESSION_REVOKED',
+      }) })
+      expect(singleActiveSandbox.activeId).toBeNull()
+      await tick()
+      expect(me).toHaveBeenCalledTimes(2)
+      expect(client.getQueryCache().getAll()).toHaveLength(0)
+    } finally { stop() }
+  })
+
+  it('discards all queries when a hover is denied or a different member takes over', async () => {
+    const { client, target, me, stop } = fixture()
+    try {
+      me.mockResolvedValueOnce({ ...user, id: 'another' })
+      target.dispatchEvent(new Event('focus'))
+      await tick()
+      expect(target.location.reload).toHaveBeenCalledOnce()
+      expect(client.getQueryCache().getAll()).toHaveLength(0)
+      client.setQueryData(['search'], [asset])
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 401 })))
+      await expect(client.fetchQuery(motionCodeQuery(asset))).rejects.toMatchObject({ status: 401 })
+      expect(client.getQueryCache().getAll()).toHaveLength(0)
+    } finally { stop() }
+  })
+})
+
 describe('gallery pilot regressions', () => {
   it('uses canonical seeded facets for both languages and preserves custom labels', () => {
     expect(usePresets.map(tag => tag.slug)).toEqual(['feedback', 'button', 'card', 'transition', 'loading', 'camera_movement'])
@@ -209,7 +510,8 @@ describe('gallery pilot regressions', () => {
       expect(formatFacetTag(slug, 'en')).toBe(en)
     }
     for (const tag of ['interaction', 'navigation', 'scroll', 'headline', 'emphasis', 'celebration', 'data', 'lighting',
-      'color', 'composition', 'editing', 'typography', 'motion', 'icon', 'message', 'speed', 'deliberate', 'energetic',
+      'color', 'composition', 'editing', 'typography', 'motion', 'web_interaction', 'ui_component', 'art_style', 'diagram',
+      'icon', 'message', 'speed', 'deliberate', 'energetic',
       'fast', 'hard-cut', 'slow', 'smooth']) {
       expect(formatFacetTag(tag, 'zh-CN')).toMatch(/[一-龥]/)
       expect(formatFacetTag(tag, 'en')).toMatch(/^[A-Z]/)

@@ -3,10 +3,12 @@ import {
   type DomainDto, type TechniqueDto,
 } from '@glim/contracts'
 import { Check, Pencil, Plus, Scissors, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
+import { useContext, useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
 import { Button } from '../../components/ui/Button.js'
 import { Select } from '../../components/ui/Select.js'
 import { useLocale } from '../../i18n/locale.js'
+import { AppShellContext } from '../../layouts/AppShell.js'
+import { ProposeTechniqueDialog, TechniquePicker } from '../taxonomy/index.js'
 import type { InboxItem } from './api.js'
 import { useInboxCopy } from './copy.js'
 import { snapRange } from './snapping.js'
@@ -62,9 +64,12 @@ export function AnnotationTimeline({
 }: TimelineProps) {
   const t = useInboxCopy()
   const { locale } = useLocale()
+  const shell = useContext(AppShellContext)
   const isVideo = asset.mediaType === 'VIDEO'
   const [editing, setEditing] = useState<AnnotationDto>()
   const [composerOpen, setComposerOpen] = useState(false)
+  const [selectedTechId, setSelectedTechId] = useState('')
+  const [proposeQuery, setProposeQuery] = useState<string | null>(null)
   const [scope, setScope] = useState<AnnotationScopeType>(asset.durationMs ? 'TIME_RANGE' : 'WHOLE')
   const [snapping, setSnapping] = useState(true)
   const [invalid, setInvalid] = useState(false)
@@ -75,6 +80,7 @@ export function AnnotationTimeline({
   useEffect(() => {
     if (draftRange) {
       setEditing(undefined)
+      setSelectedTechId('')
       setScope('TIME_RANGE')
       setComposerOpen(true)
       setInvalid(false)
@@ -83,6 +89,7 @@ export function AnnotationTimeline({
 
   function startEdit(note?: AnnotationDto) {
     setEditing(note)
+    setSelectedTechId(note?.techniqueId ?? '')
     setScope(note?.scopeType ?? (asset.durationMs ? 'TIME_RANGE' : 'WHOLE'))
     setSnapping(!note)
     setInvalid(false)
@@ -97,6 +104,7 @@ export function AnnotationTimeline({
       return
     }
     setEditing(undefined)
+    setSelectedTechId('')
     setScope(asset.durationMs ? 'TIME_RANGE' : 'WHOLE')
     setSnapping(true)
     setInvalid(false)
@@ -374,14 +382,16 @@ export function AnnotationTimeline({
         {(composerOpen || editing) && (
           <form className="inbox-ann-form" key={formKey} onSubmit={e => void submit(e)}>
             <fieldset disabled={disabled}>
-              <Select name="technique" required defaultValue={editing?.techniqueId ?? ''}
-                aria-label={t.technique} disabled={disabled}>
-                <option value="" disabled>{techniques.length ? t.technique : t.unavailable}</option>
-                {editing && !techById.has(editing.techniqueId) && (
-                  <option value={editing.techniqueId}>{editing.techniqueId}</option>
-                )}
-                {techniques.map(row => <option value={row.id} key={row.id}>{techName(row)}</option>)}
-              </Select>
+              <TechniquePicker
+                name="technique"
+                techniques={techniques}
+                domains={domains}
+                value={selectedTechId}
+                disabled={disabled}
+                ariaLabel={t.technique}
+                onChange={setSelectedTechId}
+                onPropose={q => setProposeQuery(q)}
+              />
               <Select value={scope} aria-label={t.notes} disabled={disabled}
                 onChange={e => { setScope(e.target.value as AnnotationScopeType); setInvalid(false) }}>
                 <option value="WHOLE">{t.whole}</option>
@@ -431,6 +441,27 @@ export function AnnotationTimeline({
           </form>
         )}
       </section>
+
+      {proposeQuery !== null && (
+        <ProposeTechniqueDialog
+          open
+          domains={domains}
+          techniques={techniques}
+          role={shell?.user.role ?? 'MEMBER'}
+          context={{
+            initialQuery: proposeQuery,
+            sourceAsset: asset,
+            whySaved: asset.whySaved,
+            segmentRange: draftRange ?? (editing?.startMs != null && editing.endMs != null ? { startMs: editing.startMs, endMs: editing.endMs } : undefined),
+          }}
+          layer="elevated"
+          onClose={() => setProposeQuery(null)}
+          onUseExisting={tech => {
+            setSelectedTechId(tech.id)
+            setProposeQuery(null)
+          }}
+        />
+      )}
     </div>
   )
 }

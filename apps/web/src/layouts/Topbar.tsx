@@ -5,12 +5,14 @@ import {
   Eye, Keyboard, LogOut, PanelLeft, Plus, Search, ShoppingBasket,
 } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { useBrandTransition } from '../components/transition/BrandTransition.js'
 import { BrandMark } from '../components/ui/BrandMark.js'
 import { Button } from '../components/ui/Button.js'
 import { Menu, MenuItem } from '../components/ui/Menu.js'
 import { useToast } from '../components/ui/Toast.js'
 import { Tooltip } from '../components/ui/Tooltip.js'
 import { useBasket } from '../features/basket/index.js'
+import { clearContent } from '../features/search/useDomainEventsInvalidation.js'
 import { useLocale } from '../i18n/locale.js'
 import { ApiClientError, authApi } from '../lib/api-client.js'
 import { pureGalleryStore } from '../lib/preferences.js'
@@ -34,6 +36,7 @@ export function AccountMenu({ user, trigger, onOpenShortcuts, side = 'bottom', a
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const notify = useToast()
+  const brandTransition = useBrandTransition()
 
   async function signOut() {
     setPending(true)
@@ -46,8 +49,14 @@ export function AccountMenu({ user, trigger, onOpenShortcuts, side = 'bottom', a
         return
       }
     }
-    await navigate({ to: '/login', replace: true })
-    queryClient.clear()
+    brandTransition.play({
+      variant: 'compact',
+      caption: t('transition_sign_out'),
+      onSwap: () => {
+        clearContent(queryClient)
+        void navigate({ to: '/login', replace: true })
+      },
+    })
   }
 
   function togglePure() {
@@ -81,11 +90,9 @@ export function AccountMenu({ user, trigger, onOpenShortcuts, side = 'bottom', a
   )
 }
 
-export function Topbar({ user, mobile, collapsed, onExpandSidebar, open }: {
+export function Topbar({ user, mobile, open }: {
   user: UserDto
   mobile: boolean
-  collapsed: boolean
-  onExpandSidebar: () => void
   open: (panel: Panel) => void
 }) {
   const { t } = useLocale()
@@ -112,15 +119,14 @@ export function Topbar({ user, mobile, collapsed, onExpandSidebar, open }: {
     prevCount.current = items.length
   }, [items.length])
 
-  const showBrand = mobile || collapsed
   return (
     <header className={scrolled ? 'topbar scrolled' : 'topbar'}>
-      {showBrand && <>
+      {mobile && <>
         <Button variant="ghost" size="icon" aria-label={t('expand_sidebar')}
-          onClick={mobile ? () => open('drawer') : onExpandSidebar}>
+          onClick={() => open('drawer')}>
           <PanelLeft />
         </Button>
-        <BrandMark iconOnly={mobile} />
+        <BrandMark iconOnly />
       </>}
       <button type="button" className="search-box" aria-label={t('search')} aria-keyshortcuts="Meta+k Control+k"
         onClick={() => open('search')}>
@@ -139,7 +145,7 @@ export function Topbar({ user, mobile, collapsed, onExpandSidebar, open }: {
           </Button>
         </Tooltip>
         {!compact && <ThemeToggleButton />}
-        {showBrand && (
+        {mobile && (
           <AccountMenu user={user} onOpenShortcuts={() => open('shortcuts')} trigger={
             <Button size="icon" className="avatar" aria-label={t('account')}>
               {Array.from(user.name)[0]?.toUpperCase()}

@@ -79,6 +79,75 @@ export function DomainArtwork({ domain }: { domain: DomainSlug }) {
         <text x="160" y="155" textAnchor="middle" fontFamily="Georgia, serif" fontSize="164"
           fill="#f0d6f6">Aa</text>
       </>
+      case 'ui_component': return <>
+        <linearGradient id={id} x2="1" y2="1">
+          <stop stopColor="#1e2b54" /><stop offset="1" stopColor="#121830" />
+        </linearGradient>
+        <rect width="320" height="200" fill={paint} />
+        <rect x="28" y="24" width="264" height="152" rx="14" fill="#1b2546" stroke="#4f67b0" strokeWidth="1.5" />
+        <rect x="44" y="42" width="110" height="16" rx="8" fill="#8983ff" />
+        <rect x="166" y="42" width="60" height="16" rx="8" fill="#2d3b6b" />
+        <rect x="236" y="42" width="40" height="16" rx="8" fill="#69efd0" />
+        <rect x="44" y="74" width="104" height="82" rx="10" fill="#24315c" stroke="#3c4f8c" />
+        <rect x="56" y="88" width="56" height="8" rx="4" fill="#b7c2ef" />
+        <rect x="56" y="104" width="76" height="6" rx="3" fill="#5b6ea8" />
+        <rect x="56" y="128" width="48" height="16" rx="8" fill="#69efd0" />
+        <circle cx="94" cy="136" r="5.5" fill="#121830" />
+        <rect x="162" y="74" width="114" height="36" rx="10" fill="#2b396b" />
+        <circle cx="182" cy="92" r="8" fill="#ff816c" />
+        <rect x="198" y="88" width="62" height="8" rx="4" fill="#f5f4ff" />
+        <rect x="162" y="120" width="114" height="36" rx="10" fill="#24315c" />
+        <rect x="176" y="134" width="84" height="8" rx="4" fill="#ffc769" />
+      </>
+      case 'art_style': return <>
+        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+          <stop stopColor="#35204c" /><stop offset=".5" stopColor="#7a3e6b" /><stop offset="1" stopColor="#eb8d65" />
+        </linearGradient>
+        <rect width="320" height="200" fill={paint} />
+        <path d="M0 132 Q80 96 160 128 T320 116 V200 H0 Z" fill="#24173c" opacity=".82" />
+        <circle cx="222" cy="64" r="34" fill="#ffe0a3" />
+        <path d="M168 0 L122 200" stroke="#ffffff" strokeWidth="2.5" opacity=".85" />
+        <path d="M0 0 H168 L122 200 H0 Z" fill="#161428" opacity=".48" />
+        <g stroke="#e6ddf8" strokeWidth="1.5" fill="none" opacity=".7">
+          <path d="M24 148 Q74 114 132 132" />
+          <path d="M36 164 Q82 134 126 146" />
+          <circle cx="72" cy="70" r="22" strokeDasharray="5 4" />
+        </g>
+      </>
+      case 'diagram': return <>
+        <linearGradient id={id} x2="1" y2="1">
+          <stop stopColor="#122737" /><stop offset="1" stopColor="#1b3a4b" />
+        </linearGradient>
+        <rect width="320" height="200" fill={paint} />
+        <path d="M36 44H284M36 86H284M36 128H284M36 170H284" stroke="#5aa9bf" opacity=".2" />
+        <rect x="50" y="114" width="28" height="56" rx="5" fill="#69efd0" opacity=".85" />
+        <rect x="94" y="88" width="28" height="82" rx="5" fill="#8983ff" opacity=".9" />
+        <rect x="138" y="64" width="28" height="106" rx="5" fill="#ffc769" opacity=".92" />
+        <path d="M64 102 L108 74 L152 52 L212 80 L264 46" fill="none" stroke="#ff816c" strokeWidth="3" strokeLinecap="round" />
+        <circle cx="212" cy="80" r="5" fill="#ff816c" />
+        <circle cx="264" cy="46" r="5" fill="#ff816c" />
+        <circle cx="232" cy="134" r="24" fill="#69efd0" opacity=".32" stroke="#69efd0" strokeWidth="1.5" />
+        <circle cx="256" cy="134" r="24" fill="#8983ff" opacity=".35" stroke="#8983ff" strokeWidth="1.5" />
+      </>
+      case 'web_interaction': return <>
+        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+          <stop stopColor="#0f2536" /><stop offset=".55" stopColor="#173852" /><stop offset="1" stopColor="#204b5e" />
+        </linearGradient>
+        <rect width="320" height="200" fill={paint} />
+        <rect x="26" y="22" width="268" height="156" rx="14" fill="#101f30" stroke="#4598b5" strokeWidth="1.4" opacity=".9" />
+        <circle cx="44" cy="37" r="4" fill="#ff816c" />
+        <circle cx="57" cy="37" r="4" fill="#ffc769" />
+        <circle cx="70" cy="37" r="4" fill="#69efd0" />
+        <rect x="44" y="54" width="142" height="44" rx="10" fill="#1c3550" stroke="#53c7d8" strokeWidth="1.2" />
+        <rect x="56" y="66" width="84" height="8" rx="4" fill="#d9f7ff" />
+        <rect x="56" y="80" width="108" height="6" rx="3" fill="#689bb6" />
+        <rect x="74" y="108" width="150" height="48" rx="11" fill="#234463" stroke="#69efd0" strokeWidth="1.4" />
+        <circle cx="196" cy="132" r="24" fill="#69efd0" opacity=".2" />
+        <circle cx="196" cy="132" r="11" fill="#69efd0" opacity=".45" />
+        <path d="M196 132 L212 162 L201 160 L195 170 Z" fill="#f2fbff" stroke="#101f30" strokeWidth="1.2" />
+        <rect x="256" y="54" width="18" height="102" rx="9" fill="#182e45" />
+        <rect x="259" y="64" width="12" height="38" rx="6" fill="#69efd0" opacity=".88" />
+      </>
     }
   }
   return <svg className="domain-art" viewBox="0 0 320 200" aria-hidden="true">{study()}</svg>

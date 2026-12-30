@@ -1,4 +1,4 @@
-export { AssetDetailDrawer, type AssetDetailDrawerProps } from './AssetDetailDrawer.js'
+export { AssetDetailDrawer, type AssetDetailDrawerProps, type DetailNavItem } from './AssetDetailDrawer.js'
 export { AssetTombstoneView } from './AssetTombstoneView.js'
 export { ClipboardCopyFallbackDialog, copyTextWithFallback } from './ClipboardCopyFallbackDialog.js'
 export { QuickCopyButton, type QuickCopyButtonProps } from './QuickCopyButton.js'

@@ -1,8 +1,15 @@
 import { Popover } from '@base-ui/react/popover'
 import type { CollectionDto, UserDto } from '@glim/contracts'
-import { Bookmark, FolderPlus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { Check, FolderPlus } from 'lucide-react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Button } from '../../components/ui/Button.js'
+import {
+  FavCollectionIcon,
+  GlimBookmarkButton,
+  launchGlimSpark,
+  triggerFavSidebarCatch,
+} from '../../components/ui/GlimBookmarkButton.js'
 import { useCopy } from '../detail/copy.js'
 import { referenceApi } from '../detail/reference-api.js'
 import { ReferencePanel, useFeedback, useShortcut } from '../detail/reference-ui.js'
@@ -27,6 +34,7 @@ function CollectionPickerBody({
 }) {
   const { t } = useCopy()
   const { notify } = useFeedback()
+  const queryClient = useContext(QueryClientContext)
   const [folders, setFolders] = useState<CollectionDto[]>()
   const [included, setIncluded] = useState(new Set<string>())
   const [busy, setBusy] = useState(false)
@@ -66,6 +74,8 @@ function CollectionPickerBody({
       setIncluded(next)
       setFolders(prev => prev?.map(f => f.id === id ? { ...f, itemCount: Math.max(0, f.itemCount + (remove ? -1 : 1)) } : f))
       onSynced?.(next.size + (favorited ? 1 : 0))
+      void queryClient?.invalidateQueries({ queryKey: ['collections'] })
+      void queryClient?.invalidateQueries({ queryKey: ['collection'] })
     } catch { notify(t('error')) } finally { setBusy(false) }
   }
 
@@ -82,6 +92,8 @@ function CollectionPickerBody({
       setFolders(prev => [{ ...created, itemCount: 1 }, ...(prev ?? [])])
       setNewName('')
       onSynced?.(next.size + (favorited ? 1 : 0))
+      void queryClient?.invalidateQueries({ queryKey: ['collections'] })
+      void queryClient?.invalidateQueries({ queryKey: ['collection'] })
       notify(t('saved'))
     } catch { notify(t('error')) } finally { setBusy(false) }
   }
@@ -90,43 +102,66 @@ function CollectionPickerBody({
   return (
     <>
       <div className="sp-head">
-        <span>{t('choose')}</span>
+        <span className="sp-head-l">
+          <FavCollectionIcon hasSaved={totalSelected > 0} />
+          <span>{t('choose')}</span>
+        </span>
         <span>{totalSelected} {t('selectedCount')}</span>
       </div>
-      <label className="sp-row fav">
-        <input type="checkbox" disabled={busy} checked={favorited} onChange={() => void onToggleFavorite()} />
+      <label className={favorited ? 'sp-row fav on' : 'sp-row fav'}>
+        <input className="sp-native-check" type="checkbox" disabled={busy} checked={favorited}
+          onChange={() => void onToggleFavorite()} />
+        <span className="sp-box" aria-hidden="true"><Check /></span>
         <span className="sp-name">{t('favorites')}</span>
         <span className="sp-cnt">{t('onlyMe')}</span>
       </label>
       {failed ? <p role="alert">{t('error')}</p> : !folders ? <p className="sp-head">{t('loading')}</p>
         : !folders.length ? <p className="sp-head">{t('noFolders')}</p>
-        : folders.map(folder => (
-          <label key={folder.id} className="sp-row">
-            <input type="checkbox" disabled={busy} checked={included.has(folder.id)}
-              onChange={() => void toggleFolder(folder.id)} />
-            <span className="sp-name">{folder.name}</span>
-            <span className="sp-cnt">{folder.itemCount}</span>
-          </label>
-        ))}
+        : folders.map(folder => {
+          const on = included.has(folder.id)
+          return (
+            <label key={folder.id} className={on ? 'sp-row on' : 'sp-row'}>
+              <input className="sp-native-check" type="checkbox" disabled={busy} checked={on}
+                onChange={() => void toggleFolder(folder.id)} />
+              <span className="sp-box" aria-hidden="true"><Check /></span>
+              <span className="sp-name">{folder.name}</span>
+              <span className="sp-cnt">{folder.itemCount}</span>
+            </label>
+          )
+        })}
       <form className="sp-new" onSubmit={event => { event.preventDefault(); void createAndAdd() }}>
         <input className="input" value={newName} placeholder={t('newCollPlaceholder')}
           aria-label={t('newCollPlaceholder')} onChange={e => setNewName(e.target.value)} />
-        <Button type="submit" size="sm" disabled={busy || !newName.trim()}>{t('createShort')}</Button>
+        <Button type="submit" variant="primary" size="sm" disabled={busy || !newName.trim()}>{t('createShort')}</Button>
       </form>
     </>
   )
 }
 
 export function CollectionPickerDialog({
-  assetId, userId, favorited, onToggleFavorite, onClose,
+  assetId, userId, anchor, favorited, onToggleFavorite, onClose,
 }: {
   assetId: string
   userId?: string | undefined
+  anchor?: HTMLElement | null | undefined
   favorited: boolean
   onToggleFavorite: () => Promise<void>
   onClose: () => void
 }) {
   const { t } = useCopy()
+  if (anchor && anchor.isConnected) {
+    return (
+      <Popover.Root open onOpenChange={open => { if (!open) onClose() }}>
+        <Popover.Portal>
+          <Popover.Positioner className="popover-positioner" anchor={anchor} side="bottom" align="end" sideOffset={8}>
+            <Popover.Popup className="menu ref-popover save-pop">
+              <CollectionPickerBody assetId={assetId} userId={userId} favorited={favorited} onToggleFavorite={onToggleFavorite} />
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    )
+  }
   return (
     <ReferencePanel compact title={t('choose')} onClose={onClose}>
       <CollectionPickerBody assetId={assetId} userId={userId} favorited={favorited} onToggleFavorite={onToggleFavorite} />
@@ -137,6 +172,8 @@ export function CollectionPickerDialog({
 export function FavoriteButton({ assetId, userId, favorited, shortcut = true, unified = false, onChange }: FavoriteButtonProps) {
   const { t } = useCopy()
   const { notify } = useFeedback()
+  const queryClient = useContext(QueryClientContext)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const [active, setActive] = useState(favorited ?? false)
   const [totalSaved, setTotalSaved] = useState(favorited ? 1 : 0)
   const [busy, setBusy] = useState(false)
@@ -155,7 +192,7 @@ export function FavoriteButton({ assetId, userId, favorited, shortcut = true, un
     return () => controller.abort()
   }, [assetId, favorited])
 
-  async function toggleFavorite() {
+  async function toggleFavorite(fromKeyboard = false) {
     if (busy) return
     setBusy(true)
     try {
@@ -163,45 +200,51 @@ export function FavoriteButton({ assetId, userId, favorited, shortcut = true, un
       setActive(result.favorited)
       setTotalSaved(prev => result.favorited ? Math.max(1, prev + 1) : Math.max(0, prev - 1))
       onChange?.(result.favorited)
-      if (result.favorited && !open) {
-        notify(t('savedToFav'), { label: t('addToColl'), onClick: () => setOpen(true) })
+      void queryClient?.invalidateQueries({ queryKey: ['collections'] })
+      void queryClient?.invalidateQueries({ queryKey: ['collection'] })
+      if (result.favorited) {
+        if (!fromKeyboard && triggerRef.current) {
+          setTimeout(() => launchGlimSpark(triggerRef.current, triggerFavSidebarCatch), 55)
+        } else {
+          triggerFavSidebarCatch()
+        }
+        if (!open) {
+          notify(t('savedToFav'), { label: t('addToColl'), onClick: () => setOpen(true) })
+        }
+      } else {
+        notify(t('removedFromFav'))
       }
     } catch { notify(t('error')) } finally { setBusy(false) }
   }
 
-  function onPrimaryClick() {
-    if (unified && (active || totalSaved > 0)) setOpen(true)
-    else void toggleFavorite()
-  }
+  useShortcut('s', () => { void toggleFavorite(true) }, shortcut && !open, assetId)
 
-  useShortcut('s', () => {
-    if (unified && (active || totalSaved > 0)) setOpen(true)
-    else void toggleFavorite()
-  }, shortcut && !open, assetId)
-
-  const isSaved = active || totalSaved > 0
   if (unified) {
+    const folderCount = Math.max(0, totalSaved - (active ? 1 : 0))
+    const label = active
+      ? `${t('unfavorite')}${folderCount > 0 ? ` · ${totalSaved}` : ''}`
+      : t('favorite')
     return (
       <span className="ref-row" data-glim-reference={assetId}>
+        <GlimBookmarkButton
+          ref={triggerRef}
+          variant="detail"
+          saved={active}
+          label={label}
+          aria-keyshortcuts="S"
+          data-glim-key="s"
+          disabled={busy}
+          onClick={() => void toggleFavorite(false)}
+        />
         <Popover.Root open={open} onOpenChange={setOpen}>
           <Popover.Trigger render={
-            <Button size="sm" variant={isSaved ? 'secondary' : 'ghost'} className={isSaved ? 'saved-btn' : ''}
-              aria-keyshortcuts="S" data-glim-key="s" disabled={busy}
-              onClick={event => {
-                if (!isSaved) {
-                  event.preventDefault()
-                  void toggleFavorite()
-                }
-              }}>
-              <Bookmark fill={isSaved ? 'currentColor' : 'none'} />
-              {isSaved ? `${t('unfavorite')}${totalSaved > 1 ? ` · ${totalSaved}` : ''}` : t('favorite')}
-            </Button>
-          } />
+            <Button size="icon" variant="ghost" className="dhead-more" aria-label={t('choose')} title={t('choose')} />
+          }><FolderPlus /></Popover.Trigger>
           <Popover.Portal>
             <Popover.Positioner className="popover-positioner" sideOffset={8} align="end">
-              <Popover.Popup className="menu ref-popover">
+              <Popover.Popup className="menu ref-popover save-pop">
                 <CollectionPickerBody assetId={assetId} userId={userId} favorited={active}
-                  onToggleFavorite={toggleFavorite} onSynced={setTotalSaved} />
+                  onToggleFavorite={() => toggleFavorite(false)} onSynced={setTotalSaved} />
               </Popover.Popup>
             </Popover.Positioner>
           </Popover.Portal>
@@ -212,17 +255,23 @@ export function FavoriteButton({ assetId, userId, favorited, shortcut = true, un
 
   return (
     <span className="ref-row" data-glim-reference={assetId}>
-      <Button aria-keyshortcuts="S" aria-label={active ? t('unfavorite') : t('favorite')} data-glim-key="s"
-        aria-pressed={active} className={active ? 'saved-btn' : ''} disabled={busy} onClick={onPrimaryClick}>
-        <Bookmark fill={active ? 'currentColor' : 'none'} /><kbd>S</kbd>
-      </Button>
+      <GlimBookmarkButton
+        ref={triggerRef}
+        variant="icon"
+        saved={active}
+        aria-keyshortcuts="S"
+        aria-label={active ? t('unfavorite') : t('favorite')}
+        data-glim-key="s"
+        disabled={busy}
+        onClick={() => void toggleFavorite(false)}
+      />
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger render={<Button aria-label={t('choose')} size="icon" />}><FolderPlus /></Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner className="popover-positioner" sideOffset={8} align="end">
-            <Popover.Popup className="menu ref-popover">
+            <Popover.Popup className="menu ref-popover save-pop">
               <CollectionPickerBody assetId={assetId} userId={userId} favorited={active}
-                onToggleFavorite={toggleFavorite} onSynced={setTotalSaved} />
+                onToggleFavorite={() => toggleFavorite(false)} onSynced={setTotalSaved} />
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>

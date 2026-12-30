@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Upload } from 'lucide-react'
 import {
-  createContext, lazy, Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore,
+  createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
   type ReactNode,
 } from 'react'
 import { Dialog } from '../components/ui/Dialog.js'
@@ -16,7 +16,7 @@ import { useMotionCopy } from '../features/motion-studio/copy.js'
 import { CommandSearchPalette, useDomainEventsInvalidation } from '../features/search/index.js'
 import { useLocale } from '../i18n/locale.js'
 import { playbackCoordinator } from '../lib/playback/coordinator.js'
-import { pureGalleryStore } from '../lib/preferences.js'
+import { pureGalleryStore, readPreference, savePreference } from '../lib/preferences.js'
 import { Sidebar } from './Sidebar.js'
 import { Topbar, type Panel } from './Topbar.js'
 import '../features/motion-studio/studio.css'
@@ -63,6 +63,7 @@ const shortcutRows = {
     ['S', '收藏或归入合集（详情页 / 悬停卡片）'],
     ['B', '加入引用篮（详情页 / 悬停卡片）或开关引用篮'],
     ['C', '复制提示词（详情页 / 悬停卡片）'],
+    ['← / →', '详情页切换上一条 / 下一条素材'],
     ['I / O', '视频打入点 / 出点（收录剪辑条）'],
     ['J / K', '收件箱切换下一条 / 上一条'],
     ['Esc', '关闭当前浮层'],
@@ -76,6 +77,7 @@ const shortcutRows = {
     ['S', 'Bookmark or organize into collections (Detail / hovered card)'],
     ['B', 'Add to Reference Basket (Detail / hovered card) or toggle Basket'],
     ['C', 'Copy prompt (Detail / hovered card)'],
+    ['← / →', 'Previous / next asset in detail sheet'],
     ['I / O', 'Set In / Out points (Capture trimmer)'],
     ['J / K', 'Next / Previous item in Inbox'],
     ['Esc', 'Close active sheet or overlay'],
@@ -91,45 +93,54 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
   const client = useQueryClient()
   useDomainEventsInvalidation()
   const screen = useSyncExternalStore(onResize, viewport, () => 'full' as const)
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => readPreference('glim.sb.collapsed') === '1')
   const [panel, setPanel] = useState<Panel | null>(null)
   const [detailAssetId, setDetailAssetId] = useState<string>()
   const [captureTab, setTab] = useState<CaptureTab>('media')
+  const [motionVisited, setMotionVisited] = useState(false)
   const [pasted, setPasted] = useState<File | string | null>(null)
   const [draggingFiles, setDraggingFiles] = useState(false)
   const dragDepth = useRef(0)
-  const mode = screen === 'full' && collapsed ? 'collapsed' : screen
-  const close = () => { setPanel(null); setPasted(null) }
+  const mode = screen === 'full' && collapsed ? 'rail' : screen
+  const close = useCallback(() => { setPanel(null); setPasted(null); setMotionVisited(false) }, [])
   useEffect(() => { setPanel(current => current === 'drawer' ? null : current) }, [screen])
 
   function toggle() {
-    if (screen === 'full') setCollapsed(value => !value)
-    else setPanel(current => current === 'drawer' ? null : 'drawer')
+    if (screen === 'full') {
+      setCollapsed(value => {
+        const next = !value
+        savePreference('glim.sb.collapsed', next ? '1' : '0')
+        return next
+      })
+    } else {
+      setPanel(current => current === 'drawer' ? null : 'drawer')
+    }
   }
 
-  function openCapture(tab: CaptureTab = 'media', source: File | string | null = null) {
+  const openCapture = useCallback((tab: CaptureTab = 'media', source: File | string | null = null) => {
     setPasted(source)
     setTab(tab)
+    if (tab === 'motion') setMotionVisited(true)
     setPanel('capture')
-  }
-  function openAssetDetail(id: string) {
+  }, [])
+  const openAssetDetail = useCallback((id: string) => {
     close()
     setDetailAssetId(id)
-  }
+  }, [close])
   function refreshAssets() {
     void client.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox', 'collections', 'me'].includes(String(q.queryKey[0])) })
   }
-  function saved() {
-    close()
+  function saved(_asset?: unknown, opts?: { keepOpen?: boolean }) {
+    if (!opts?.keepOpen) close()
     refreshAssets()
   }
-  const shell: ShellActions = {
+  const shell = useMemo<ShellActions>(() => ({
     user, openCapture, openAssetDetail,
     openSearch: () => setPanel('search'),
     openBasket: () => setPanel('basket'),
     onSelectTechnique: technique => void navigate({ to: '/library', search: { technique } }),
     onSearch: q => void navigate({ to: '/library', search: q ? { q } : {} }),
-  }
+  }), [user, openCapture, openAssetDetail, navigate])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -219,8 +230,7 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
             onOpenShortcuts={() => setPanel('shortcuts')} />
         )}
         <div className="workspace">
-          <Topbar user={user} mobile={mode === 'mobile'} collapsed={mode === 'collapsed'}
-            onExpandSidebar={toggle}
+          <Topbar user={user} mobile={mode === 'mobile'}
             open={next => next === 'capture' ? openCapture() : setPanel(next)} />
           <main>{children}</main>
         </div>
@@ -240,14 +250,25 @@ export function AppShell({ user, children }: { user: UserDto; children: ReactNod
         <CommandSearchPalette open={panel === 'search'} onOpenChange={open => setPanel(open ? 'search' : null)}
           onSelectAsset={openAssetDetail} onSelectTechnique={shell.onSelectTechnique} onSearch={shell.onSearch}
           onCapture={() => openCapture('media')} onOpenBasket={() => setPanel('basket')} />
-        <Dialog open={panel === 'capture'} title={t('capture')} onClose={close}>
+        <Dialog open={panel === 'capture'} title={t('capture')} className="capture-dialog" onClose={close}>
           <div className="ms-tabs" role="group" aria-label={t('capture')}>
             <button type="button" aria-pressed={captureTab === 'media'} onClick={() => setTab('media')}>{copy.media}</button>
-            <button type="button" aria-pressed={captureTab === 'motion'} onClick={() => setTab('motion')}>{t('ui_motion')}</button>
+            <button type="button" aria-pressed={captureTab === 'motion'} onClick={() => { setTab('motion'); setMotionVisited(true) }}>{t('ui_motion')}</button>
           </div>
-          {panel === 'capture' && (captureTab === 'media'
-            ? <CaptureWorkbench initialSource={pasted} onSaved={saved} />
-            : <Suspense fallback={<p role="status">{t('ui_motion')}…</p>}><MotionStudioWorkbench onSaved={saved} /></Suspense>)}
+          {panel === 'capture' && (
+            <>
+              <div className="capture-tab-panel" hidden={captureTab !== 'media'}>
+                <CaptureWorkbench initialSource={pasted} userRole={user.role} onSaved={saved} />
+              </div>
+              {(captureTab === 'motion' || motionVisited) && (
+                <div className="capture-tab-panel" hidden={captureTab !== 'motion'}>
+                  <Suspense fallback={<p role="status">{t('ui_motion')}…</p>}>
+                    <MotionStudioWorkbench userRole={user.role} onSaved={saved} />
+                  </Suspense>
+                </div>
+              )}
+            </>
+          )}
         </Dialog>
         <ReferenceBasketDrawer userId={user.id} open={panel === 'basket'} shortcut={false}
           onOpenAsset={openAssetDetail}

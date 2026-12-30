@@ -190,7 +190,7 @@ it.each(['zh-CN', 'en'] as const)('renders a single color swatch, localized tags
     capabilities: { canView: true, canReadMedia: true, canEdit: false, canArchive: false, canExportPrompt: false,
       canReadViaAgent: false, canSendToCloudAI: false },
     asset: {
-      id, code: 'A-22', title: 'Demo', ownerId: 'me', mediaType: 'VIDEO', licenseType: 'COMMERCIAL', licenseInfo: null,
+      id, code: 'A-22', title: 'Demo', ownerId: 'me', mediaType: 'VIDEO', origin: 'TEAM', licenseType: 'COMMERCIAL', licenseInfo: null,
       processState: 'READY', processError: null, currentVersion: 1, durationMs: 1000, width: 640, height: 480,
       sha256: 'a'.repeat(64), phash: null, thumbHash: null, dominantColors: ['#445566', '#445566'],
       useTags: ['feedback'], styleTags: ['beat-sync'], sourceUrl: null, sourceDomain: null, motionCode: null,
@@ -209,6 +209,44 @@ it.each(['zh-CN', 'en'] as const)('renders a single color swatch, localized tags
   }} onClose={vi.fn()} />)
   expect(editable).toContain(locale === 'en' ? 'Edit prompt' : '编辑提示词')
   expect(editable.match(/class="choice-chip"/g)).toHaveLength(5)
+  // Refactored Apple Fluid Studio Inspector structure:
+  expect(editable).toContain('class="sheet-grab"')
+  expect(editable).toContain('class="dstage-hud"')
+  expect(editable).toContain('class="dstage-tl"')
+  expect(editable).toContain('class="dseg-pills"')
+  expect(editable).toContain('class="dspec-grid"')
+  expect(editable).toContain('class="spring-seg')
+  expect(editable).toContain('class="dinsp-card"')
+  expect(editable).toContain('class="dinsp-tune"')
+  expect(editable).toContain('aria-expanded="false"')
+  expect(editable).toContain('class="dprompt-card"')
+  expect(editable).toContain('id="dprompt"')
+  expect(editable).toContain('class="dside-foot"')
+  expect(editable).toContain('glim-cp-btn')
+  expect(editable).toContain('data-detail="1"')
+  expect(editable).toContain('class="dmeta-group"')
+  expect(editable).toContain('class="dcites-card"')
+  // Confidential lock renders calm danger box without prompt studio footer
+  expect(markup).toContain('class="dlocked-box"')
+  expect(markup).not.toContain('class="dside-foot"')
+
+  // Previous / Next asset navigation flanking arrows + narrow-screen header stepper
+  const prevId = randomUUID()
+  const nextId = randomUUID()
+  const withNav = html(<AssetDetailDrawer assetId={id} initialDetail={detail}
+    navItems={[{ id: prevId, title: 'Prev Clip' }, { id, title: 'Demo' }, { id: nextId, title: 'Next Clip' }]}
+    onClose={vi.fn()} />)
+  expect(withNav).toContain('class="dnav-arrow prev"')
+  expect(withNav).toContain('class="dnav-arrow next"')
+  expect(withNav).toContain('class="dnav-pill"')
+  expect(withNav).toContain('Prev Clip (←)')
+  expect(withNav).toContain('Next Clip (→)')
+  const firstOnly = html(<AssetDetailDrawer assetId={id} initialDetail={detail}
+    navItems={[{ id, title: 'Demo' }, { id: nextId, title: 'Next Clip' }]}
+    onClose={vi.fn()} />)
+  expect(firstOnly).toContain(locale === 'en' ? 'First asset' : '已是第一条')
+  expect(markup).not.toContain('dnav-arrow')
+
   const link = { ...detail, asset: { ...detail.asset, sourceUrl: 'https://example.org/page', width: null, sha256: null } }
   const bookmark = html(<AssetDetailDrawer assetId={id} initialDetail={link} onClose={vi.fn()} />)
   expect(bookmark).toContain('rel="noopener noreferrer"')

@@ -1,15 +1,18 @@
 import type { MediaType } from '@glim/contracts'
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowRight, Bookmark, ChevronLeft, ChevronRight, Layers, Plus, Search, ShoppingBasket, Sparkles, Zap,
+  ArrowRight, ChevronLeft, ChevronRight, Layers, Plus, Search, ShoppingBasket, Sparkles,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { GlimBookmarkButton } from '../../components/ui/GlimBookmarkButton.js'
+import { GlimCopyIcon } from '../../components/ui/GlimCopyIcon.js'
 import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
 import { mediaLabels } from '../../layouts/navigation.js'
 import { DomainArtwork } from '../../routes/DomainArtwork.js'
+import type { DetailNavItem } from '../detail/AssetDetailDrawer.js'
 import { AssetCard, MediaCanvas, type GalleryActions } from '../library/AssetCard.js'
 import { GalleryControls, usePureGallery } from '../library/GalleryControls.js'
-import { discoveryApi, type DiscoverFeed } from '../search/api.js'
+import { discoveryApi, galleryCache, type DiscoverFeed } from '../search/api.js'
 import { formatFacetTag, names, useCopy } from '../search/copy.js'
 import { useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
 import './discover.css'
@@ -20,6 +23,7 @@ export interface DiscoverPageProps extends GalleryActions {
   onCapture?: () => void
   onOpenSearch?: () => void
   onOpenInbox?: () => void
+  onSyncNav?: (items: readonly DetailNavItem[]) => void
 }
 
 function isoWeek(date = new Date()) {
@@ -137,7 +141,7 @@ function TechniqueRail({ techniques, onSelect, onBrowse }: {
 }
 
 export function DiscoverPage({
-  onSelectTechnique, onSearch, onCapture, onOpenSearch, onOpenInbox, ...actions
+  onSelectTechnique, onSearch, onCapture, onOpenSearch, onOpenInbox, onSyncNav, ...actions
 }: DiscoverPageProps) {
   const { t, locale, copy } = useCopy()
   const [media, setMedia] = useState<MediaType>()
@@ -147,7 +151,7 @@ export function DiscoverPage({
   const feed = useQuery({
     queryKey: ['discover'],
     queryFn: ({ signal }) => discoveryApi<DiscoverFeed>('/discover', signal),
-    retry: false, gcTime: 0,
+    ...galleryCache,
   })
   const inboxQuery = useQuery({
     queryKey: ['inbox', 'sidebar-count'],
@@ -167,10 +171,21 @@ export function DiscoverPage({
   const filtered = useQuery({
     queryKey: ['discover', 'curated', media], enabled: !!media,
     queryFn: async ({ signal }) => (await discoveryApi<DiscoverFeed>(`/discover?mediaType=${media}`, signal)).curatedAssets,
-    retry: false, gcTime: 0,
+    ...galleryCache,
   })
   const picks = media ? filtered.data : data?.curatedAssets
   const hero = data?.heroAsset
+  const navList = useMemo(() => {
+    const map = new Map<string, DetailNavItem>()
+    const add = (item?: { id: string; title?: string | null; code: string } | null) => {
+      if (item && !map.has(item.id)) map.set(item.id, { id: item.id, title: item.title || item.code })
+    }
+    add(hero)
+    for (const item of picks ?? []) add(item)
+    for (const item of data?.recentActivity ?? []) add(item)
+    return [...map.values()]
+  }, [hero, picks, data?.recentActivity])
+  useEffect(() => { onSyncNav?.(navList) }, [navList, onSyncNav])
   const domains = taxonomy.data?.domains ?? []
   const techniques = taxonomy.data?.techniques ?? []
   const chips = techniques.filter(item => hero?.techniqueIds?.includes(item.id))
@@ -280,8 +295,10 @@ export function DiscoverPage({
               </div>
               <div className="disc-feat-foot">
                 {actions.onQuickCopy && (
-                  <button type="button" className="btn primary bolt" onClick={() => actions.onQuickCopy?.(hero.id, hero)}>
-                    <Zap />{copy.copy}
+                  <button type="button" className="btn primary glim-cp-btn"
+                    data-cp-done={locale === 'en' ? 'Copied' : '已复制'}
+                    onClick={event => actions.onQuickCopy?.(hero.id, hero, event.currentTarget)}>
+                    <GlimCopyIcon /><span className="cp-lbl">{copy.copy}</span>
                   </button>
                 )}
                 {actions.onSelectAsset && (
@@ -297,11 +314,13 @@ export function DiscoverPage({
                   </button>
                 )}
                 {actions.onToggleFavorite && (
-                  <button type="button" className={`btn icon${heroSaved ? ' saved-btn' : ''}`}
-                    title={copy.save} aria-label={copy.save} aria-pressed={heroSaved}
-                    onClick={() => actions.onToggleFavorite?.(hero.id, hero)}>
-                    <Bookmark fill={heroSaved ? 'currentColor' : 'none'} />
-                  </button>
+                  <GlimBookmarkButton
+                    variant="icon"
+                    saved={!!heroSaved}
+                    title={copy.save}
+                    aria-label={copy.save}
+                    onClick={event => actions.onToggleFavorite?.(hero.id, hero, event.currentTarget)}
+                  />
                 )}
               </div>
             </div>

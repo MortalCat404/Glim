@@ -59,7 +59,7 @@ describe('Workspace route integration', () => {
     }
     if (page === 'library') {
       expect(html).toContain('value="sidelight"')
-      expect(html).not.toContain('data-domain="motion"')
+      expect(html).toContain('data-domain="motion"')
     }
     client.clear()
     history.destroy()

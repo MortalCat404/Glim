@@ -1,6 +1,19 @@
-.dialog:has(.ms-studio) { width: min(1250px, 100% - 32px); }
+.dialog:has(.capture-tab-panel:not([hidden]) .ms-studio),
+.dialog:has(> .dialog-body > .ms-studio) { width: min(1280px, 100% - 32px); }
+.ms-studio {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ms-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .ms-tabs, .ms-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.ms-tabs { margin-bottom: 16px; }
+.ms-tabs { margin-bottom: 14px; flex: none; }
 .ms-tabs button {
   display: inline-flex;
   align-items: center;
@@ -13,11 +26,34 @@
 .ms-tabs button:hover { background: var(--surface-2); }
 .ms-tabs button[aria-pressed=true] { background: var(--brand-soft); color: var(--brand-fg); border-color: var(--brand-soft-2); }
 .ms-studio :is(fieldset, label, select, input), .ms-source { min-width: 0; }
-.ms-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(240px,24%); gap: 22px; }
+.ms-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+.ms-source {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
 .ms-layout label, .ms-params legend { color: var(--text-2); font-size: 13px; }
-.ms-meta, .ms-idea, .ms-recording { display: flex; flex-direction: column; gap: 14px; }
+.ms-idea, .ms-recording { display: flex; flex-direction: column; gap: 14px; }
 .ms-studio textarea { padding-block: 8px; resize: vertical; height: auto; }
-.ms-idea, .ms-recording { padding: 20px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); }
+.ms-idea, .ms-recording {
+  padding: 18px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+}
+.ms-recording[data-active="true"] {
+  border-color: var(--brand-fg);
+  background: var(--brand-soft);
+}
 .ms-idea strong {
   align-self: flex-start;
   font-size: 13px;
@@ -29,12 +65,38 @@
 }
 .ms-recording input { width: 100%; }
 .ms-recording input::file-selector-button { cursor: pointer; margin-right: 10px; color: var(--brand-fg); padding-block: 8px; }
-.ms-recording video { max-height: 38dvh; background: var(--bg); }
-.ms-toolbar { margin-bottom: 8px; }
+.ms-recording video { max-height: 36dvh; background: var(--bg); border-radius: var(--r-sm); }
+.ms-toolbar { margin-bottom: 6px; }
 .ms-toolbar > span { margin-right: auto; font: 12px var(--mono); color: var(--text-2); }
+.ms-preview-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+.ms-preview-err {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 36%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  flex: none;
+}
+.ms-preview-err strong { color: var(--danger); font-weight: 600; }
+.ms-preview-err code {
+  font: 11.5px/1.45 var(--mono);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .ms-toolbar .select-wrap { width: auto; }
 .ms-tpl-select { width: auto; height: 28px; padding: 0 8px 0 9px; font-size: 12.5px; }
-.ms-split { height: clamp(300px, 43dvh, 540px); border: 1px solid var(--line-2); border-radius: var(--r-md); overflow: hidden; }
+.ms-split { height: clamp(280px, 40dvh, 500px); border: 1px solid var(--line-2); border-radius: var(--r-md); overflow: hidden; }
 .ms-editor, .ms-preview { height: 100%; }
 .ms-editor, .ms-editor .cm-editor, .ms-editor .cm-scroller { min-width: 0; max-width: 100%; overflow-x: auto; }
 .ms-handle { flex: 0 0 7px; background: var(--surface-3); }
@@ -49,24 +111,52 @@
 }
 .ms-preview > strong { display: block; color: var(--text); margin-bottom: 10px; flex: none; }
 .ms-preview > p { font-size: 13px; margin-bottom: 10px; flex: none; }
-.ms-preview > div { flex: 1; min-height: 200px; display: flex; flex-direction: column; }
-.ms-preview .ms-stage-frame { flex: 1; min-height: 180px; }
+.ms-preview > div:not(.ms-preview-err) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ms-preview .ms-stage-shell { flex: 1; min-height: 140px; display: flex; flex-direction: column; }
+.ms-preview .ms-stage-frame { flex: 1; min-height: 140px; }
 .ms-preview .ms-sandbox-bar { padding: 8px 0 0; border-top: 0; background: transparent; }
-.ms-params { display: grid; grid-template-columns: 1fr 2fr repeat(3, .82fr); gap: 10px; margin-top: 16px; }
+.ms-params { display: grid; grid-template-columns: 1fr 2fr repeat(3, .82fr); gap: 10px; margin-top: 14px; }
 .ms-params legend { font-weight: 600; margin-bottom: 6px; }
 .ms-easing { position: relative; }
-.ms-easing .input { padding-right: 44px; }
-.ms-easing svg { color: var(--brand-fg); position: absolute; right: 7px; bottom: 7px; width: 36px; pointer-events: none; }
+.ms-easing .input { padding-right: 84px; }
+.ms-easing svg {
+  color: var(--brand-fg);
+  position: absolute;
+  right: 7px;
+  bottom: 4px;
+  width: 72px;
+  height: 28px;
+  pointer-events: none;
+}
+.ms-curve-err {
+  font-size: 11.5px;
+  color: var(--danger);
+  margin-top: 2px;
+}
+.ms-stale-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  color: var(--warn-fg);
+  font-size: 12px;
+  font-weight: 560;
+}
+
 @media (max-width: 1060px) {
-  .ms-layout { grid-template-columns: minmax(0,1fr); }
-  .ms-meta { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .ms-meta .btn, .ms-meta p { grid-column: 1/-1; }
+  .dialog:has(.ms-studio) .dialog-body { display: block; overflow-y: auto; }
+  .ms-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  .ms-source { overflow: visible; }
+  .ms-studio .capture-inspector { height: auto; max-height: none; }
 }
 @media (max-width: 720px) {
-  .ms-split { height: 66dvh; }
+  .ms-split { height: 62dvh; }
   .ms-tabs button { padding: 6px 8px; font-size: 13px; }
-  .ms-meta { display: flex; }
-  .ms-params { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .ms-params { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ms-easing { grid-column: span 2; }
   .ms-toolbar span { width: 100%; }
 }

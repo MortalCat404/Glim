@@ -55,6 +55,12 @@ describe('Shared UI regressions', () => {
     expect(add).toHaveBeenCalledTimes(2)
     expect(add).toHaveBeenNthCalledWith(1, expect.objectContaining({ title: 'Removed', data: expect.objectContaining({ action }) }))
     expect(add).toHaveBeenNthCalledWith(2, expect.objectContaining({ title: 'Saved', description: 'Spring' }))
+
+    const controlsCss = readFileSync(new URL('../../../styles/controls.css', import.meta.url), 'utf8')
+    const viewportRule = controlsCss.match(/\.toasts\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(viewportRule).toContain('top:')
+    expect(viewportRule).not.toContain('bottom:')
+    expect(controlsCss).toContain('translateY(-10px)')
   })
 
   it('renders Apple-styled Base UI Select with semantic indicators, placeholder detection, and zero extra backdrop-filter', () => {

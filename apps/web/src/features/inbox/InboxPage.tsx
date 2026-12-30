@@ -4,8 +4,8 @@ import {
   AlertTriangle, ArrowRight, Check, Clock, Code2, ExternalLink, FileText, Inbox, Link2, Plus, RefreshCw, RotateCw,
   Sparkles, Users,
 } from 'lucide-react'
-import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
-import { MotionSandbox } from '../../components/sandbox/index.js'
+import { useContext, useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react'
+import { MotionSandbox, type SandboxCaptureFn } from '../../components/sandbox/index.js'
 import { Button } from '../../components/ui/Button.js'
 import { Input } from '../../components/ui/Input.js'
 import { LicenseBadge, LicenseSelect } from '../../components/ui/LicenseBadge.js'
@@ -15,6 +15,8 @@ import { useLocale } from '../../i18n/locale.js'
 import { AppShellContext } from '../../layouts/AppShell.js'
 import { playbackCoordinator } from '../../lib/playback/coordinator.js'
 import { readPreference, savePreference } from '../../lib/preferences.js'
+import { canManageCover, captureApi } from '../capture/api.js'
+import { CoverPicker } from '../capture/CoverPicker.js'
 import { ignoredKey, validLink } from '../capture/shortcuts.js'
 import { ExternalReference, isBookmark } from '../detail/AssetPreview.js'
 import { formatFacetTag, parseFacetTags } from '../search/copy.js'
@@ -44,9 +46,10 @@ interface PreviewProps {
   busy: boolean
   retry: () => void
   onTimeUpdate?: (ms: number) => void
+  sandboxCaptureRef?: MutableRefObject<SandboxCaptureFn | null> | undefined
 }
 
-export function InboxPreview({ asset, video, busy, retry, onTimeUpdate }: PreviewProps) {
+export function InboxPreview({ asset, video, busy, retry, onTimeUpdate, sandboxCaptureRef }: PreviewProps) {
   const t = useInboxCopy()
   const failed = asset.processState === 'FAILED'
   const processing = !failed && !isBookmark(asset) && isProcessing(asset)
@@ -95,6 +98,9 @@ export function InboxPreview({ asset, video, busy, retry, onTimeUpdate }: Previe
   if (idea) {
     return (
       <div className="inbox-preview">
+        {asset.thumbHash && (
+          <img className="inbox-idea-cover" alt={asset.title ?? asset.code} src={media(asset, 'poster')} />
+        )}
         <dl className="idea-storyboard">
           <div><dt>{t.ideaTrigger}</dt><dd>{idea.trigger}</dd></div>
           <span className="idea-arrow" aria-hidden="true">→</span>
@@ -113,8 +119,9 @@ export function InboxPreview({ asset, video, busy, retry, onTimeUpdate }: Previe
           asset.mediaType === 'UI_MOTION' && asset.motionKind === 'CODE' && asset.motionCode ?
             <MotionSandbox className="inbox-motion" mode="viewport" motionKind="CODE"
               motionCode={asset.motionCode} motionParams={asset.motionParams}
+              captureRef={sandboxCaptureRef}
               sandboxOrigin={import.meta.env.VITE_SANDBOX_ORIGIN ?? null} /> :
-          !asset.sha256 ? <strong className="inbox-viewer-fallback">{asset.sourceDomain || asset.code}</strong> :
+          !asset.sha256 && !asset.thumbHash ? <strong className="inbox-viewer-fallback">{asset.sourceDomain || asset.code}</strong> :
           asset.mediaType === 'IMAGE' ? <img alt={asset.title ?? asset.code} src={media(asset, 'thumb_480')} /> :
           <video controls ref={video} playsInline preload="metadata" poster={media(asset, 'poster')}
             src={media(asset, 'original')}
@@ -179,6 +186,9 @@ function QueueThumb({ entry }: { entry: InboxItem }) {
   if (!isBookmark(entry) && isProcessing(entry)) {
     return <span className="inbox-skel ibox-th-skel" aria-hidden="true" />
   }
+  if (entry.thumbHash) {
+    return <img loading="lazy" decoding="async" alt="" src={media(entry, 'thumb_480')} />
+  }
   if (entry.motionIdea && !entry.motionCode) {
     return <span className="ibox-th-state" aria-hidden="true"><FileText /></span>
   }
@@ -211,6 +221,9 @@ export function InboxPage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<'error' | 'saved' | 'published'>()
+  const [coverPendingId, setCoverPendingId] = useState<string | null>(null)
+  const [capturingCover, setCapturingCover] = useState(false)
+  const sandboxCaptureRef = useRef<SandboxCaptureFn | null>(null)
   const [edits, setEdits] = useState<Record<string, Edits>>({})
   const [techniques, setTechniques] = useState<TechniqueDto[]>([])
   const [domains, setDomains] = useState<DomainDto[]>([])
@@ -375,6 +388,38 @@ export function InboxPage() {
     return () => window.removeEventListener('keydown', handle)
   })
 
+  function replace(updated: AssetDto | InboxItem) {
+    setItems(prev => prev.map(row => row.id === updated.id ? { ...row, ...updated } : row))
+  }
+
+  useEffect(() => {
+    if (!coverPendingId) return
+    let active = true
+    const controller = new AbortController()
+    const delays = [450, 900, 1600, 2600]
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const poll = (attempt: number) => {
+      timer = setTimeout(async () => {
+        if (!active) return
+        try {
+          const fresh = await captureApi.existing(coverPendingId, controller.signal)
+          if (!active) return
+          if (fresh.thumbHash) {
+            replace(fresh)
+            setCoverPendingId(null)
+            void queryClient.invalidateQueries({ queryKey: ['search'] })
+            void queryClient.invalidateQueries({ queryKey: ['discover'] })
+            return
+          }
+        } catch { /* ignore transient poll failure */ }
+        if (attempt + 1 < delays.length) poll(attempt + 1)
+        else if (active) setCoverPendingId(null)
+      }, delays[attempt])
+    }
+    poll(0)
+    return () => { active = false; controller.abort(); if (timer) clearTimeout(timer) }
+  }, [coverPendingId, queryClient])
+
   const hasNext = index + 1 < items.length || !!cursor
   const staleCount = items.filter(entry => ageDays(entry.createdAt) >= 7).length
 
@@ -436,10 +481,6 @@ export function InboxPage() {
   function edit(patch: Partial<Edits>) {
     setFeedback(undefined)
     setEdits(prev => ({ ...prev, [item!.id]: { ...draft!, ...patch } }))
-  }
-
-  function replace(updated: InboxItem) {
-    setItems(prev => prev.map(row => row.id === updated.id ? updated : row))
   }
 
   const mediaLabel = item.mediaType === 'VIDEO' ? t.mediaVideo
@@ -549,12 +590,53 @@ export function InboxPage() {
             asset={item}
             video={video}
             busy={busy}
+            sandboxCaptureRef={sandboxCaptureRef}
             onTimeUpdate={setCurrentTimeMs}
             retry={() => void run(async () => {
               await inboxApi.retry(item.id)
               replace({ ...item, processState: 'PENDING', processError: null })
             })}
           />
+
+          {canManageCover(item) && (
+            <CoverPicker
+              compact
+              existingUrl={item.thumbHash ? media(item, 'thumb_480') : null}
+              disabled={busy}
+              processing={coverPendingId === item.id}
+              capturing={capturingCover}
+              onCaptureFrame={item.mediaType === 'UI_MOTION' && item.motionKind === 'CODE' ? () => {
+                if (capturingCover || busy) return
+                setCapturingCover(true)
+                void run(async () => {
+                  const captured = await sandboxCaptureRef.current?.()
+                  if (!captured) return
+                  const updated = await captureApi.uploadAndSetCover(item.id, captured)
+                  replace(updated)
+                  setCoverPendingId(updated.thumbHash ? null : item.id)
+                  void queryClient.invalidateQueries({ queryKey: ['search'] })
+                  void queryClient.invalidateQueries({ queryKey: ['discover'] })
+                }).finally(() => setCapturingCover(false))
+              } : undefined}
+              onChangeFile={next => {
+                if (!next) return
+                void run(async () => {
+                  const updated = await captureApi.uploadAndSetCover(item.id, next)
+                  replace(updated)
+                  setCoverPendingId(updated.thumbHash ? null : item.id)
+                  void queryClient.invalidateQueries({ queryKey: ['search'] })
+                  void queryClient.invalidateQueries({ queryKey: ['discover'] })
+                })
+              }}
+              onRemoveExisting={() => void run(async () => {
+                const updated = await captureApi.removeCover(item.id)
+                replace(updated)
+                setCoverPendingId(null)
+                void queryClient.invalidateQueries({ queryKey: ['search'] })
+                void queryClient.invalidateQueries({ queryKey: ['discover'] })
+              })}
+            />
+          )}
 
           {showAnnotations && (
             <AnnotationTimeline

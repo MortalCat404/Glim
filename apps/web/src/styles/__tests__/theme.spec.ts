@@ -320,4 +320,43 @@ describe('theme circular reveal', () => {
     expect(css).toContain('[data-theme-toggle="button"][data-theme-pop="true"] svg')
     expect(css).toContain('.btn[data-theme-toggle="button"]:active:not(:disabled)')
   })
+
+  it('awaits decoding of an active incomplete auth artwork image during view transition', async () => {
+    const iconBtn = fakeButton(rect(1200, 15, 34, 34))
+    const { root } = fakeRoot()
+    const ready = deferred()
+    const finished = deferred()
+    const decodeDeferred = deferred<void>()
+    const decode = vi.fn(() => decodeDeferred.promise)
+    const activeArt = { complete: false, decode } as unknown as HTMLImageElement
+    const state: ThemeTransitionState = { transition: null, animation: null }
+    let callbackReturn: unknown
+
+    const doc = {
+      documentElement: root,
+      querySelectorAll: () => [iconBtn],
+      querySelector: (selector: string) => (selector === '[data-auth-art-active="true"]' ? activeArt : null),
+      startViewTransition: vi.fn((cb: () => void) => {
+        callbackReturn = cb()
+        return {
+          ready: ready.promise,
+          finished: finished.promise,
+          skipTransition: vi.fn(),
+        } as unknown as ViewTransition
+      }),
+    } as unknown as Document & { startViewTransition: (cb: () => void) => ViewTransition }
+    const win = {
+      innerWidth: 1280,
+      innerHeight: 800,
+      matchMedia: () => ({ matches: false }),
+    } as unknown as Window
+
+    runThemeTransition({ trigger: iconBtn, apply: vi.fn(), state, doc, win })
+    expect(decode).toHaveBeenCalledOnce()
+    expect(callbackReturn).toBeInstanceOf(Promise)
+    decodeDeferred.resolve()
+    await (callbackReturn as Promise<void>)
+    finished.resolve()
+    await flushMicrotasks()
+  })
 })

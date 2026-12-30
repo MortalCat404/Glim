@@ -1,4 +1,4 @@
-.access-page { max-width: 1220px; }
+.access-page { --page-max-w: 1220px; }
 .access-page h2 { display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 650; }
 .access-page h2 svg.lucide { color: var(--brand-fg); width: 19px; height: 19px; }
 .access-card {

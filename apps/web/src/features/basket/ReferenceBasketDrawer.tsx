@@ -4,6 +4,7 @@ import {
 import { ArrowUpRight, BookmarkPlus, Link, MousePointerClick, ShoppingBasket, Trash2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../../components/ui/Button.js'
+import { flashCopyButton, GlimCopyIcon } from '../../components/ui/GlimCopyIcon.js'
 import { useLocale } from '../../i18n/locale.js'
 import { mediaLabels } from '../../layouts/navigation.js'
 import { LicenseBadge } from '../../components/ui/LicenseBadge.js'
@@ -66,6 +67,7 @@ export function ReferenceBasketDrawer({
   const [saveName, setSaveName] = useState<string>()
   const [saveShared, setSaveShared] = useState(true)
   const [busy, setBusy] = useState(false)
+  const copyBtnRef = useRef<HTMLButtonElement>(null)
   const { copyText, feedback, notify } = useCopyAction()
   const visible = open ?? internal
   function show(next: boolean) {
@@ -89,14 +91,20 @@ export function ReferenceBasketDrawer({
     })),
   }
   const origin = typeof location === 'undefined' ? '' : location.origin
-  const shareUrl = `${origin}/library?pick=${basket.items.map(item => item.code).join(',')}`
+  const shareableItems = basket.items.filter(item => item.licenseType !== 'CONFIDENTIAL')
+  const excludedConfidentialCount = basket.items.length - shareableItems.length
+  const shareUrl = shareableItems.length
+    ? `${origin}/library?pick=${shareableItems.map(item => item.code).join(',')}`
+    : ''
 
   async function copyCombined() {
     setBusy(true)
     try {
       const result = await compile(input)
-      await copyText(result.prompt, t('copied') + basket.items.map(item => item.code).join(', '),
-        () => citeCopies(input, 'WEB_BASKET'))
+      await copyText(result.prompt, t('copied') + basket.items.map(item => item.code).join(', '), async () => {
+        flashCopyButton(copyBtnRef.current, t('copiedPromptShort'))
+        await citeCopies(input, 'WEB_BASKET')
+      })
     } catch { notify(t('error')) } finally { setBusy(false) }
   }
 
@@ -127,8 +135,8 @@ export function ReferenceBasketDrawer({
   const footer = basket.items.length > 0 ? (
     <>
       <div className="ref-row">
-        <Button className="ref-grow" disabled={busy} variant="primary" onClick={() => void copyCombined()}>
-          {t('combined')}
+        <Button ref={copyBtnRef} className="ref-grow glim-cp-btn" data-cp-done={t('copiedPromptShort')} disabled={busy} variant="primary" onClick={() => void copyCombined()}>
+          <GlimCopyIcon /><span className="cp-lbl">{t('combined')}</span>
         </Button>
         <Button onClick={() => {
           const defaultName = basket.taskDescription.trim() ? `${basket.taskDescription.trim().slice(0, 24)} · ${locale === 'en' ? 'Ref' : '参考'}` : ''
@@ -152,13 +160,21 @@ export function ReferenceBasketDrawer({
           </label>
         </form>
       )}
-      <div className="share-line">
-        <span title={shareUrl}>{shareUrl}</span>
-        <Button size="sm" variant="ghost" onClick={() => void copyText(shareUrl, t('linkCopied'))}>
-          <Link />{t('shareLink')}
-        </Button>
-      </div>
-      <span className="share-hint">{t('shareHint')}</span>
+      {shareUrl ? (
+        <div className="share-line">
+          <span title={shareUrl}>{shareUrl}</span>
+          <Button size="sm" variant="ghost" onClick={() => void copyText(shareUrl, t('linkCopied'))}>
+            <Link />{t('shareLink')}
+          </Button>
+        </div>
+      ) : null}
+      <span className="share-hint">
+        {excludedConfidentialCount > 0
+          ? (locale === 'en'
+            ? `${excludedConfidentialCount} confidential reference(s) excluded from share link.`
+            : `已自动从分享链接中排除 ${excludedConfidentialCount} 条保密素材。`)
+          : t('shareHint')}
+      </span>
     </>
   ) : undefined
 

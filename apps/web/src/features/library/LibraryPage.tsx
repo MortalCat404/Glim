@@ -1,26 +1,33 @@
 import { Popover } from '@base-ui/react/popover'
 import {
-  DOMAIN_MEDIA_APPLICABILITY, DomainSlugSchema, LicenseTypeSchema,
-  type DomainSlug, type LicenseType, type Locale, type MediaType, type TechniqueDto,
+  DOMAIN_MEDIA_APPLICABILITY, LicenseTypeSchema,
+  type AssetOrigin, type DomainSlug, type LicenseType, type Locale, type MediaType, type TechniqueDto,
 } from '@glim/contracts'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
-import { Minus, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowUp, Minus, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { FilterChip } from '../../components/ui/Badge.js'
 import { Select } from '../../components/ui/Select.js'
 import { compactQuery, useMediaQuery } from '../../lib/useMediaQuery.js'
-import { domainList, sorts, validateFilters, type Filters } from '../../layouts/navigation.js'
-import { discoveryApi, useDebouncedTerm, type GalleryAsset, type SearchPage } from '../search/api.js'
+import { DOMAIN_DISPLAY_ORDER, domainList, sorts, validateFilters, type Filters } from '../../layouts/navigation.js'
+import type { DetailNavItem } from '../detail/AssetDetailDrawer.js'
+import {
+  buildFacetCriteria, discoveryApi, galleryCache, useDebouncedTerm,
+  type GalleryAsset, type SearchFacets, type SearchPage,
+} from '../search/api.js'
 import { formatFacetTag, names, parseFacetTags, stylePresets, useCopy, usePresets } from '../search/copy.js'
-import { useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
+import { pendingLibraryUpdates } from '../search/useDomainEventsInvalidation.js'
+import { populatedDomainSlugs, useTaxonomySnapshot } from '../search/useTaxonomySnapshot.js'
 import { AssetCard, type GalleryActions } from './AssetCard.js'
+import { aboveViewport, canPrefetch, galleryLayout, librarySearchPath, needsNextPage, overscanRows, reserveTextSlot } from './gallery-feed.js'
 import { GalleryControls, GalleryViewToggle, usePureGallery } from './GalleryControls.js'
 import { InlineSmartTagBar, ProposeTag, ProposeTagDialog } from './InlineSmartTagBar.js'
 import '../search/search.css'
 
 export function applicableDomains(media?: MediaType): readonly DomainSlug[] {
-  return media ? DOMAIN_MEDIA_APPLICABILITY[media] : DomainSlugSchema.options
+  return media ? DOMAIN_MEDIA_APPLICABILITY[media] : DOMAIN_DISPLAY_ORDER
 }
 
 export interface LibraryPageProps extends GalleryActions {
@@ -32,50 +39,106 @@ export interface LibraryPageProps extends GalleryActions {
   initialQuery?: string
   onCapture?: () => void
   onToggleTechniqueBasket?: (id: string) => void
+  onSyncNav?: (items: readonly DetailNavItem[], onReachEnd?: () => void) => void
 }
 
-function VirtualGallery({ items, pure, media, actions }: {
+function scrollToTop() {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })
+}
+
+function BackToTop() {
+  const { copy } = useCopy()
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    let shown = false
+    function update() {
+      const next = window.scrollY > window.innerHeight * 1.5
+      if (shown === next) return
+      shown = next
+      setVisible(next)
+    }
+    update()
+    window.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    return () => {
+      window.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
+  // Keep the fixed button outside the gallery's inline-size containment.
+  return visible && createPortal(
+    <button type="button" className="gl-back-top" aria-label={copy.backToTop}
+      title={copy.backToTop} onClick={scrollToTop}><ArrowUp aria-hidden /></button>, document.body,
+  )
+}
+
+function NewAssets({ refresh }: { refresh: () => void }) {
+  const { copy } = useCopy()
+  const pending = useSyncExternalStore(pendingLibraryUpdates.subscribe, pendingLibraryUpdates.getSnapshot, () => false)
+  return pending && <button className="gl-new-assets" type="button" onClick={() => {
+    pendingLibraryUpdates.clear()
+    scrollToTop()
+    refresh()
+  }}><ArrowUp aria-hidden />{copy.newAssets}</button>
+}
+
+function VirtualGallery({ items, pure, media, actions, loading, onLookahead }: {
   items: GalleryAsset[]; pure: boolean; media?: MediaType | undefined; actions: GalleryActions
+  loading: boolean; onLookahead: (() => void) | undefined
 }) {
   const container = useRef<HTMLDivElement>(null)
-  const [{ width, top }, setLayout] = useState({ width: 1000, top: 0 })
+  const deferActions = useMediaQuery('(hover: hover) and (pointer: fine)')
+  const [{ width, top, viewport }, setLayout] = useState({ width: 1000, top: 0, viewport: 0 })
   useLayoutEffect(() => {
     const node = container.current!
     function update() {
       const rect = node.getBoundingClientRect()
       const top = rect.top + window.scrollY
-      setLayout(old => old.width === rect.width && old.top === top ? old : { width: rect.width, top })
+      const viewport = window.innerHeight
+      setLayout(old => old.width === rect.width && old.top === top && old.viewport === viewport
+        ? old : { width: rect.width, top, viewport })
     }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(node)
-    if (node.previousElementSibling) observer.observe(node.previousElementSibling)
+    if (node.parentElement) observer.observe(node.parentElement)
     window.addEventListener('resize', update)
     return () => { observer.disconnect(); window.removeEventListener('resize', update) }
   }, [])
-  const gap = pure ? 10 : 16
-  const minWidth = media === 'VIDEO' ? 300 : pure ? 240 : 252
-  const lanes = Math.min(5, Math.max(1, Math.floor((width + gap) / minWidth)))
-  const size = (width - gap * (lanes - 1)) / lanes
-  const fixedRatio = media === 'VIDEO' ? '16 / 9' : media === 'UI_MOTION' ? '4 / 3' : undefined
+  const { lanes, gap, size, estimate, skeletons } = galleryLayout(width, pure, media)
+  const getItemKey = useCallback((index: number) => items[index]!.id, [items])
   const virtual = useWindowVirtualizer({
-    count: items.length, lanes, gap, overscan: lanes * 2, scrollMargin: top,
-    getItemKey: index => items[index]!.id,
-    estimateSize: index => {
-      const item = items[index]!
-      const aspect = media === 'VIDEO' ? 9 / 16 : media === 'UI_MOTION' ? 0.75
-        : (item.height && item.width ? item.height / item.width : 0.75)
-      return size * aspect + (pure ? 0 : 58)
-    },
+    count: items.length, lanes, gap, overscan: overscanRows, scrollMargin: top,
+    getItemKey, estimateSize: index => estimate(items[index]!),
   })
+  useLayoutEffect(() => { virtual.shouldAdjustScrollPositionOnItemSizeChange = aboveViewport }, [virtual])
   useLayoutEffect(() => { virtual.measure() }, [virtual, size, pure, media])
+  const cells = virtual.getVirtualItems()
+  const height = virtual.getTotalSize()
+  const nearEnd = viewport > 0 && needsNextPage(cells.at(-1)?.index ?? -1, items.length, lanes, height, viewport)
+  useEffect(() => {
+    if (nearEnd) onLookahead?.()
+  }, [nearEnd, onLookahead])
+  const placeholders = loading ? skeletons(virtual.measurementsCache, top) : []
+  const extent = Math.max(height, ...placeholders.map(card => card.top + card.height))
   return (
-    <div ref={container} className="gl-masonry" style={{ height: virtual.getTotalSize() }}>
-      {virtual.getVirtualItems().map(cell => (
-        <div className="gl-cell" key={cell.key} data-index={cell.index} ref={virtual.measureElement}
-          style={{ width: size, left: (size + gap) * cell.lane, transform: `translateY(${cell.start - top}px)` }}>
-          <AssetCard asset={items[cell.index]!} pure={pure} {...(fixedRatio && { ratio: fixedRatio })} {...actions} />
-        </div>
+    <div ref={container} className="gl-masonry" aria-busy={loading} style={{ height: extent }}>
+      {cells.map(cell => {
+        const asset = items[cell.index]!
+        const style = { width: size, left: (size + gap) * cell.lane, transform: `translateY(${cell.start - top}px)` }
+        if (reserveTextSlot(asset, cell.index, virtual.range)) {
+          return <div key={cell.key} className="gl-cell" data-index={cell.index} aria-hidden="true"
+            style={{ ...style, height: cell.size }} />
+        }
+        return (
+          <div className="gl-cell" key={cell.key} data-index={cell.index} ref={virtual.measureElement} style={style}>
+            <AssetCard asset={asset} pure={pure} deferActions={deferActions} {...actions} />
+          </div>
+        )
+      })}
+      {placeholders.map((style, index) => (
+        <div key={index} aria-hidden="true" className="gl-skeleton" style={style} />
       ))}
     </div>
   )
@@ -89,13 +152,14 @@ const licenses = {
 } as const
 
 interface FacetState {
+  origin: AssetOrigin | ''
   uses: string[]
   styles: string[]
   customUse: string
   customStyle: string
   licenseType: LicenseType | ''
 }
-const blankFacets: FacetState = { uses: [], styles: [], customUse: '', customStyle: '', licenseType: '' }
+const blankFacets: FacetState = { origin: '', uses: [], styles: [], customUse: '', customStyle: '', licenseType: '' }
 
 function fromSearch(filters: Filters, locale: Locale) {
   const display = (slug: string) => formatFacetTag(slug, locale)
@@ -105,9 +169,10 @@ function fromSearch(filters: Filters, locale: Locale) {
   const isStyle = (value: string) => stylePresets.some(tag => tag.slug === value)
   return {
     media: filters.media, selected: filters.technique, excluded: filters.exclude ?? [],
-    selectedDomains: domainList(filters.domain).filter(slug => applicableDomains(filters.media).includes(slug)),
+    selectedDomains: domainList(filters.domain),
     sort: filters.sort ?? 'featured', query: filters.q ?? '',
     facets: {
+      origin: filters.origin ?? '',
       uses: uses.filter(isUse), styles: styles.filter(isStyle),
       customUse: uses.filter(value => !isUse(value)).map(display).join(', '),
       customStyle: styles.filter(value => !isStyle(value)).map(display).join(', '),
@@ -119,7 +184,7 @@ function fromSearch(filters: Filters, locale: Locale) {
 function toSearch(state: ReturnType<typeof fromSearch>) {
   const { media, selectedDomains, selected, excluded, query, facets, sort } = state
   return validateFilters({
-    media, domain: selectedDomains, technique: selected, exclude: excluded, q: query,
+    media, origin: facets.origin || undefined, domain: selectedDomains, technique: selected, exclude: excluded, q: query,
     sort: sort === 'featured' ? undefined : sort, licenseType: facets.licenseType,
     useTags: [...facets.uses, ...parseFacetTags(facets.customUse)], styleTags: [...facets.styles, ...parseFacetTags(facets.customStyle)],
   })
@@ -131,7 +196,7 @@ function toggleArray(list: string[], value: string) {
 
 export function LibraryPage({
   filters, onFiltersChange, initialMedia, initialDomain, initialTechniqueId, initialQuery = '',
-  onCapture, onToggleTechniqueBasket, ...actions
+  onCapture, onToggleTechniqueBasket, onSyncNav, ...actions
 }: LibraryPageProps) {
   const { locale, t, copy } = useCopy()
   const view = usePureGallery()
@@ -160,21 +225,20 @@ export function LibraryPage({
   function setFacets(update: FacetState | ((prev: FacetState) => FacetState)) {
     change({ facets: typeof update === 'function' ? update(facets) : update })
   }
-  useEffect(() => {
-    if (selected) window.scrollTo?.({ top: 0 })
-  }, [selected])
   const [facetOpen, setFacetOpen] = useState(false)
   const snapshot = useTaxonomySnapshot()
   const domains = snapshot.data?.domains ?? []
   const techniques = snapshot.data?.techniques ?? []
+  const populatedDomains = populatedDomainSlugs(snapshot.data)
+  const proposableDomains = populatedDomains ? domains.filter(item => populatedDomains.has(item.slug)) : domains
+  const visibleDomains = DOMAIN_DISPLAY_ORDER.filter(slug => !populatedDomains || populatedDomains.has(slug))
   const active = techniques.find(item => item.id === selected)
   const activeDomainSlug = active ? domains.find(item => item.id === active.domainId)?.slug : undefined
   useEffect(() => {
     if (!activeDomainSlug || route.pick) return
-    const compatible = applicableDomains(media).includes(activeDomainSlug)
-    if (compatible && selectedDomains.length === 1 && selectedDomains[0] === activeDomainSlug) return
-    change({ selectedDomains: [activeDomainSlug], media: compatible ? media : undefined })
-  }, [activeDomainSlug, media, selectedDomains, route.pick])
+    if (selectedDomains.length === 1 && selectedDomains[0] === activeDomainSlug) return
+    change({ selectedDomains: [activeDomainSlug] })
+  }, [activeDomainSlug, selectedDomains, route.pick])
   const effectiveDomains = activeDomainSlug
     ? [activeDomainSlug]
     : selectedDomains
@@ -186,7 +250,7 @@ export function LibraryPage({
   const customStyles = useDebouncedTerm(facets.customStyle)
   const allUses = [...new Set([...facets.uses, ...parseFacetTags(customUses)])]
   const allStyles = [...new Set([...facets.styles, ...parseFacetTags(customStyles)])]
-  const activeFacetCount = allUses.length + allStyles.length + (facets.licenseType ? 1 : 0)
+  const activeFacetCount = (facets.origin ? 1 : 0) + allUses.length + allStyles.length + (facets.licenseType ? 1 : 0)
 
   const filterCount = activeFacetCount + (compact
     ? effectiveDomains.length + excluded.length + Number(!!selected) + Number(!!query.trim()) : 0)
@@ -194,6 +258,7 @@ export function LibraryPage({
   const params = new URLSearchParams({ sort, limit: '36' })
   if (term) params.set('query', term)
   if (media) params.set('mediaType', media)
+  if (facets.origin) params.set('origin', facets.origin)
   for (const slug of effectiveDomains) params.append('domains', slug)
   if (selected) params.set('techniqueIds', selected)
   for (const id of excluded) params.append('excludeTechniqueIds', id)
@@ -201,14 +266,64 @@ export function LibraryPage({
   for (const tag of allStyles) params.append('styleTags', tag)
   if (facets.licenseType) params.set('licenseType', facets.licenseType)
 
+  const facetCriteria = buildFacetCriteria({
+    ...(term && { q: term }),
+    ...(media && { media }),
+    ...(facets.origin && { origin: facets.origin }),
+    ...(effectiveDomains.length && { domain: effectiveDomains.length === 1 ? effectiveDomains[0]! : effectiveDomains }),
+    ...(selected && { technique: selected }),
+    ...(excluded.length && { exclude: excluded }),
+    ...(allUses.length && { useTags: allUses }),
+    ...(allStyles.length && { styleTags: allStyles }),
+    ...(facets.licenseType && { licenseType: facets.licenseType }),
+  })
+  const facetsQuery = useQuery({
+    queryKey: ['search', 'facets', facetCriteria],
+    queryFn: ({ signal }) => discoveryApi<SearchFacets>(
+      facetCriteria ? `/search/facets?${facetCriteria}` : '/search/facets',
+      signal,
+    ),
+    enabled: facetOpen,
+    ...galleryCache,
+  })
+
+  const criteria = params.toString()
+  const previousCriteria = useRef(criteria)
+  useLayoutEffect(() => {
+    if (previousCriteria.current === criteria) return
+    previousCriteria.current = criteria
+    pendingLibraryUpdates.clear()
+    window.scrollTo({ top: 0 })
+  }, [criteria])
   const search = useInfiniteQuery({
-    queryKey: ['search', 'library', params.toString()], initialPageParam: '',
-    queryFn: ({ signal, pageParam }) => discoveryApi<SearchPage>(
-      `/search?${params}${pageParam ? '&cursor=' + encodeURIComponent(pageParam) : ''}`, signal),
-    getNextPageParam: last => last.nextCursor, gcTime: 0, retry: false,
+    queryKey: ['search', 'library', criteria], initialPageParam: '',
+    queryFn: ({ signal, pageParam }) => discoveryApi<SearchPage>(librarySearchPath(criteria, pageParam), signal),
+    getNextPageParam: last => last.nextCursor, ...galleryCache,
   })
   const first = search.data?.pages[0]
-  const items = [...new Map(search.data?.pages.flatMap(page => page.items.map(item => [item.id, item] as const))).values()]
+  const cursor = search.data?.pages.at(-1)?.nextCursor
+  const inFlight = useRef<{ criteria: string; cursor: string } | null>(null)
+  const { fetchNextPage } = search
+  const loadNext = useCallback(() => {
+    if (!cursor || (inFlight.current?.criteria === criteria && inFlight.current.cursor === cursor)) return
+    const request = { criteria, cursor }
+    inFlight.current = request
+    // Never cancel a concurrent authorization or archive refetch to append a page.
+    void fetchNextPage({ cancelRefetch: false }).finally(() => {
+      if (inFlight.current === request) inFlight.current = null
+    })
+  }, [criteria, cursor, fetchNextPage])
+  const loading = search.isPending || search.isFetchingNextPage
+  const items = useMemo(() => {
+    const byId = new Map<string, GalleryAsset>()
+    for (const page of search.data?.pages ?? []) for (const item of page.items) byId.set(item.id, item)
+    return [...byId.values()]
+  }, [search.data])
+  const navList = useMemo(
+    () => items.map(item => ({ id: item.id, title: item.title || item.code })),
+    [items],
+  )
+  useEffect(() => { onSyncNav?.(navList, loadNext) }, [navList, loadNext, onSyncNav])
 
   function reset() {
     change(fromSearch({}, locale))
@@ -217,7 +332,6 @@ export function LibraryPage({
     const item = techniques.find(row => row.id === id)
     const next = domains.find(row => row.id === item?.domainId)?.slug
     change({
-      media: next && !applicableDomains(media).includes(next) ? undefined : media,
       selected: id, selectedDomains: next ? [next] : [], excluded: excluded.filter(other => other !== id), query: '',
     })
   }
@@ -246,7 +360,7 @@ export function LibraryPage({
   )
   const domainChips = (
     <>
-      {applicableDomains(media).map(value => {
+      {visibleDomains.map(value => {
         const pressed = effectiveDomains.includes(value)
         return (
           <FilterChip data-domain={value} key={value}
@@ -274,7 +388,7 @@ export function LibraryPage({
         <div className="gl-line">
           {techniques.filter(row => effectiveDomainIds.has(row.domainId) || excluded.includes(row.id)).map(pill)}
         </div>
-        {!compact && !active && !!domains.length && <ProposeTag domains={domains} domainId={primaryDomainId} />}
+        {!compact && !active && !!proposableDomains.length && <ProposeTag domains={proposableDomains} domainId={primaryDomainId} />}
       </div>
     )}
   </>
@@ -296,6 +410,23 @@ export function LibraryPage({
               {!!domains.length && <button className="gl-link gl-propose" type="button"
                 onClick={() => { setFacetOpen(false); setProposing(true) }}><Plus />{copy.propose}</button>}
             </>}
+            <div className="gl-fgrp">
+              <span>{copy.origin}</span>
+              <div className="gl-fchips">
+                {([
+                  ['', copy.allOrigins, facetsQuery.data?.origins.all],
+                  ['SEED', copy.seedOrigin, facetsQuery.data?.origins.SEED],
+                  ['TEAM', copy.teamOrigin, facetsQuery.data?.origins.TEAM],
+                ] as const).map(([value, label, count]) => (
+                  <FilterChip key={value || 'ALL'}
+                    selected={facets.origin === value}
+                    onClick={() => setFacets(f => ({ ...f, origin: value }))}>
+                    {label}
+                    {count !== undefined && <span className="gl-fchip-cnt">{count}</span>}
+                  </FilterChip>
+                ))}
+              </div>
+            </div>
             <div className="gl-fgrp">
               <span>{copy.uses}</span>
               <div className="gl-fchips">
@@ -337,7 +468,7 @@ export function LibraryPage({
               </div>
             </div>
             <div className="gl-ffoot">
-              <span className="gl-fcount">{first ? `${first.totalCount} ${copy.results}` : ''}</span>
+              <span className="gl-fcount">{first?.totalCount != null ? `${first.totalCount} ${copy.results}` : ''}</span>
               <button type="button" className="btn ghost sm" onClick={() => compact
                 ? change({ query: '', selectedDomains: [], selected: undefined, excluded: [], facets: blankFacets })
                 : setFacets(blankFacets)}>{copy.reset}</button>
@@ -356,18 +487,16 @@ export function LibraryPage({
     </Select>
   )
   const resultCount = (
-    <span role="status">{first ? `${first.totalCount} ${copy.results}` : search.isPending ? copy.loading : null}</span>
+    <span role="status">{first?.totalCount != null ? `${first.totalCount} ${copy.results}` : null}</span>
   )
 
   return (
     <div className="page gl-library">
-      {proposing && <ProposeTagDialog domains={domains} domainId={primaryDomainId} onClose={() => setProposing(false)} />}
+      {proposing && <ProposeTagDialog domains={proposableDomains} domainId={primaryDomainId} onClose={() => setProposing(false)} />}
       <header className="gl-filters gl-sticky-bar">
         <div className="gl-line gl-r1">
           <GalleryControls compact={compact} {...view} media={media} setMedia={next => {
-            const allowed = applicableDomains(next)
-            change({ media: next, selectedDomains: effectiveDomains.filter(slug => allowed.includes(slug)),
-              selected: activeDomainSlug && !allowed.includes(activeDomainSlug) ? undefined : selected, excluded: [] })
+            change({ media: next })
           }} />
           {compact ? filterMenu : localSearch}
         </div>
@@ -383,6 +512,12 @@ export function LibraryPage({
 
         {!compact && activeFacetCount > 0 && (
           <div className="gl-line gl-r2">
+            {facets.origin && (
+              <button type="button" className="gl-pill sm is-active"
+                onClick={() => setFacets(f => ({ ...f, origin: '' }))}>
+                {copy.origin}: {facets.origin === 'SEED' ? copy.seedOrigin : copy.teamOrigin} <X />
+              </button>
+            )}
             {facets.uses.map(tag => (
               <button type="button" key={'u-' + tag} className="gl-pill sm is-active"
                 onClick={() => setFacets(f => ({ ...f, uses: f.uses.filter(x => x !== tag) }))}>
@@ -404,12 +539,13 @@ export function LibraryPage({
             <button type="button" className="gl-link" onClick={reset}>{copy.reset}</button>
           </div>
         )}
+        <NewAssets refresh={() => void search.refetch()} />
       </header>
       {!compact && techniqueFilters}
 
       {active && (
         <div className="gl-knowledge-wrap">
-          <InlineSmartTagBar key={active.id} technique={active} techniques={techniques} domains={domains}
+          <InlineSmartTagBar key={active.id} technique={active} techniques={techniques} domains={proposableDomains}
             onSelectTechnique={choose} onSelectAsset={actions.onSelectAsset} onToggleBasket={actions.onToggleBasket}
             onToggleTechniqueBasket={onToggleTechniqueBasket} />
         </div>
@@ -417,33 +553,44 @@ export function LibraryPage({
 
       {!compact && <div className="gl-line gl-results-bar">
         {resultCount}
-        {!effectiveDomains.length && !active && !!domains.length && <ProposeTag domains={domains} />}
+        {!effectiveDomains.length && !active && !!proposableDomains.length && <ProposeTag domains={proposableDomains} />}
         {(query || media || effectiveDomains.length > 0 || selected || excluded.length > 0 || activeFacetCount > 0 || sort !== 'featured') && (
           <button type="button" className="gl-link" onClick={reset}>{copy.reset}</button>
         )}
       </div>}
 
-      {search.isError ? (
+      {search.isError && !search.isFetchNextPageError ? (
         <p role="alert">{t('request_failed')} <button type="button" className="gl-link"
           onClick={() => void search.refetch()}>{t('retry')}</button></p>
-      ) : first && !items.length ? (
+      ) : first && !items.length && !search.hasNextPage ? (
         <section className="empty-state">
           <h2>{copy.noMatches}</h2>
           <p>{copy.tryAgain}</p>
           <div className="gl-line">
+            {media && effectiveDomains.length > 0 && (
+              <button type="button" className="btn secondary" onClick={() => change({ media: undefined })}>
+                {copy.showAllMedia}
+              </button>
+            )}
             <button type="button" className="btn secondary" onClick={reset}>{copy.browse}</button>
             {onCapture && <button type="button" className="btn primary" onClick={onCapture}><Plus />{t('capture')}</button>}
           </div>
         </section>
       ) : (
-        <VirtualGallery items={items} pure={view.pure} media={media} actions={actions} />
+        <VirtualGallery key={criteria} items={items} pure={view.pure} media={media} actions={actions}
+          loading={loading} onLookahead={canPrefetch(search) ? loadNext : undefined} />
       )}
-      {search.hasNextPage && (
-        <button type="button" className="btn secondary gl-more" disabled={search.isFetchingNextPage}
-          onClick={() => void search.fetchNextPage()}>
-          {search.isFetchingNextPage ? copy.loading : copy.more}
-        </button>
+      {search.isFetchNextPageError && !loading && (
+        <div className="gl-feed-error" role="alert">
+          {copy.moreFailed}
+          <button type="button" className="btn secondary sm" onClick={loadNext}>{t('retry')}</button>
+        </div>
       )}
+      <div className="gl-feed-status" role="status" aria-live="polite">
+        {loading ? copy.loading : !search.hasNextPage && !search.isError && items.length > 0
+          ? <span className="gl-feed-end">{copy.allShown(items.length)}</span> : null}
+      </div>
+      <BackToTop />
     </div>
   )
 }

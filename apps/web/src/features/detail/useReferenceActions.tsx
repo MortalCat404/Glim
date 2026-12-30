@@ -1,14 +1,25 @@
 import type { CollectionDto } from '@glim/contracts'
-import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { launchGlimSpark, triggerFavSidebarCatch } from '../../components/ui/GlimBookmarkButton.js'
+import { flashCopyButton } from '../../components/ui/GlimCopyIcon.js'
 import { useBasket } from '../basket/basket-store.js'
 import { CollectionPickerDialog } from '../collections/FavoriteButton.js'
 import { isBookmark } from './AssetPreview.js'
-import { AssetDetailDrawer } from './AssetDetailDrawer.js'
+import { AssetDetailDrawer, type DetailNavItem } from './AssetDetailDrawer.js'
 import { useQuickCopy } from './QuickCopyButton.js'
 import { useCopy } from './copy.js'
 import { referenceApi, type AssetDetail, type CollectionDetail } from './reference-api.js'
 import { useFeedback } from './reference-ui.js'
+
+// Card handlers stay stable while toasts, clipboard state and overlays change.
+function useAssetAction<A extends unknown[], T>(handler: (...args: A) => T) {
+  const latest = useRef(handler)
+  useLayoutEffect(() => { latest.current = handler })
+  return useCallback((...args: A) => latest.current(...args), [])
+}
+
+const EMPTY_FAVORITES: ReadonlySet<string> = new Set()
 
 // Matches the gallery's callbacks structurally, without a build dependency on the gallery track.
 export function useReferenceActions(userId: string) {
@@ -18,26 +29,56 @@ export function useReferenceActions(userId: string) {
   const quick = useQuickCopy()
   const basket = useBasket()
   const [assetId, select] = useState<string>()
-  const [pickerAssetId, setPickerAssetId] = useState<string>()
-  const [favorites, setFavorites] = useState(new Set<string>())
-  const [revision, refresh] = useState(0)
+  const [pickerState, setPickerState] = useState<{ assetId: string; anchor: HTMLElement | null }>()
+  const [navItems, setNavItems] = useState<readonly DetailNavItem[]>([])
+  const onReachEndRef = useRef<(() => void) | undefined>(undefined)
   const setUser = basket.setUser
-  useLayoutEffect(() => { setUser(userId); select(undefined); setPickerAssetId(undefined); setFavorites(new Set()) }, [setUser, userId])
-  useEffect(() => {
-    const controller = new AbortController()
-    const get = <T,>(path: string) => referenceApi<T>(path, 'GET', undefined, controller.signal)
-    async function load() {
+  const favKey = useMemo(() => ['collections', 'favorite-ids', userId] as const, [userId])
+
+  const setNavList = useCallback((items: readonly DetailNavItem[], onReachEnd?: () => void) => {
+    onReachEndRef.current = onReachEnd
+    setNavItems(prev => (
+      prev.length === items.length && prev.every((row, i) => row.id === items[i]?.id && row.title === items[i]?.title)
+        ? prev
+        : items
+    ))
+  }, [])
+
+  useLayoutEffect(() => {
+    setUser(userId)
+    select(undefined)
+    setPickerState(undefined)
+  }, [setUser, userId])
+
+  const favoritesQuery = useQuery({
+    queryKey: favKey,
+    queryFn: async ({ signal }) => {
+      const get = <T,>(path: string) => referenceApi<T>(path, 'GET', undefined, signal)
       const rows = await get<CollectionDto[]>('collections')
       const favorite = rows.find(row => row.isFavorite && row.ownerId === userId)
       const items = favorite ? (await get<CollectionDetail>('collections/' + favorite.id)).items : []
-      if (!controller.signal.aborted) setFavorites(new Set(items.map(item => item.assetId)))
-    }
-    void load().catch(() => { if (!controller.signal.aborted) setFavorites(new Set()) })
-    return () => controller.abort()
-  }, [userId, revision])
+      return items.map(item => item.assetId)
+    },
+    staleTime: 30_000,
+    retry: false,
+  })
 
-  const basketIds = new Set(basket.items.map(item => item.assetId))
-  async function onToggleBasket(id: string) {
+  const favorites = useMemo(
+    () => (favoritesQuery.data?.length ? new Set(favoritesQuery.data) : EMPTY_FAVORITES),
+    [favoritesQuery.data],
+  )
+
+  const syncFavoriteId = useCallback((id: string, favorited: boolean) => {
+    queryClient.setQueryData<string[]>(favKey, prev => {
+      const next = new Set(prev ?? [])
+      if (favorited) next.add(id)
+      else next.delete(id)
+      return [...next]
+    })
+  }, [favKey, queryClient])
+
+  const basketIds = useMemo(() => new Set(basket.items.map(item => item.assetId)), [basket.items])
+  const onToggleBasket = useAssetAction(async (id: string) => {
     if (basketIds.has(id)) { basket.remove(id); return }
     try {
       const { asset, capabilities } = await referenceApi<AssetDetail>('assets/' + encodeURIComponent(id))
@@ -52,42 +93,65 @@ export function useReferenceActions(userId: string) {
       })
       notify(added ? t('added') : t('full'))
     } catch { notify(t('unavailable')) }
-  }
-  async function onToggleFavorite(id: string) {
+  })
+  const onToggleFavorite = useAssetAction(async (id: string, _asset?: unknown, anchor?: HTMLElement | null) => {
     try {
       const result = await referenceApi<{ favorited: boolean }>('favorites/' + encodeURIComponent(id) + '/toggle', 'POST', {})
-      refresh(n => n + 1)
+      syncFavoriteId(id, result.favorited)
       void queryClient.invalidateQueries({ queryKey: ['collections'] })
+      void queryClient.invalidateQueries({ queryKey: ['collection'] })
       if (result.favorited) {
-        notify(t('savedToFav'), { label: t('addToColl'), onClick: () => setPickerAssetId(id) })
+        if (anchor) setTimeout(() => launchGlimSpark(anchor, triggerFavSidebarCatch), 55)
+        else triggerFavSidebarCatch()
+        notify(t('savedToFav'), { label: t('addToColl'), onClick: () => setPickerState({ assetId: id, anchor: null }) })
+      } else {
+        notify(t('removedFromFav'))
       }
     } catch { notify(t('error')) }
-  }
+  })
+  const onOpenSavePopover = useAssetAction((id: string, anchor: HTMLElement | null) => {
+    setPickerState({ assetId: id, anchor })
+  })
+  const onQuickCopy = useAssetAction((id: string, _asset?: unknown, anchor?: HTMLElement | null) => {
+    void quick.run({
+      assetId: id,
+      onCopied: () => flashCopyButton(anchor, t('copiedShort')),
+    })
+  })
+  const actions = useMemo(() => ({
+    basketIds,
+    favoriteIds: favorites,
+    onSelectAsset: select,
+    onToggleBasket,
+    onToggleFavorite,
+    onOpenSavePopover,
+    onQuickCopy,
+  }), [basketIds, favorites, onToggleBasket, onToggleFavorite, onOpenSavePopover, onQuickCopy])
   return {
-    actions: {
-      basketIds,
-      favoriteIds: favorites,
-      onSelectAsset: select,
-      onToggleBasket,
-      onToggleFavorite,
-      onOpenSavePopover: (id: string) => setPickerAssetId(id),
-      onQuickCopy: (id: string) => void quick.run({ assetId: id }),
-    },
+    actions,
+    setNavList,
     overlays: (
       <>
         {assetId && (
           <AssetDetailDrawer assetId={assetId} userId={userId}
-            onArchived={() => void queryClient.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox', 'collections'].includes(String(q.queryKey[0])) })}
-            onClose={() => { select(undefined); refresh(n => n + 1) }} />
-        )}
-        {pickerAssetId && (
-          <CollectionPickerDialog assetId={pickerAssetId} userId={userId}
-            favorited={favorites.has(pickerAssetId)}
-            onToggleFavorite={() => onToggleFavorite(pickerAssetId)}
+            navItems={navItems}
+            onReachNavEnd={() => onReachEndRef.current?.()}
+            onFavoriteChange={syncFavoriteId}
+            onArchived={() => void queryClient.invalidateQueries({ predicate: q => ['discover', 'search', 'inbox', 'collections', 'collection'].includes(String(q.queryKey[0])) })}
             onClose={() => {
-              setPickerAssetId(undefined)
-              refresh(n => n + 1)
+              select(undefined)
               void queryClient.invalidateQueries({ queryKey: ['collections'] })
+            }} />
+        )}
+        {pickerState && (
+          <CollectionPickerDialog assetId={pickerState.assetId} userId={userId}
+            anchor={pickerState.anchor}
+            favorited={favorites.has(pickerState.assetId)}
+            onToggleFavorite={() => onToggleFavorite(pickerState.assetId)}
+            onClose={() => {
+              setPickerState(undefined)
+              void queryClient.invalidateQueries({ queryKey: ['collections'] })
+              void queryClient.invalidateQueries({ queryKey: ['collection'] })
             }} />
         )}
         {quick.feedback}

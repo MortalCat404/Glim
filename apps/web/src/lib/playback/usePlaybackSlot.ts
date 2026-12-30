@@ -1,12 +1,15 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore, type PointerEvent } from 'react'
+import { singleActiveSandbox } from '../../components/sandbox/single-active.js'
 import { playbackCoordinator as coordinator, type PlaybackCallbacks } from './coordinator.js'
 
+const skipSubscription = () => () => {}
+
 /** Spread bind on the card. Use activateExplicit on the accessible play control. */
-export function usePlaybackSlot(id: string, callbacks: PlaybackCallbacks) {
+export function usePlaybackSlot(id: string, callbacks: PlaybackCallbacks, enabled = true) {
   const latest = useRef(callbacks)
   useLayoutEffect(() => { latest.current = callbacks })
   const active = useSyncExternalStore(
-    coordinator.subscribe, () => coordinator.getSnapshot().activeId === id, () => false,
+    enabled ? coordinator.subscribe : skipSubscription, () => enabled && coordinator.getSnapshot().activeId === id, () => false,
   )
   const actions = useMemo(() => {
     let visible = true
@@ -16,6 +19,11 @@ export function usePlaybackSlot(id: string, callbacks: PlaybackCallbacks) {
       onRelease: () => latest.current.onRelease?.(),
     }
     const stop = () => coordinator.cancelHoverPlay(id)
+    const requestHover = () => {
+      if (visible && !document.hidden && coordinator.getSnapshot().activeId !== id) {
+        coordinator.requestHoverPlay(id, handlers)
+      }
+    }
     return {
       activateExplicit: () => { if (visible) coordinator.activateExplicit(id, handlers) },
       stop,
@@ -32,14 +40,21 @@ export function usePlaybackSlot(id: string, callbacks: PlaybackCallbacks) {
             }
           })
           observer?.observe(element)
+          const stopTarget = singleActiveSandbox.watchHoverTarget(element, () => {
+            if (mounted) requestHover()
+          })
           return () => {
             mounted = visible = false
+            stopTarget()
             observer?.disconnect()
             coordinator.notifyOutOfViewport(id)
           }
         },
         onPointerEnter(event: PointerEvent) {
-          if (visible && event.pointerType !== 'touch') coordinator.requestHoverPlay(id, handlers)
+          if (event.pointerType !== 'touch') requestHover()
+        },
+        onPointerMove(event: PointerEvent) {
+          if (event.pointerType !== 'touch') requestHover()
         },
         onPointerLeave: stop,
         onPointerCancel: stop,
