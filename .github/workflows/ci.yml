@@ -65,12 +65,12 @@ jobs:
       - run: node --test scripts/check-licenses.test.mjs
       - run: pnpm run check:docs
       - run: node --test scripts/check-docs.test.mjs
-      - run: node scripts/generate-seed-posters.mjs --verify
       - name: Check Drizzle schema migration drift
         run: |
           pnpm run db:generate
           test -z "$(git status --porcelain packages/db/drizzle)"
       - run: pnpm -r typecheck && pnpm -r build
+      - run: node scripts/generate-seed-posters.mjs --verify
       - run: pnpm run db:migrate
       - run: pnpm run db:rollback-check
       - run: pnpm run test
