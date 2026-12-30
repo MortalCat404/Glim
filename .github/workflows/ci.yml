@@ -53,7 +53,7 @@ jobs:
           glim_compose() { docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml "$@"; }
           trap 'glim_compose down' EXIT
           glim_compose up -d --wait --wait-timeout 90
-          glim_compose exec -T nginx nginx -t
+          glim_compose exec -T nginx nginx -t -c /tmp/glim-nginx.conf
           curl -fsSI -H 'Host: glim.localhost' http://127.0.0.1:8080/healthz | grep -Fi 'X-Frame-Options: DENY'
           curl -fsSI -H 'Host: glim-sandbox.localhost' http://127.0.0.1:8080/healthz | grep -Fi "connect-src 'none'"
       - uses: actions/setup-node@v6
@@ -69,7 +69,7 @@ jobs:
       - name: Check Drizzle schema migration drift
         run: |
           pnpm run db:generate
-          git diff --exit-code packages/db/drizzle
+          test -z "$(git status --porcelain packages/db/drizzle)"
       - run: pnpm -r typecheck && pnpm -r build
       - run: pnpm run db:migrate
       - run: pnpm run db:rollback-check
