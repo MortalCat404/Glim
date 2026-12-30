@@ -5,8 +5,32 @@ x-dev-db: &dev-db
 
 services:
   postgres:
+    shm_size: "${PG_SHM_SIZE:-128m}"
     environment:
       POSTGRES_PASSWORD: local
+    # Compose replaces command as a whole. Keep durability settings in sync with the base.
+    command:
+      - postgres
+      - -c
+      - timezone=UTC
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - fsync=on
+      - -c
+      - synchronous_commit=on
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-128MB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-4MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-64MB}
+      - -c
+      - random_page_cost=${PG_RANDOM_PAGE_COST:-4}
+      - -c
+      - log_min_duration_statement=${PG_LOG_MIN_DURATION_MS:--1}
+      - -c
+      - log_parameter_max_length=0
   api:
     environment: *dev-db
   worker:

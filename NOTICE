@@ -27,24 +27,31 @@ Reviewed third-party exceptions:
 Public technique demonstrations
 -------------------------------
 Motion Prompt — https://github.com/showheyohtaki/motion-prompt
-Selected elements (pack and element numbers in the upstream collection)
-  camera #01–24 — camera movement, focus, speed, time effects and transitions
-  camera2 #09–13, #15–16 — viewpoint, framing and shot scale
-  photo #01–08, #13, #17–23 — portrait light, time of day, tone and texture
-  artstyle #23 — synthwave
+Full 11-pack catalog (#001–#264, 24 elements per pack):
   motion #01–24 — entrances, easing, lettering, shapes, polish and transitions
-  motion2 #09, #12–13 — text scrambling, variable weight and text masks
-  lp #01, #12 — scrolling parallax and magnetic buttons
-  lp2 #09, #17 — card tilt and shared view transitions
-  lp3 #09, #21 — dock magnification and dappled light
-  ui #21 — skeleton screen
+  camera #01–24 — camera movement, focus, speed, time effects and transitions
+  ui #01–24 — overlays, inputs, switches, navigation and status UI components
+  lp #01–24 — scroll choreography, hover/click interactions and ambient web loops
+  photo #01–24 — portrait lighting, lens optics, time of day, tone and film texture
+  motion2 #01–24 — animation principles, text/shape patterns and advanced transitions
+  lp2 #01–24 — timeline/stacking scroll effects, form feedback and showcase widgets
+  camera2 #01–24 — pedestal/hyperlapse/steadicam moves, framing and narrative editing
+  artstyle #01–24 — 24 art style references and 27 MIT WebP reference plates
+                    (packages/db/seed/public/assets/artstyle/*.webp)
+  diagram #01–24 — organizational frameworks, statistical charts and process flows
+  lp3 #01–24 — scrollytelling, pointer physics, layout FLIP and glass/shader textures
 
-Glim contributors curated and rewrote Chinese and English descriptions,
-implementation notes and prompts, added colloquial aliases and comparisons
-between confusable techniques, and adapted selected demonstrations for
-sandboxed React and Canvas 2D with new geometry, colors and timing.
-Per-element credits appear in the catalog and the adapted code headers.
-Glim's original entries, code examples and procedural media are Apache-2.0.
+Glim contributors curated and authored bilingual Chinese and English descriptions,
+colloquial aliases, implementation guides, prompt snippets and confusable/related
+comparisons across 10 domains, localized canvas labels to English, adapted the
+11 packs into interactive sandboxed React/Canvas 2D demonstrations (including
+dark-studio palettes, theme-adaptive specimen frames, interactive timeline/comparison
+scrubbing and 0Hz pause/reduced-motion compliance), and grouped them into 11 curated
+collections. Per-element credits appear in the catalog and the adapted code headers.
+Glim's bilingual metadata, adaptation code and local development fixtures are Apache-2.0.
+
+The 264 WebP covers in apps/web/public/seed-posters/ are stills rendered from
+these public Motion Prompt (#001–#264) demos and retain the MIT notice below.
 
 MIT License
 

@@ -10,18 +10,25 @@ Glim helps design, motion, and engineering teams build a shared visual memory in
 2. **Capture a reference (`⌘V` or `+ Capture`).** Open **Capture** (`/capture`) to add:
    - **Image or video**: drag-and-drop, browse, or paste from the clipboard; trim videos with `I` / `O` on the filmstrip. Glim checks SHA-256 and perceptual hash (`pHash`) to catch duplicates within your visible scope and lets you merge notes into an existing asset.
    - **External URL**: paste a public web page or reference URL to save an immediate bookmark with source attribution (`EXTERNAL_INSPIRATION` by default).
-   - **UI Motion (3-start studio)**: paste self-contained React/Canvas/CSS motion code (executed in the isolated cross-site sandbox), upload a screen recording with curve/timing parameters, or jot down a structured 3-part motion idea (*trigger → change → end state*).
+   - **UI Motion** supports self-contained React/Canvas/CSS code, screen recordings with curve and timing parameters, or a three-part motion idea (*trigger → change → end state*). Code runs in an isolated sandbox. Check the [available icons](../apps/sandbox/src/icons.ts) before importing from `lucide-react`.
 3. **Triage in Inbox (`/inbox`).** Every new upload defaults safely to **Personal Draft** so nothing incomplete leaks to the team gallery. In **Inbox**, review the live preview, completeness indicator, metadata, and any dashed **AI** annotation suggestions:
    - Click **Confirm** to convert a dashed AI suggestion into a solid **Confirmed** annotation, or add whole-asset, region, or timeline (`I`/`O`) annotations manually.
    - Switch **Space** from `Personal Draft` to `Team Public` and save (`⌘↵`) to publish to the team library and jump to the next draft (`J`/`K`).
+
+An upload can be smaller than its declared limit. Glim records the actual file size. Uploads appear as processing until the basic preview is ready. Glim then updates completeness and chooses a video cover from sampled frames, skipping black frames when possible. If the optional clip preview fails, the basic preview stays available.
 
 ![Glim Inbox workbench with live preview and AI annotation confirmation](assets/inbox-zh-dark.png)
 
 ## 2. Find references without memorizing jargon
 
+- **Relevance.** Text matches take priority over completeness and citation counts. Search by a pair of adjacent Chinese characters or a technique's Chinese or English aliases as soon as the annotation is saved.
 - **Zero-terminology search (`⌘K`).** Press `⌘K` anywhere to search in English or Chinese by everyday phrasing (such as *"spring back"*, *"soft light"*, or *"慢推"*), exact technique names, or reference codes like `#A-1001`.
-- **Smart Tag Bar & Confusable Comparison.** Open **All Inspiration** (`/library`) and click one of the 7 visual domains (*Camera Movement, Lighting, Composition, Color, Motion, Editing, Typography*) to reveal its curated techniques. Select any technique to inspect its definition, aliases, live demos, and side-by-side **Compare** panel for commonly confused techniques.
-- **Pure Gallery (`V`).** Press `V` in the library to toggle distraction-free gallery mode; live UI motion previews play automatically for visible cards while staying 0Hz idle off-screen.
+- **Smart Tag Bar & Confusable Comparison.** Open **All Inspiration** (`/library`) and click any active visual domain (*Motion Graphics, Web & LP Effects, Camera & Editing, Photo & Lighting, Art Styles & Shaders, Diagrams & Charts*; domains with zero active techniques are hidden automatically) to reveal its curated techniques. Select any technique to inspect its definition, aliases, live demos, and side-by-side **Compare** panel for commonly confused techniques.
+- **Pure Gallery (`V`).** Press `V` in Library or Discover to hide or show card details.
+- **Scroll through Library.** The next cards load as you approach the bottom. Scroll back up to revisit earlier cards, or use **Back to top** in the lower right. If a page fails, choose **Retry** below the last cards. Changing a filter or sort order returns you to the top.
+- **New assets.** When you're several rows down, select **New assets · Refresh at top** when you're ready to see new arrivals. Archive and access updates still trigger immediate checks. The result count comes from the first page. Subsequent search requests use `includeTotal=0` to skip recounting.
+- **Preview code-based motion.** Once scrolling settles, hover over a static cover for 150 ms to start one preview. The cover stays visible until the demo renders. Moving away or opening the Detail Drawer stops the gallery preview. With reduced motion enabled, hover keeps the cover still.
+- **Covers.** Glim uses a saved thumbnail first, then a still for a matching built-in demo. A custom or edited demo without a thumbnail shows its title and any easing information.
 
 ![Glim Smart Tag Bar with bilingual technique definition and live motion matches](assets/taxonomy-en-dark.png)
 

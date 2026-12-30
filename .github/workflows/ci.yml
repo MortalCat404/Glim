@@ -65,6 +65,11 @@ jobs:
       - run: node --test scripts/check-licenses.test.mjs
       - run: pnpm run check:docs
       - run: node --test scripts/check-docs.test.mjs
+      - run: node scripts/generate-seed-posters.mjs --verify
+      - name: Check Drizzle schema migration drift
+        run: |
+          pnpm run db:generate
+          git diff --exit-code packages/db/drizzle
       - run: pnpm -r typecheck && pnpm -r build
       - run: pnpm run db:migrate
       - run: pnpm run db:rollback-check
@@ -72,3 +77,18 @@ jobs:
       - run: pnpm run test:authz
       - run: pnpm run test:security
       - run: pnpm run test:ops
+      - name: Verify cross-site motion sandbox in Chromium
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          node apps/sandbox/scripts/check-browser.mjs
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify API container image build
+        run: docker build -f deploy/Dockerfile.api -t glim-api:ci .
+      - name: Verify Worker container image build
+        run: docker build -f deploy/Dockerfile.worker -t glim-worker:ci .

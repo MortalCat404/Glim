@@ -1,13 +1,14 @@
 # Glim (拾灵)
 
-[简体中文](README.zh-CN.md) · [User guide](docs/user-guide.md) · [Deployment](docs/deployment.md) · [MCP guide](docs/mcp-guide.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[简体中文](README.zh-CN.md) · [User guide](docs/user-guide.md) · [Deployment](docs/deployment.md) · [MCP guide](docs/mcp-guide.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)
 
 Glim is an Apache-2.0 self-hosted visual library and controlled visual taxonomy platform for teams. Save a clip, mark the two seconds that matter, and find it again by technique in English or Chinese. Turn selected references into an attributed prompt or Markdown brief with sources and usage limits intact.
 
-![Glim Studio Gallery with live sandboxed UI motion previews](docs/assets/library-en-dark.png)
+![Glim Studio Gallery with motion covers](docs/assets/library-en-dark.png)
 
 - **Capture & triage** images, video, URLs, and UI motion from code, a recording, or a motion idea. Review duplicates, completeness, live previews, and dashed AI suggestions in a private inbox (`J`/`K`, `I`/`O`, `⌘↵`).
-- **Describe & find** techniques with whole-asset, region, and timeline annotations, a curated bilingual vocabulary (7 visual domains, 86 techniques, 120 confusable/related pairs, 58 runnable MIT motion demos), zero-terminology search (`⌘K`), side-by-side confusable comparisons, and live SSE updates.
+- **Describe & find** techniques with whole-asset, region, and timeline annotations, a curated bilingual vocabulary (6 active pack-aligned visual domains across 11 schema domains, 232 techniques, 262 confusable/related pairs, 264 runnable motion demos and an example UI Components collection), zero-terminology search (`⌘K`), side-by-side confusable comparisons, and live SSE updates.
+- **Preview motion** in Library and Discover. Browse stills, then hover over a card for 150 ms to play just that demo. Moving away stops the preview.
 - **Reuse & track impact** with a 5-target Reference Prompt Compiler (borrow/avoid guardrails + plain-text `.md` spec), Reference Basket (`?pick=` share links), Collections, **My Contributions (`/me`)** citation tracking, and `410` archived tombstones.
 - **Control access** with 0-SMTP invitations and password resets, a Role × Space × License matrix, interactive OAuth 2.1 consent (`/oauth/consent`) for 10 Remote MCP tools (`glim:read`, `glim:cite`, `glim:inbox:write`) plus the official `@glim/skill`, and an optional AI tagger gated by a 4-checkpoint confidential redline. Search and prompt compilation work with zero AI configured.
 
@@ -37,7 +38,7 @@ DATABASE_URL=postgresql://127.0.0.1:5432/glim APP_ORIGIN=http://glim.localhost:5
   NODE_OPTIONS=--conditions=@glim/source pnpm --filter @glim/api bootstrap:admin --email admin@example.org
 ```
 
-Open [Glim on port 5173](http://glim.localhost:5173). To load the built-in bilingual seed catalog (7 domains, 86 techniques, 120 relations, and 58 runnable MIT motion demos), export the migrated `DATABASE_URL` in that terminal and run `pnpm run db:seed` (add `-- --with-media` to also generate 21 local FFmpeg media demos).
+Open [Glim on port 5173](http://glim.localhost:5173). To load the built-in bilingual seed catalog (232 techniques across 6 active visual domains, 262 relations, 264 interactive demos and an example UI Components collection), export the migrated `DATABASE_URL` in that terminal and run `pnpm run db:seed`.
 
 ### Four containers with local media
 
@@ -80,4 +81,4 @@ Nginx serves the web build and optional cross-site sandbox. The API checks permi
 - [MCP and Agent Skill](docs/mcp-guide.md) — OAuth 2.1 consent, `register:mcp-client`, Codex CLI / Claude Code / Cursor / Gemini CLI setup, and 10 tools
 - [Security model](docs/security-model.md) · [Backup, PITR and alerts](docs/backup-restore.md) · [Changelog](CHANGELOG.md)
 
-[Apache-2.0](LICENSE) · [Third-party notices and worker licensing](NOTICE)
+[Apache-2.0](LICENSE) · [Third-party notices, sandbox GSAP & worker image licensing](NOTICE) — review [NOTICE](NOTICE) before commercial redistribution of prebuilt sandbox or worker images.

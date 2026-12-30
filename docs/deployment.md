@@ -52,7 +52,9 @@ Keep `AUTH_SECRET` stable across restarts to preserve sessions. `docker compose 
 
 ### Built-in seed catalog
 
-After migration and administrator setup, export `DATABASE_URL` for the database you intend to populate. For Compose use the host-side address, not the service name. Run the seed script from the repository root to load 7 visual domains, 86 bilingual techniques, 120 relations, and 58 runnable MIT motion demos (append `-- --with-media` to also generate 21 procedural FFmpeg media demos).
+After migration and administrator setup, export `DATABASE_URL` for the database you intend to populate. For Compose use the host-side address. Run the seed script from the repository root to load 232 bilingual techniques (organized into 6 active pack-aligned visual domains across 11 schema domains, with empty legacy domains hidden in the UI), 262 relations, 264 interactive Motion Prompt demos (MIT) and the UI Components example collection.
+
+The web build includes static covers for both the previous and optimized versions of the built-in demos. To update the Canvas code stored in an existing database, review and back up any local changes first. Rerunning the seed script can overwrite edits to the code and metadata of these demos.
 
 ```sh
 pnpm run db:seed
@@ -61,6 +63,25 @@ pnpm run db:seed
 Check Discover and the technique relations after import. Use a test database first.
 
 ## Production checklist
+
+### PostgreSQL and container limits
+
+The [base Compose file](../deploy/docker-compose.yml) targets PostgreSQL 17 on a 16 GB NVMe host. Leave the following variables empty to use the defaults. The development file replaces the full PostgreSQL command, so check for exported production overrides before starting a small VM.
+
+| Variable | Production | Development |
+| --- | --- | --- |
+| `PG_SHM_SIZE` | 1g | 128m |
+| `PG_SHARED_BUFFERS` | 3GB | 128MB |
+| `PG_WORK_MEM` | 8MB | 4MB |
+| `PG_MAINTENANCE_WORK_MEM` | 512MB | 64MB |
+| `PG_RANDOM_PAGE_COST` | 1.1 | 4 |
+| `PG_LOG_MIN_DURATION_MS` | 500 | -1 (disabled) |
+
+`PG_SHM_SIZE` sets the PostgreSQL container’s `/dev/shm` limit for dynamic shared memory used by parallel queries. It is independent of `PG_SHARED_BUFFERS`.
+
+Budget work memory per sort or hash operation across concurrent sessions. Slow statement logs omit bind values. Keep SQL logs private. The API applies migration `0005_asset_search_indexes` on startup. Allow time for two partial indexes to build before sending traffic to a large library.
+
+All four services restart unless manually stopped and define Docker healthchecks: PostgreSQL runs `pg_isready`, Nginx serves `/healthz`, the API serves a database-backed `GET /healthz` probe on loopback port `3000` (gracefully closing active SSE streams on `SIGTERM`), and the worker writes a fresh DB-verified heartbeat to `/tmp/glim-worker.health` while running periodic background cleanup for abandoned `tmp-uploads/*` objects, old `domain_events` (>24h), and long-expired sessions/tokens/invites/resets (preserving `audit_logs`, `agent_grants`, and completed assets). CPU, memory and PID limits are 3 / 8 GiB / 256 for PostgreSQL, 1 / 512 MiB / 128 for Nginx, 2 / 2 GiB / 128 for the API and 2 / 4 GiB / 128 for the worker. The API runs with a read-only root, no Linux capabilities and no privilege escalation. Its private `/tmp` holds up to 256 MiB. Both the API and worker emit sanitized single-line JSON logs (with `requestId` on unhandled 500 errors and tokens/credentials/invite URLs redacted). Keep the local storage volume writable for UID 10001 when using local media.
 
 ### Origins, credentials and storage
 
@@ -78,6 +99,8 @@ Export `GLIM_SITE_DIR` with an absolute path to a private directory outside the 
 | [Aliyun OSS](../deploy/docker-compose.aliyun-oss.yml) | `OSS_REGION`, `OSS_BUCKET`, `OSS_ACCESS_KEY_ID`, `OSS_ACCESS_KEY_SECRET`, `OSS_ENDPOINT` for signed browser uploads and `OSS_INTERNAL_ENDPOINT` for the [same-region VPC route](https://www.alibabacloud.com/help/en/oss/user-guide/regions-and-endpoints). Use HTTPS for both. |
 
 The API signs server reads against the internal endpoint. Verify that Nginx, API and worker can resolve and reach it and trust its certificate. With same-region OSS routing, these reads avoid public network egress. Browser traffic and other provider charges still depend on the deployment.
+
+Cloud storage must enforce source ETag conditions on server-side copies. Test that overwriting the temporary object makes a copy with the old ETag fail with HTTP 412. When the inspection GET has no ETag, Glim verifies the copied object's SHA-256 with a second read.
 
 For a loopback storage smoke test, use the local origins, supply the required settings through the process environment, and run **one** of the following. These commands retain the development Nginx configuration.
 
@@ -103,6 +126,10 @@ A sandbox needs a **different registrable domain**. A sibling subdomain or diffe
 
 Verify that the app HTML response has `frame-src` limited to the sandbox origin, or `'none'` when disabled. On the sandbox host only `/runner.html` and `/healthz` should succeed. Check that `/` and `/assets/test.js` return 404 without a redirect.
 
+Both Nginx configurations enable gzip for HTML, CSS, JavaScript, JSON and SVG responses of at least 1 KiB. The production sandbox's `/runner.html` and the app's `/seed-posters/` files use `public, max-age=3600, must-revalidate`. Allow up to an hour for browsers to pick up replacements. Preserve the API's cache headers on authenticated routes, including `/media/`.
+
+The production template enables HTTP/2 on both TLS sites. Only fingerprinted files under `/assets/` receive a one-year immutable cache policy. Per-IP limits average 5 requests/s for auth, 10 for uploads, 20 for MCP and 60 across `/api/`. Bursts beyond the configured allowance return HTTP 429. Media is excluded. Check shared egress addresses before adjusting limits; when running behind a trusted CDN or load balancer, uncomment and scope `set_real_ip_from` / `real_ip_header` in `site-nginx.conf` so rate limits use client IPs instead of the shared proxy IP. Access logging is off and critical errors go to stderr.
+
 Run the install step from the quickstart first. Select the S3 file below or change `STORAGE_OVERLAY` to `deploy/docker-compose.aliyun-oss.yml`. Replace the sample host and email. Run the last command only on a fresh instance, in a private terminal.
 
 ```sh
@@ -120,6 +147,8 @@ docker compose --env-file "$GLIM_SITE_DIR/.env" -f deploy/docker-compose.yml \
 For local disk in production keep `STORAGE_DRIVER=local`, omit the storage overlay in both commands and retain Nginx's read-only media volume. Bind the health port only on loopback. Renew certificates before expiry. Check TLS 1.2/1.3, HSTS coverage of subdomains, the API health route, a private upload and preview, and rejection of direct `/_internal/` requests. Test logout followed by a conditional media read. Disable request URL logging on any outer proxy too. Complete a [restore drill](backup-restore.md) before cutover.
 
 ### Optional AI
+
+For a private `SELF_HOSTED` connection test, set `AI_SELF_HOSTED_ALLOWED_HOSTS` on the API and recreate that service. Use comma-separated exact hosts or `host:port` entries, for example `ollama.internal:11434,127.0.0.1:11434`. A bare host or IPv6 address such as `::1` permits every port. Prefer an explicit port such as `[::1]:11434`. Loopback points to the API container itself. An empty list blocks private probes. This setting affects only `POST /api/v1/admin/ai/test`. Cloud probes always require public HTTPS. Worker inference retains its own network controls.
 
 The database setting defaults to `DISABLED`. For tagging, provide the same persistent `MASTER_ENCRYPTION_KEY` (at least 32 characters) to API and worker before saving credentials. Back it up separately. Admin writes model settings to PostgreSQL. Editing sample `AI_ENGINE_*` environment values alone does not enable tagging.
 

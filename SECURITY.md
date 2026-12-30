@@ -37,12 +37,20 @@ report any violation or bypass privately:
   it, immediately before transmission and before saving results. Abort and discard
   results when access changes. Authorize media before any cache, range or 304
   response. Use `private, no-store` for confidential content.
+- **Upload integrity.** Bind cloud copies to the ETag of the inspected stream.
+  Reject failed preconditions and verify the copied digest when no ETag is available.
+- **AI connectivity tests.** Only the admin `SELF_HOSTED` probe can use private
+  destinations listed in `AI_SELF_HOSTED_ALLOWED_HOSTS`. Reject IPv4-mapped IPv6 addresses,
+  metadata and redirects. Validate every DNS answer and pin the connection. Cloud probes
+  always require public HTTPS.
 - **UI motion sandbox.** Use a separate registrable site in production, host-only
   session cookies on the main site, an iframe with only `allow-scripts`, and a
   restrictive CSP with explicit frame ancestors. Block network connections,
   workers, nested frames, form submission and external media. Keep credentials
   and private media out of the sandbox. Disable live execution on single-site
-  deployments. Changing the port does not isolate cookies.
+  deployments. Changing the port does not isolate cookies. The cacheable
+  runner contains no tenant data. Only reviewed, redistributable demo stills
+  belong in `/seed-posters/`. Serve protected thumbnails through `/media/`.
 
 The Compose credentials and HTTP origins are for loopback development only.
 Keep `deploy/.env` private and replace the sample credentials before sharing

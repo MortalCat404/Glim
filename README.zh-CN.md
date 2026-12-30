@@ -1,13 +1,14 @@
 # 拾灵（Glim）
 
-[English](README.md) · [使用指南](docs/user-guide.zh-CN.md) · [部署指南](docs/deployment.zh-CN.md) · [MCP 接入](docs/mcp-guide.md) · [参与贡献](CONTRIBUTING.md) · [报告安全问题](SECURITY.md)
+[English](README.md) · [使用指南](docs/user-guide.zh-CN.md) · [部署指南](docs/deployment.zh-CN.md) · [MCP 接入](docs/mcp-guide.md) · [参与贡献](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [报告安全问题](SECURITY.md)
 
 拾灵是一款基于 Apache-2.0 许可、可自托管的团队视觉记忆库与受控视觉技法平台。收藏一段视频或动效，标出值得借鉴的两秒镜头，日后用中英文技法名或自然语言都能找回来；选好参考后，一键生成附带来源链接、借鉴维度与许可边界的提示词或 Markdown 规格书。
 
-![拾灵全部灵感页与列表实时动效预览](docs/assets/library-zh-dark.png)
+![拾灵全部灵感页中的动效封面](docs/assets/library-zh-dark.png)
 
 - **采集与整理**：支持图片、视频、外部网址，以及代码 / 录屏 / 想法三入口创建 UI 动效。在私密收件箱里检查重复项、完整度进度条、实时预览与 AI 虚线标注建议（`J`/`K` 切换、`I`/`O` 入出点、`⌘↵` 保存并下一条）。
-- **标注与检索**：支持整份素材、局部区域与时间片段标注，内置受控双语视觉词表（7 大视觉维度、86 个双语技法、120 组易混与关联对比、58 个可运行 MIT 动效示例），配合零术语门槛检索（`⌘K`）、易混技法并排对比与实时 SSE 同步。
+- **标注与检索**支持整份素材、局部区域与时间片段标注，内置受控双语视觉词表（6 大合集主题维度 / 11 个底层兼容枚举、232 个双语技法、262 组易混与关联对比、264 个交互示例及 UI 组件模式合集），配合零术语门槛检索（`⌘K`）、易混技法并排对比与实时 SSE 同步。
+- **动效预览**在「全部灵感」和「发现」中默认展示静态封面。鼠标悬停 150 毫秒后，只播放当前卡片的动效，移开即停。
 - **复用与回流**：内置面向 5 类目标的提示词编译器（含外部灵感护栏与纯文本 `.md` 规格书）、引用篮（支持 `?pick=` 权限过滤分享）、收藏与共享合集、**我的贡献（`/me`）** 引用统计与归档墓碑记录（`410`）。
 - **权限与 Agent 治理**：0-SMTP 一次性邀请与密码重置、角色 × 空间 × 许可三维鉴权、交互式 OAuth 2.1 授权页（`/oauth/consent`）驱动 10 个 Remote MCP 工具与官方 `@glim/skill`，支持一键即时撤权；可选 AI 自动打标受 4 道保密红线约束，关闭 AI 时检索与提示词编译全部可用。
 
@@ -37,7 +38,7 @@ DATABASE_URL=postgresql://127.0.0.1:5432/glim APP_ORIGIN=http://glim.localhost:5
   NODE_OPTIONS=--conditions=@glim/source pnpm --filter @glim/api bootstrap:admin --email admin@example.org
 ```
 
-打开 [5173 端口的拾灵](http://glim.localhost:5173)。如需加载内置双语种子库（7 大维度、86 个技法、120 组关联与 58 个可运行 MIT 动效示例），在该终端导出指向已迁移数据库的 `DATABASE_URL` 并运行 `pnpm run db:seed`（追加 `-- --with-media` 可同时生成 21 个本地 FFmpeg 演示素材）。
+打开 [5173 端口的拾灵](http://glim.localhost:5173)。如需加载内置双语种子库（6 大主题维度、232 个技法、262 组关联、264 个交互示例与 UI 组件模式合集），在该终端导出指向已迁移数据库的 `DATABASE_URL` 并运行 `pnpm run db:seed`。
 
 ### 四容器与本地媒体存储
 
@@ -80,4 +81,4 @@ Nginx 提供 Web 静态资源和可选的跨站沙箱。每次读取媒体前，
 - [MCP 与 Agent Skill](docs/mcp-guide.md) — OAuth 2.1 授权、`register:mcp-client`、Codex / Claude / Cursor / Gemini CLI 接入与 10 个工具
 - [安全模型](docs/security-model.md) · [备份、时间点恢复与告警](docs/backup-restore.md) · [变更日志](CHANGELOG.md)
 
-[Apache-2.0 许可](LICENSE) · [第三方声明及 Worker 镜像许可](NOTICE)
+[Apache-2.0 许可](LICENSE) · [第三方声明、沙箱 GSAP 与 Worker 镜像许可](NOTICE) — 商业二次分发预构建沙箱或 Worker 镜像前请先阅读 [NOTICE](NOTICE)。

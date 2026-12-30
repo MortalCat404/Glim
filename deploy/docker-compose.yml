@@ -21,6 +21,11 @@ x-runtime: &runtime
 services:
   postgres:
     image: postgres:17-alpine
+    restart: unless-stopped
+    cpus: 3.0
+    mem_limit: 8g
+    shm_size: "${PG_SHM_SIZE:-1g}"
+    pids_limit: 256
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-glim}
       POSTGRES_USER: ${POSTGRES_USER:-glim}
@@ -36,6 +41,18 @@ services:
       - fsync=on
       - -c
       - synchronous_commit=on
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-3GB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-8MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-512MB}
+      - -c
+      - random_page_cost=${PG_RANDOM_PAGE_COST:-1.1}
+      - -c
+      - log_min_duration_statement=${PG_LOG_MIN_DURATION_MS:-500}
+      - -c
+      - log_parameter_max_length=0
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -48,6 +65,10 @@ services:
 
   nginx:
     image: nginx:1.27-alpine
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 512m
+    pids_limit: 128
     environment:
       APP_ORIGIN: "${APP_ORIGIN:-http://glim.localhost:${HTTP_PORT:-8080}}"
       SANDBOX_ORIGIN: "${SANDBOX_ORIGIN-http://glim-sandbox.localhost:${HTTP_PORT:-8080}}"
@@ -77,6 +98,15 @@ services:
   # For the full profile, set API_UPSTREAM=api:3000 and supply AUTH_SECRET (32+ characters).
   api:
     profiles: ["full"]
+    restart: unless-stopped
+    cpus: 2.0
+    mem_limit: 2g
+    pids_limit: 128
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700
     build:
       context: ..
       dockerfile: deploy/Dockerfile.api
@@ -91,19 +121,22 @@ services:
       SANDBOX_ORIGIN: "${SANDBOX_ORIGIN-http://glim-sandbox.localhost:${HTTP_PORT:-8080}}"
       AUTH_SECRET: "${AUTH_SECRET:-}"
       MASTER_ENCRYPTION_KEY: "${MASTER_ENCRYPTION_KEY:-}"
+      AI_SELF_HOSTED_ALLOWED_HOSTS: "${AI_SELF_HOSTED_ALLOWED_HOSTS:-}"
       TRUST_PROXY: "true"
       MEDIA_ACCEL_MODE: nginx
+    stop_grace_period: 15s
     command: ["sh", "-ec", "node packages/db/dist/migrate.js && exec node apps/api/dist/server.js"]
     volumes:
       - glim_local_storage:/var/lib/glim/storage
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/auth/ok').then(r=>process.exit(r.ok?0:1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1))"]
       interval: 5s
       timeout: 4s
       retries: 18
 
   worker:
     profiles: ["full"]
+    restart: unless-stopped
     build:
       context: ..
       dockerfile: deploy/Dockerfile.worker
@@ -126,6 +159,16 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=1g,uid=10001,gid=10001,mode=0700
     volumes:
       - glim_local_storage:/var/lib/glim/storage
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const fs=require('node:fs');const ts=Number(fs.readFileSync('/tmp/glim-worker.health','utf8').trim());process.exit(Number.isFinite(ts)&&Date.now()-ts<60000?0:1)"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
 
 volumes:
   glim_pg_data:

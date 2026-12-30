@@ -58,11 +58,28 @@ pnpm run test:authz
 pnpm run test:security
 pnpm run test:ops
 node apps/sandbox/scripts/check-browser.mjs
+node scripts/generate-seed-posters.mjs --verify
 ```
 
-CI runs license checks, documentation integrity checks, clean typecheck/build,
-Compose dual-origin smoke checks, migration/rollback verification, workspace,
-authorization, security, and ops test suites, and a full Git history Gitleaks scan.
+CI runs license checks, documentation integrity checks, seed poster digest verification,
+Drizzle schema drift checks, clean typecheck/build, Compose dual-origin smoke checks,
+migration/rollback verification, workspace/authorization/security/ops test suites,
+Playwright Chromium cross-site sandbox tests, API/worker Docker image builds, and a
+full Git history Gitleaks scan.
+
+### Refreshing public motion covers
+
+After editing a public demo, run `pnpm --filter @glim/sandbox build` and
+`node scripts/generate-seed-posters.mjs` with Playwright Chromium. The generator
+captures each demo's reduced-motion frame. Include the updated 480×360 WebPs
+in `apps/web/public/seed-posters/` and the source hashes in
+`apps/web/src/features/library/seed-posters.json`. Run the verification command
+above and rebuild the web app to include the new covers.
+
+For an offline build without Chromium, the optional `--skia` renderer uses
+`@napi-rs/canvas@0.1.100` from a separate local `NODE_PATH`. It runs only
+reviewed repository fixtures. Never pass user snippets or database content
+to this build tool. Deployed apps require neither renderer.
 
 ## Documentation sync
 
@@ -87,4 +104,5 @@ Document the evidence and rationale in review for any proposed policy change.
 Retain upstream attribution and update [NOTICE](NOTICE) for redistributed code
 and demonstration assets. Keep private media, customer data, internal URLs,
 tokens, and local environment files out of patches, logs, and screenshots.
+Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
 Report security issues through [SECURITY.md](SECURITY.md).

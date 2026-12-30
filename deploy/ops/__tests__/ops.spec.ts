@@ -417,6 +417,42 @@ describe('production overlays', () => {
   // Resolve the workspace's locked YAML parser through the test toolchain.
   const require = createRequire(import.meta.url)
   const yaml = require(require.resolve('yaml', { paths: [dirname(require.resolve('vitest'))] }))
+  it('tunes PG17 for NVMe with a smaller development command and limits each container', () => {
+    const services = yaml.parse(read(join(deploy, 'docker-compose.yml')), { merge: true }).services
+    const dev = yaml.parse(read(join(deploy, 'docker-compose.dev.yml'))).services
+    expect(services.postgres.image).toBe('postgres:17-alpine')
+    expect(services.postgres.shm_size).toBe('${PG_SHM_SIZE:-1g}')
+    expect(dev.postgres.shm_size).toBe('${PG_SHM_SIZE:-128m}')
+    for (const [service, defaults] of [
+      [services.postgres, ['3GB', '8MB', '512MB', '1.1', '500']],
+      [dev.postgres, ['128MB', '4MB', '64MB', '4', '-1']],
+    ] as const) {
+      const settings = ['shared_buffers', 'work_mem', 'maintenance_work_mem', 'random_page_cost', 'log_min_duration_statement']
+      const vars = ['PG_SHARED_BUFFERS', 'PG_WORK_MEM', 'PG_MAINTENANCE_WORK_MEM', 'PG_RANDOM_PAGE_COST', 'PG_LOG_MIN_DURATION_MS']
+      const command = service.command.join(' ')
+      for (const [i, key] of settings.entries()) {
+        expect(command).toContain('-c ' + key + '=${' + vars[i] + ':-' + defaults[i] + '}')
+      }
+      for (const flag of ['fsync=on', 'synchronous_commit=on', 'log_parameter_max_length=0']) {
+        expect(command).toContain('-c ' + flag)
+      }
+    }
+    for (const name of ['postgres', 'nginx', 'api', 'worker']) {
+      const service = services[name]
+      expect(service.restart).toBe('unless-stopped')
+      expect(service.cpus).toBeGreaterThan(0)
+      expect(service.mem_limit).toMatch(/^[1-9]\d*[mg]$/)
+      expect(service.pids_limit).toBeGreaterThan(0)
+      expect(service.healthcheck?.test).toBeTruthy()
+    }
+    expect(services.api.healthcheck.test.join(' ')).toContain('http://127.0.0.1:3000/healthz')
+    expect(services.worker.healthcheck.test.join(' ')).toContain('/tmp/glim-worker.health')
+    expect(services.api).toMatchObject({ read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] })
+    expect(services.api.tmpfs[0]).toMatch(/^\/tmp:rw,noexec,nosuid,nodev,/)
+    expect(services.api.environment.AI_SELF_HOSTED_ALLOWED_HOSTS).toBe('${AI_SELF_HOSTED_ALLOWED_HOSTS:-}')
+    expect(services.worker.environment).not.toHaveProperty('AI_SELF_HOSTED_ALLOWED_HOSTS')
+  })
+
   it('requires a nonempty PostgreSQL password for every base service and confines local to the dev override', () => {
     const source = read(join(deploy, 'docker-compose.yml'))
     const required = '${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}'
@@ -452,6 +488,16 @@ describe('production overlays', () => {
     const [main, sandbox] = config.split('# BEGIN SANDBOX')
     expect(main).toContain('ssl_protocols TLSv1.2 TLSv1.3;')
     expect(main).toContain('access_log off;')
+    expect(main).toContain('error_log /dev/stderr crit;')
+    for (const host of [main, sandbox]) expect(host).toMatch(/listen 443 ssl;\s+http2 on;/)
+    expect(main).toContain('~^/assets/ "public, max-age=31536000, immutable";')
+    expect(config.match(/immutable/g)).toHaveLength(1)
+    expect(main).toContain('limit_req_status 429;')
+    const api = main.split('location ~ ^/(api/')[1].split('}')[0]
+    for (const [zone, key] of [['auth', 'auth_ip'], ['uploads', 'upload_ip'], ['mcp', 'mcp_ip'], ['api', 'api_ip']]) {
+      expect(main).toContain('limit_req_zone $' + key + ' zone=' + zone + ':')
+      expect(api).toContain('limit_req zone=' + zone + ' burst=')
+    }
     expect(main).toContain('add_header X-Frame-Options DENY always;')
     expect(main).toContain('proxy_ssl_verify on;')
     for (const suffix of ['cache', 'nocache']) {

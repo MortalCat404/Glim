@@ -1,5 +1,25 @@
 {
   "name": "glim",
+  "version": "0.1.0",
+  "description": "Apache-2.0 self-hosted visual memory and controlled visual taxonomy platform for teams",
+  "homepage": "https://github.com/MortalCat404/Glim",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MortalCat404/Glim.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MortalCat404/Glim/issues"
+  },
+  "keywords": [
+    "visual-library",
+    "motion-design",
+    "taxonomy",
+    "self-hosted",
+    "mcp",
+    "hono",
+    "react",
+    "postgresql"
+  ],
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
