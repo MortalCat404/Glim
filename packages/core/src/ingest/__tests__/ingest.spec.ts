@@ -30,7 +30,9 @@ describe('capture metadata', () => {
   it('segments mixed language metadata without punctuation or repeated whitespace', () => {
     const tokens = extractBasicSearchTokens({ title: '镜头  光线   Soft', whySaved: '  LIGHT!', useTags: ['slow'],
       styleTags: ['soft'], sourceDomain: 'EXAMPLE.org' })
-    expect(tokens.split(' ')).toEqual(['镜头', '光线', 'soft', 'light', 'slow', 'example.org'])
+    expect(tokens.split(' ')).toEqual(['镜头', '光线', 'soft', 'light', 'slow', 'example', 'org', 'example.org'])
+    expect(extractBasicSearchTokens({ code: 'A-42', title: '镜头慢慢靠近' }, ['推镜头', 'Dolly in']).split(' '))
+      .toEqual(expect.arrayContaining(['a-42', '头慢', '慢靠', '推镜头', 'dolly', 'in']))
     expect(extractBasicSearchTokens({})).toBe('')
   })
 
@@ -117,7 +119,7 @@ describe('bookmark ingest', () => {
       }) }) }),
       insert: (table: unknown) => ({ values: (row: object) => {
         writes.push(table)
-        const base = table === assets ? { status: 'ACTIVE', currentVersion: 1, processError: null, width: null,
+        const base = table === assets ? { status: 'ACTIVE', origin: 'TEAM', currentVersion: 1, processError: null, width: null,
           height: null, durationMs: null, sha256: null, phash: null, thumbHash: null, dominantColors: [],
           isFeatured: false, citationCount: 0, updatedAt: new Date() } : { id: randomUUID() }
         return { returning: () => [{ ...base, ...row, createdAt: new Date() }] }

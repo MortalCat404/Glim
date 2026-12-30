@@ -1,6 +1,8 @@
 import type { AnnotationState, LicenseType, ProcessState, SpaceType } from '@glim/contracts'
+import { formatSearchTokens } from '../search/tokenizer.js'
 
 interface SearchFields {
+  code?: string
   title?: string | null | undefined
   whySaved?: string | null | undefined
   useTags?: readonly string[] | undefined
@@ -30,13 +32,10 @@ export function inferDefaultLicense(input: {
   return input.sourceUrl?.trim() ? 'EXTERNAL_INSPIRATION' : 'INTERNAL_ORIGINAL'
 }
 
-const segmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' })
-
-export function extractBasicSearchTokens(input: SearchFields): string {
-  const fields = [input.title, input.whySaved, ...(input.useTags ?? []), ...(input.styleTags ?? []), input.sourceDomain]
-  const tokens = new Set<string>()
-  for (const { segment, isWordLike } of segmenter.segment(fields.join(' ').normalize('NFKC').toLowerCase())) {
-    if (isWordLike) tokens.add(segment)
-  }
-  return [...tokens].join(' ')
+export function extractBasicSearchTokens(input: SearchFields, phrases: readonly string[] = []): string {
+  const dictionary = [input.code, input.sourceDomain, ...phrases].filter((s): s is string => Boolean(s))
+  return formatSearchTokens([
+    input.code, input.title, input.whySaved, ...(input.useTags ?? []), ...(input.styleTags ?? []),
+    input.sourceDomain, ...phrases,
+  ], dictionary)
 }

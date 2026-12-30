@@ -1,0 +1,2 @@
+CREATE INDEX "assets_source_domain_idx" ON "assets" USING btree ("source_domain") WHERE "assets"."source_domain" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "assets_unindexed_search_idx" ON "assets" USING btree ("id") WHERE "assets"."search_vector" IS NULL;

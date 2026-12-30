@@ -10,13 +10,17 @@ import { createDb } from './client.js'
 import * as schema from './schema/index.js'
 
 const config = { migrationsFolder: fileURLToPath(new URL('../drizzle/', import.meta.url)) }
+const searchIndexesDown = await readFile(new URL('../drizzle/0005_asset_search_indexes.down.sql', import.meta.url), 'utf8')
+const assetOriginDown = await readFile(new URL('../drizzle/0004_asset_origin.down.sql', import.meta.url), 'utf8')
+const webDomainDown = await readFile(new URL('../drizzle/0003_web_interaction_domain.down.sql', import.meta.url), 'utf8')
+const domainDown = await readFile(new URL('../drizzle/0002_domain_expansion.down.sql', import.meta.url), 'utf8')
 const authDown = await readFile(new URL('../drizzle/0001_wave1_auth.down.sql', import.meta.url), 'utf8')
 const down = await readFile(new URL('../drizzle/0000_wave0_foundation.down.sql', import.meta.url), 'utf8')
 const objects: unknown[] = Object.values(schema)
 const tables = objects.flatMap(value => is(value, PgTable) ? [getTableName(value)] : []).sort()
 const enums = objects.flatMap(value => isPgEnum(value) ? [value.enumName] : []).sort()
 assert.equal(tables.length, 30)
-assert.equal(enums.length, 25)
+assert.equal(enums.length, 26)
 
 async function assertCatalog(client: PoolClient, applied: boolean) {
   const relations = await client.query<{ name: string }>(`
@@ -38,6 +42,10 @@ async function assertCatalog(client: PoolClient, applied: boolean) {
 }
 
 async function assertPostgres(client: PoolClient) {
+  const indexes = await client.query(`
+    SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'assets'
+      AND indexname IN ('assets_source_domain_idx', 'assets_unindexed_search_idx')`)
+  assert.equal(indexes.rowCount, 2)
   const { rows } = await client.query(`
     SELECT current_setting('server_version_num')::integer AS version,
       EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_trgm') AS trgm,
@@ -65,9 +73,14 @@ async function assertChecks(client: PoolClient) {
     INSERT INTO public.oauth_access_tokens (id, token, client_id, user_id, scopes, grant_id)
       SELECT 'access', repeat('b', 64), client_id, user_id, scopes, id FROM public.agent_grants;
     DELETE FROM public.agent_grants WHERE user_id = 'check';
-    INSERT INTO public.domains (slug, name_zh, name_en) VALUES ('lighting', '灯光', 'Lighting');
+    INSERT INTO public.domains (slug, name_zh, name_en) VALUES
+      ('lighting', '摄影光色', 'Photo & lighting'),
+      ('ui_component', 'UI 组件', 'UI components'),
+      ('art_style', '画风材质', 'Art styles & shaders'),
+      ('diagram', '图解图表', 'Diagrams & charts'),
+      ('web_interaction', '网页交互', 'Web & LP effects');
     INSERT INTO public.techniques (code, domain_id, name_zh, name_en)
-      SELECT 'T-1', id, '逆光', 'Backlight' FROM public.domains;
+      SELECT 'T-1', id, '逆光', 'Backlight' FROM public.domains WHERE slug = 'lighting';
     INSERT INTO public.assets (code, owner_id, media_type, phash)
       VALUES ('A-1', 'check', 'VIDEO', B'1010'::bit(64));
     INSERT INTO public.annotations (asset_id, technique_id, scope_type, start_ms, end_ms)
@@ -107,6 +120,50 @@ async function checkDown(client: PoolClient) {
     assert.equal(existing.rows[0]?.populated, false, 'Use an empty Glim test database for db:rollback-check')
 
     await assertChecks(client)
+    await client.query(searchIndexesDown)
+    const afterSearchDown = await client.query(`
+      SELECT to_regclass('public.assets_source_domain_idx') IS NULL
+        AND to_regclass('public.assets_unindexed_search_idx') IS NULL
+        AND to_regclass('public.assets_origin_idx') IS NOT NULL
+        AND (SELECT count(*) FROM drizzle.__drizzle_migrations) = 5 AS intact`)
+    assert.equal(afterSearchDown.rows[0]?.intact, true)
+    await client.query(assetOriginDown)
+    const afterOriginDown = await client.query<{ hasColumn: boolean; hasType: boolean; count: number }>(`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'public.assets'::regclass AND attname = 'origin' AND NOT attisdropped
+      ) AS "hasColumn",
+      EXISTS (
+        SELECT 1 FROM pg_type
+        WHERE typnamespace = 'public'::regnamespace AND typname = 'asset_origin'
+      ) AS "hasType",
+      (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS count`)
+    assert.equal(afterOriginDown.rows[0]?.hasColumn, false)
+    assert.equal(afterOriginDown.rows[0]?.hasType, false)
+    assert.equal(afterOriginDown.rows[0]?.count, 4)
+    await client.query(webDomainDown)
+    const afterWebDomainDown = await client.query<{ labels: string[]; count: number }>(`
+      SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS labels,
+        (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS count
+      FROM pg_enum e
+      JOIN pg_type t ON t.oid = e.enumtypid
+      WHERE t.typnamespace = 'public'::regnamespace AND t.typname = 'domain_slug'`)
+    assert.deepEqual(afterWebDomainDown.rows[0]?.labels, [
+      'camera_movement', 'lighting', 'composition', 'color', 'motion', 'editing', 'typography',
+      'ui_component', 'art_style', 'diagram',
+    ])
+    assert.equal(afterWebDomainDown.rows[0]?.count, 3)
+    await client.query(domainDown)
+    const afterDomainDown = await client.query<{ labels: string[]; count: number }>(`
+      SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS labels,
+        (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS count
+      FROM pg_enum e
+      JOIN pg_type t ON t.oid = e.enumtypid
+      WHERE t.typnamespace = 'public'::regnamespace AND t.typname = 'domain_slug'`)
+    assert.deepEqual(afterDomainDown.rows[0]?.labels, [
+      'camera_movement', 'lighting', 'composition', 'color', 'motion', 'editing', 'typography',
+    ])
+    assert.equal(afterDomainDown.rows[0]?.count, 2)
     await client.query(authDown)
     const foundation = await client.query(`
       SELECT to_regclass('public.users') IS NOT NULL AND to_regclass('public.sessions') IS NULL
@@ -140,7 +197,7 @@ try {
   } finally {
     restored.release()
   }
-  console.log('Glim UP → DOWN → UP passed with 30 tables and 25 enums.')
+  console.log('Glim UP → DOWN → UP passed with 30 tables and 26 enums.')
 } finally {
   await pool.end()
 }

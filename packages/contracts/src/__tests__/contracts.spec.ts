@@ -16,7 +16,7 @@ const annotation = {
 const asset = {
   id, code: 'A-101', ownerId: 'member', title: null, whySaved: null,
   sourceUrl: null, sourceDomain: null, licenseType: 'INTERNAL_ORIGINAL', licenseInfo: null,
-  mediaType: 'IMAGE', spaceType: 'TEAM_PUBLIC', spaceId: null, status: 'ACTIVE',
+  mediaType: 'IMAGE', origin: 'TEAM', spaceType: 'TEAM_PUBLIC', spaceId: null, status: 'ACTIVE',
   processState: 'READY', processError: null, currentVersion: 1,
   width: 400, height: 300, durationMs: null, thumbHash: null, dominantColors: ['#123abc'],
   sha256: 'a'.repeat(64), phash: '01'.repeat(32),
@@ -24,6 +24,17 @@ const asset = {
   useTags: [], styleTags: [], completeness: 0, isFeatured: false, citationCount: 0,
   annotations: [annotation], ...timestamps,
 } satisfies AssetDto
+
+it('permits only a digest in compact motion cards and keeps full summaries separate', () => {
+  const gallery = C.GalleryCardDtoSchema.strip().parse({
+    ...asset, mediaType: 'UI_MOTION', motionKind: 'CODE', motionCodeHash: 'b'.repeat(64), techniqueIds: [],
+  })
+  expect(C.GalleryCardDtoSchema.parse(gallery)).toEqual(gallery)
+  for (const patch of [{ motionCode: 'move()' }, { motionCodeHash: 'short' }, { sourceUrl: null }]) {
+    expect(C.GalleryCardDtoSchema.safeParse({ ...gallery, ...patch }).success).toBe(false)
+  }
+  expect(C.AssetSummaryDtoSchema.safeParse({ ...gallery, sourceUrl: null, sourceDomain: null }).success).toBe(false)
+})
 
 describe('my contributions', () => {
   const stats = { publishedCount: 1, totalCitations: 2, weeklyCitations: 1, inboxPendingCount: 0, staleInboxCount: 0 }
@@ -62,9 +73,9 @@ describe('my contributions', () => {
 
 it('keeps the media filters in display order and protects the frozen constants', () => {
   expect(C.DOMAIN_MEDIA_APPLICABILITY).toEqual({
-    VIDEO: ['camera_movement', 'editing', 'lighting', 'color', 'composition', 'typography'],
-    IMAGE: ['composition', 'lighting', 'color', 'typography'],
-    UI_MOTION: ['motion', 'typography'],
+    VIDEO: ['camera_movement', 'lighting', 'motion', 'art_style', 'editing', 'color', 'composition', 'typography'],
+    IMAGE: ['lighting', 'art_style', 'diagram', 'composition', 'color', 'typography'],
+    UI_MOTION: ['motion', 'web_interaction', 'art_style', 'diagram', 'ui_component', 'typography'],
   })
   expect(Object.isFrozen(C.DOMAIN_MEDIA_APPLICABILITY)).toBe(true)
   expect(Object.values(C.DOMAIN_MEDIA_APPLICABILITY).every(Object.isFrozen)).toBe(true)
@@ -296,7 +307,7 @@ describe('MCP tool contracts', () => {
   } satisfies C.TechniqueDto
   const draft = { assetId: id, spaceType: 'PERSONAL_DRAFT' as const, annotations: [annotation] }
   const samples = {
-    search_assets: [{ query: 'light' }, { items: [], nextCursor: null }],
+    search_assets: [{ query: 'light', origin: 'SEED' }, { items: [], nextCursor: null }],
     get_asset: [{ assetId: id }, { asset, markdown: '# A-101' }],
     search_techniques: [{ query: '逆光' }, { items: [technique], nextCursor: null }],
     get_technique: [{ techniqueId }, { technique, relations: [], demoAsset: null }],
@@ -341,8 +352,8 @@ describe('MCP tool contracts', () => {
   })
 
   it.each(C.LicenseTypeSchema.options)('checks %s on all three public asset outputs', licenseType => {
-    const { id, code, title, whySaved, mediaType, spaceType, status, useTags, styleTags } = asset
-    const summary = { id, code, title, whySaved, mediaType, spaceType, status, useTags, styleTags, licenseType }
+    const { id, code, title, whySaved, mediaType, origin, spaceType, status, useTags, styleTags } = asset
+    const summary = { id, code, title, whySaved, mediaType, origin, spaceType, status, useTags, styleTags, licenseType }
     const allowed = licenseType !== 'CONFIDENTIAL'
     expect(C.McpSearchAssetsOutputSchema.safeParse({ items: [summary], nextCursor: null }).success).toBe(allowed)
     expect(C.McpGetAssetOutputSchema.safeParse({
@@ -499,5 +510,28 @@ describe('credentials, settings and invalidation events', () => {
       expect(C.AuditEventInputSchema.safeParse({ ...audit, metadata: payload }).success).toBe(false)
       expect(C.DomainEventSchema.safeParse({ ...event, payload }).success).toBe(false)
     }
+  })
+
+  it('allows universal AI-deliverable capture specs on any media while keeping motion timing fields UI_MOTION-only', () => {
+    const universal = { specPoints: ['45° soft key light'], askAi: 'Keep soft directional key light', keepTiming: true, captureRangeMs: { startMs: 400, endMs: 2200 } }
+    expect(C.CreateAssetRequestSchema.safeParse({ sourceUrl: 'https://example.org/shot', mediaType: 'VIDEO', motionParams: universal }).success).toBe(true)
+    expect(C.CreateAssetRequestSchema.safeParse({ sourceUrl: 'https://example.org/pic', mediaType: 'IMAGE', motionParams: { specPoints: ['16:9'], askAi: 'Clean framing' } }).success).toBe(true)
+    expect(C.CreateAssetRequestSchema.safeParse({ sourceUrl: 'https://example.org/shot', mediaType: 'VIDEO', motionParams: { durationMs: 300 } }).success).toBe(false)
+    expect(C.CaptureRangeSchema.safeParse({ startMs: 1200, endMs: 1200 }).success).toBe(false)
+  })
+
+  it('validates taxonomy curation, confusable relations, and proposal segment boundaries', () => {
+    expect(C.ProposeTechniqueRequestSchema.safeParse({
+      domainId: id, nameZh: '微阻尼弹簧', demoAssetId: id, sourceAssetId: id, segmentStartMs: 200, segmentEndMs: 1400,
+    }).success).toBe(true)
+    expect(C.ProposeTechniqueRequestSchema.safeParse({
+      domainId: id, nameZh: '微阻尼弹簧', segmentStartMs: 1400, segmentEndMs: 200,
+    }).success).toBe(false)
+    expect(C.UpdateTechniqueRequestSchema.safeParse({}).success).toBe(false)
+    expect(C.UpdateTechniqueRequestSchema.safeParse({
+      aliasesZh: ['微弹'], confusableRelations: [{ relatedTechniqueId: techniqueId, comparisonNoteZh: '阻尼更高' }],
+    }).success).toBe(true)
+    expect(C.ConfusableRelationInputSchema.safeParse({ relatedTechniqueId: techniqueId }).success).toBe(false)
+    expect(C.SetTechniqueDemoRequestSchema.safeParse({ assetId: null }).success).toBe(true)
   })
 })

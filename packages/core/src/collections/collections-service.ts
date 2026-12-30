@@ -69,7 +69,7 @@ export async function listCollections(db: GlimDbOrTx, actor: ActorContext, asset
     .leftJoin(collectionItems, eq(collectionItems.collectionId, collections.id))
     .leftJoin(assets, and(eq(assets.id, collectionItems.assetId), buildReadableAssetsWhere(actor)))
     .where(and(visible(actor), contains ? inArray(collections.id, contains) : undefined))
-    .groupBy(collections.id).orderBy(desc(collections.isFavorite), desc(collections.updatedAt), collections.id)
+    .groupBy(collections.id).orderBy(desc(collections.isFavorite), desc(collections.isPinned), desc(collections.updatedAt), collections.id)
   return rows.map(row => collectionDto(row.collection, row.itemCount))
 }
 

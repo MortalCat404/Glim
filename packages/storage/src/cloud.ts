@@ -9,7 +9,7 @@ import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCom
   PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import OSS from 'ali-oss'
-import { type ByteRange, type ObjectInfo, type ObjectStream, rangeHeader, type StorageDriver,
+import { type ByteRange, type CopyOptions, type ObjectInfo, type ObjectStream, rangeHeader, type StorageDriver,
   StreamingDriver, type TempUploadParams, ttl, uploadTarget } from './driver.js'
 import { checkedKey } from './keys.js'
 
@@ -147,9 +147,10 @@ export class S3StorageDriver extends StreamingDriver implements StorageDriver {
     return { etag: res.ETag ?? '', sizeBytes: length }
   }
 
-  async copyObject(sourceKey: string, destKey: string) {
+  async copyObject(sourceKey: string, destKey: string, options?: CopyOptions) {
     const res = await this.origin.send(new CopyObjectCommand({
       ...this.object(destKey), CopySource: `${this.bucket}/${checkedKey(sourceKey)}`,
+      CopySourceIfMatch: options?.ifMatch,
       MetadataDirective: 'REPLACE', ContentType: 'application/octet-stream',
     }))
     return { etag: res.CopyObjectResult?.ETag ?? '' }
@@ -166,13 +167,24 @@ export class S3StorageDriver extends StreamingDriver implements StorageDriver {
 }
 
 type Headers = Record<string, string>
+// ali-oss 6.23 copy() prefixes every supplied header and retains the original.
+// Use the same signed XML transport directly to condition only the source.
+interface OssCopyClient {
+  _getSourceName(key: string): string
+  request(params: {
+    method: 'PUT'; object: string; bucket: string; headers: Headers; xmlResponse: true; successStatuses: [200]
+  }): Promise<{ data: { ETag?: string } }>
+}
+
 export class AliyunOssStorageDriver extends StreamingDriver implements StorageDriver {
   readonly driver = 'aliyun-oss'
   private readonly browser: OSS
   private readonly origin: OSS
+  private readonly bucket: string
 
   constructor(c: OssConfig) {
     super()
+    this.bucket = c.bucket
     const client = (url: string) => new OSS({
       region: c.region, bucket: c.bucket, endpoint: endpoint(url, c.allowInsecureHttp), authorizationV4: true,
       accessKeyId: c.accessKeyId, accessKeySecret: c.accessKeySecret,
@@ -212,10 +224,18 @@ export class AliyunOssStorageDriver extends StreamingDriver implements StorageDr
       sizeBytes: length ?? metadata((await this.headObject(key))?.sizeBytes).sizeBytes }
   }
 
-  async copyObject(sourceKey: string, destKey: string) {
-    // Empty metadata requests REPLACE. The SDK's declaration assumes app-specific uid/pid fields.
-    const { data } = await this.origin.copy(checkedKey(destKey), checkedKey(sourceKey), { meta: {} as OSS.UserMeta })
-    return { etag: data.etag }
+  async copyObject(sourceKey: string, destKey: string, options?: CopyOptions) {
+    const client = this.origin as OSS & OssCopyClient
+    const { data } = await client.request({
+      method: 'PUT', bucket: this.bucket, object: checkedKey(destKey), xmlResponse: true, successStatuses: [200],
+      headers: {
+        'x-oss-copy-source': client._getSourceName(checkedKey(sourceKey)),
+        'x-oss-metadata-directive': 'REPLACE',
+        ...(options?.ifMatch && { 'x-oss-copy-source-if-match': options.ifMatch }),
+      },
+    })
+    if (!data?.ETag) throw new Error('Invalid OSS copy response')
+    return { etag: data.ETag }
   }
 
   async deleteObject(key: string) {

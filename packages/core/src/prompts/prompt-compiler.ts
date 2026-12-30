@@ -66,8 +66,15 @@ const zhLicenses: Record<AssetDto['licenseType'], string> = {
   INTERNAL_ORIGINAL: '内部原创', COMMERCIAL: '可商用素材', EXTERNAL_INSPIRATION: '外部参考·仅灵感', CONFIDENTIAL: '保密',
 }
 const zhDomains: Record<DomainSlug, string> = {
-  camera_movement: '运镜', lighting: '光线', composition: '构图', color: '色彩', motion: '动效',
-  editing: '剪辑', typography: '排版',
+  motion: '动态图形', web_interaction: '网页交互', camera_movement: '运镜与剪辑', lighting: '摄影光色',
+  art_style: '画风材质', diagram: '图解图表', composition: '构图', color: '色彩',
+  editing: '剪辑', typography: '排版', ui_component: 'UI 组件',
+}
+const enDomains: Record<DomainSlug, string> = {
+  motion: 'motion graphics', web_interaction: 'web interaction', camera_movement: 'camera & editing',
+  lighting: 'photo & lighting', art_style: 'art styles & shaders', diagram: 'diagrams & charts',
+  composition: 'composition', color: 'color', editing: 'editing', typography: 'typography',
+  ui_component: 'UI components',
 }
 
 function seconds(ms: number) {
@@ -93,7 +100,22 @@ export function assemblePrompt(input: CompilePromptRequest, references: Referenc
     const label = '#' + asset.code
     const license = english ? asset.licenseType : zhLicenses[asset.licenseType]
     sources.push([label, asset.title, license, code && specUrl(appOrigin, asset.id)].filter(Boolean).join(' · '))
-    const details = dimensions.map(slug => english ? slug.replaceAll('_', ' ') : zhDomains[slug])
+    const details = dimensions.map(slug => english ? enDomains[slug] : zhDomains[slug])
+    const params = asset.motionParams
+    if (target !== 'COLLEAGUE' && params) {
+      if (params.captureRangeMs && target !== 'IMAGE_GEN') {
+        details.push(`${english ? 'Capture range' : '截取区间'}: ${seconds(params.captureRangeMs.startMs)}–${seconds(params.captureRangeMs.endMs)}`)
+      }
+      if (params.specPoints?.length) {
+        details.push(`${english ? 'Measured specs' : '实测规格'}: ${params.specPoints.join('; ')}`)
+      }
+      if (params.keepTiming && target !== 'IMAGE_GEN') {
+        details.push(english ? 'Preserve exact timing & easing parameters' : '严格保持时间轴与缓动参数')
+      }
+      if (params.askAi) {
+        details.push(`${english ? 'Adaptation cue' : 'AI 改写指令'}: ${params.askAi}`)
+      }
+    }
     for (const { annotation: a, technique: t } of selected) {
       const en = english || target === 'VIDEO_GEN'
       const time = a.startMs != null && a.endMs != null ? `${seconds(a.startMs)}–${seconds(a.endMs)}` : ''
@@ -108,11 +130,17 @@ export function assemblePrompt(input: CompilePromptRequest, references: Referenc
         target !== 'IMAGE_GEN' && a.motionParams && JSON.stringify(a.motionParams),
       ].filter(Boolean).join(' '))
     }
-    if (target !== 'COLLEAGUE' && (dimensions.includes('motion') || (code && !item.borrow && !item.annotationIds))) {
-      if (asset.motionParams) details.push(JSON.stringify(asset.motionParams))
+    if (target !== 'COLLEAGUE' && (dimensions.includes('motion') || dimensions.includes('web_interaction')
+      || (code && !item.borrow && !item.annotationIds))) {
+      if (asset.motionParams) {
+        const { specPoints: _sp, askAi: _ai, keepTiming: _kt, captureRangeMs: _cr, ...numericParams } = asset.motionParams
+        if (Object.keys(numericParams).length) details.push(JSON.stringify(numericParams))
+      }
       if (asset.motionIdea) details.push(JSON.stringify(asset.motionIdea))
     }
-    if (dimensions.includes('color') && asset.dominantColors.length) details.push(asset.dominantColors.join(', '))
+    if ((dimensions.includes('color') || dimensions.includes('lighting')) && asset.dominantColors.length) {
+      details.push(asset.dominantColors.join(', '))
+    }
     if (!details.length) {
       details.push(item.borrow || item.annotationIds ? (english ? 'Context only' : '仅作背景')
         : asset.whySaved || (english ? 'Overall visual direction' : '整体视觉方向'))

@@ -50,6 +50,10 @@ export const CompleteUploadResponseSchema = z.strictObject({
   duplicates: z.array(DuplicateMatchDtoSchema),
 })
 
+export const SetAssetCoverRequestSchema = z.strictObject({
+  sessionId: id,
+})
+
 export const UploadSessionDtoSchema = InitUploadRequestSchema.safeExtend({
   id,
   ownerId: userId,
@@ -65,4 +69,5 @@ export type InitUploadRequest = z.infer<typeof InitUploadRequestSchema>
 export type InitUploadResponse = z.infer<typeof InitUploadResponseSchema>
 export type CompleteUploadRequest = z.infer<typeof CompleteUploadRequestSchema>
 export type CompleteUploadResponse = z.infer<typeof CompleteUploadResponseSchema>
+export type SetAssetCoverRequest = z.infer<typeof SetAssetCoverRequestSchema>
 export type UploadSessionDto = z.infer<typeof UploadSessionDtoSchema>

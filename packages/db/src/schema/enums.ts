@@ -8,6 +8,7 @@ export const licenseType = pgEnum('license_type', [
   'INTERNAL_ORIGINAL', 'COMMERCIAL', 'EXTERNAL_INSPIRATION', 'CONFIDENTIAL',
 ])
 export const mediaType = pgEnum('media_type', ['IMAGE', 'VIDEO', 'UI_MOTION'])
+export const assetOrigin = pgEnum('asset_origin', ['TEAM', 'SEED'])
 export const motionEntryKind = pgEnum('motion_entry_kind', ['CODE', 'RECORDING', 'IDEA'])
 export const assetStatus = pgEnum('asset_status', ['ACTIVE', 'ARCHIVED'])
 export const processState = pgEnum('process_state', ['PENDING', 'PROCESSING', 'READY', 'FAILED'])
@@ -28,6 +29,7 @@ export const promptTarget = pgEnum('prompt_target', [
 export const locale = pgEnum('locale', ['zh-CN', 'en'])
 export const domainSlug = pgEnum('domain_slug', [
   'camera_movement', 'lighting', 'composition', 'color', 'motion', 'editing', 'typography',
+  'ui_component', 'art_style', 'diagram', 'web_interaction',
 ])
 export const auditAction = pgEnum('audit_action', [
   'SIGN_IN', 'SIGN_OUT', 'INVITE_CREATE', 'INVITE_REVOKE', 'INVITE_ACCEPT', 'PASSWORD_RESET_CREATE',

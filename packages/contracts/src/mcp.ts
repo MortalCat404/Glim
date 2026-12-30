@@ -4,7 +4,7 @@ import {
 } from './assets.js'
 import { CitationDtoSchema, RecordCitationRequestSchema } from './collections.js'
 import {
-  DomainSlugSchema, LicenseTypeSchema, LocaleSchema, MediaTypeSchema, type McpScope,
+  AssetOriginSchema, DomainSlugSchema, LicenseTypeSchema, LocaleSchema, MediaTypeSchema, type McpScope,
 } from './enums.js'
 import { assetCode, fraction, id, tags, text } from './internal.js'
 import { CompilePromptRequestSchema, CompilePromptResponseSchema } from './prompts.js'
@@ -39,7 +39,7 @@ const publicAsset = AssetDtoSchema.extend({
   licenseType: z.enum(['INTERNAL_ORIGINAL', 'COMMERCIAL', 'EXTERNAL_INSPIRATION']),
 })
 const assetSummary = publicAsset.pick({
-  id: true, code: true, title: true, whySaved: true, mediaType: true, licenseType: true,
+  id: true, code: true, title: true, whySaved: true, mediaType: true, origin: true, licenseType: true,
   spaceType: true, status: true, useTags: true, styleTags: true,
 })
 
@@ -47,6 +47,7 @@ export const McpSearchAssetsInputSchema = z.strictObject({
   ...page,
   query: text.optional(),
   mediaType: MediaTypeSchema.optional(),
+  origin: AssetOriginSchema.optional(),
   licenseType: LicenseTypeSchema.optional(),
   domains: z.array(DomainSlugSchema).optional(),
   techniqueIds: z.array(id).optional(),

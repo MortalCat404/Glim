@@ -1,3 +1,5 @@
+// Local development & testing IMAGE/VIDEO fixtures (NOT part of the official public seed pack).
+// Seeded only on demand with origin='TEAM' via `pnpm --filter @glim/db db:seed:local`.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -6,7 +8,7 @@ import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { MediaVariant } from '@glim/contracts'
-import { seedId, techniqueFor } from './catalog.js'
+import { retiredTechniqueFor, seedId, techniqueFor } from '../public/catalog.js'
 
 const width = 768, height = 432, fps = 20, frames = 40
 const ink = 0x11152c, dusk = 0x353969, iris = 0x817bee, mint = 0x6aebce
@@ -185,19 +187,24 @@ function plaza(s: Scene, move: 'push' | 'zoom' | 'orbit', t: number) {
   }
 }
 
-function scene(id: number, technique: number, title: string, colors: number[], draw: (s: Scene, t: number) => void) {
-  const item = techniqueFor(`T-${technique}`)
+function scene(id: number, technique: number, title: string, colors: number[], draw: (s: Scene, t: number) => void, retired = false) {
+  const code = `T-${technique}`
+  const item = retired ? retiredTechniqueFor(code) : techniqueFor(code)
   const video = item.domainSlug === 'camera_movement' || item.domainSlug === 'editing'
   return {
-    id: seedId(`A-${id}`), code: `A-${id}`, techniqueCode: item.code, title, whySaved: item.summaryZh,
+    id: seedId(`A-${id}`), code: `A-${id}`,
+    techniqueCodes: retired ? [] as string[] : [item.code],
+    ...(retired ? { retiredTechniqueCode: item.code } : {}),
+    primaryDemo: false,
+    title, whySaved: item.summaryZh,
     mediaType: video ? 'VIDEO' as const : 'IMAGE' as const, draw,
     useTags: [item.domainSlug], styleTags: ['geometric', ...item.rhythmTags],
     dominantColors: colors.map(c => '#' + c.toString(16).padStart(6, '0')),
-    licenseType: 'INTERNAL_ORIGINAL' as const, licenseInfo: 'Glim Public Seed · Apache-2.0', sourceUrl: null,
+    licenseType: 'INTERNAL_ORIGINAL' as const, licenseInfo: 'Glim Local Test Fixture · Apache-2.0', sourceUrl: null,
   }
 }
 
-export const PUBLIC_MEDIA_DEMOS = [
+export const LOCAL_TEST_MEDIA_DEMOS = [
   scene(1025, 13, '暗颊三角 · Portrait', [ink, coral, gold], s => portrait(s, 'triangle')),
   scene(1026, 14, '日轮剪影 · Halo', [ink, cream, coral], s => portrait(s, 'silhouette')),
   scene(1027, 15, '薄荷棱光 · Prism', [ink, dusk, mint], s => {
@@ -209,11 +216,11 @@ export const PUBLIC_MEDIA_DEMOS = [
   }),
   scene(1028, 17, '一半明暗 · Split', [ink, coral, gold], s => portrait(s, 'split')),
   scene(1029, 20, '入夜之前 · Twilight', [0x263286, ink, gold], s => city(s, true)),
-  scene(1030, 23, '三分海岸 · Red sail', [iris, dusk, coral], s => coast(s, false)),
-  scene(1031, 24, '镜面长廊 · Axis', [ink, iris, mint], s => corridor(s, 384)),
-  scene(1032, 25, '引向远灯 · Rails', [ink, iris, gold], s => corridor(s, 535)),
+  scene(1030, 23, '三分海岸 · Red sail', [iris, dusk, coral], s => coast(s, false), true),
+  scene(1031, 24, '镜面长廊 · Axis', [ink, iris, mint], s => corridor(s, 384), true),
+  scene(1032, 25, '引向远灯 · Rails', [ink, iris, gold], s => corridor(s, 535), true),
   scene(1033, 33, '青夜橙窗 · After hours', [0x075563, 0xff8c46, ink], s => city(s, false)),
-  scene(1034, 34, '褪色帆影 · Postcard', [0xa6b4aa, 0xc38b76, 0x647b7a], s => coast(s, true)),
+  scene(1034, 34, '褪色帆影 · Postcard', [0xa6b4aa, 0xc38b76, 0x647b7a], s => coast(s, true), true),
   scene(1035, 35, '白瓷晨光 · Porcelain', [0xfbf5ef, 0xd4cdd2, cream], s => pottery(s, true)),
   scene(1036, 36, '夜半茶烟 · Steam', [ink, dusk, gold], s => pottery(s, false)),
   scene(1037, 41, '霓虹落日 · Grid', [0x291351, coral, mint], neon),
@@ -225,7 +232,7 @@ export const PUBLIC_MEDIA_DEMOS = [
     const beat = Math.floor(t * 4)
     s.sky([iris, ink, coral, dusk][beat]!, dusk)
     for (let i = 0; i <= beat; i++) s.disk(384 + (i - beat / 2) * 165, 216, 73 - (t * 4 % 1) * 12, gold)
-  }),
+  }, true),
   scene(1043, 59, '日轮与唱片 · Match', [ink, coral, gold], (s, t) => {
     s.sky(t < .5 ? iris : gold, coral)
     if (t < .5) {
@@ -253,7 +260,7 @@ export const PUBLIC_MEDIA_DEMOS = [
   }),
 ]
 
-type Demo = typeof PUBLIC_MEDIA_DEMOS[number]
+type Demo = typeof LOCAL_TEST_MEDIA_DEMOS[number]
 type Variant = Exclude<MediaVariant, 'original' | 'vlm_grid'>
 type Stored = { storageKey: string; sizeBytes: number; sha256: string }
 type Manifest = Partial<Record<Variant, Stored>>
@@ -325,7 +332,7 @@ async function render(root: string, demo: Demo, nativeWebp: boolean) {
   const count = video ? frames : 1
   const poster = Math.floor(count / 2)
   const ext = video ? 'mp4' : 'png'
-  const dir = await mkdtemp(join(root, '.glim-public-'))
+  const dir = await mkdtemp(join(root, '.glim-local-fixture-'))
   let phash = ''
   function* raw() {
     for (let i = 0; i < count; i++) {
@@ -342,7 +349,7 @@ async function render(root: string, demo: Demo, nativeWebp: boolean) {
   ]
   const variants: Variant[] = ['thumb_480', 'thumb_640', 'poster']
   try {
-    const beat = asset.techniqueCode === 'T-58'
+    const beat = asset.code === 'A-1042'
     if (beat) {
       await writeFile(join(dir, 'beat.pcm'), beatTrack())
       args.push('-protocol_whitelist', 'file', '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', 'beat.pcm')
@@ -401,18 +408,18 @@ async function render(root: string, demo: Demo, nativeWebp: boolean) {
   }
 }
 
-export async function generateMediaDemos(root: string) {
-  if (!root.trim()) throw new Error('Set LOCAL_STORAGE_ROOT or pass --storage-root for media')
+export async function generateLocalTestMediaDemos(root: string) {
+  if (!root.trim()) throw new Error('Set LOCAL_STORAGE_ROOT or pass --storage-root for local test media')
   await mkdir(root, { recursive: true })
   const encoders = await encode(root, ['-encoders'])
   const nativeWebp = /\blibwebp\b/.test(encoders)
   if (!/\blibx264\b/.test(encoders) || !(nativeWebp || /\blibvpx\b/.test(encoders))) {
-    throw new Error('Media requires FFmpeg with libx264 and either libwebp or libvpx')
+    throw new Error('Local test media requires FFmpeg with libx264 and either libwebp or libvpx')
   }
   const generated = []
   // At most two encoders at a time, including while unwinding a failed batch.
-  for (let i = 0; i < PUBLIC_MEDIA_DEMOS.length; i += 2) {
-    const batch = await Promise.allSettled(PUBLIC_MEDIA_DEMOS.slice(i, i + 2).map(d => render(root, d, nativeWebp)))
+  for (let i = 0; i < LOCAL_TEST_MEDIA_DEMOS.length; i += 2) {
+    const batch = await Promise.allSettled(LOCAL_TEST_MEDIA_DEMOS.slice(i, i + 2).map(d => render(root, d, nativeWebp)))
     for (const result of batch) {
       if (result.status === 'rejected') throw result.reason
       generated.push(result.value)

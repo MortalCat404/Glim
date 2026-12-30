@@ -72,3 +72,64 @@ it('only adds Better Auth tables and binds both opaque token types to grants', (
     expect(rollback.indexOf(`"oauth_${kind}_tokens"`)).toBeLessThan(rollback.indexOf('"sessions"'))
   }
 })
+
+it('expands domain_slug to ten domains with a clean non-CASCADE rollback', () => {
+  const domainUp = read('0002_domain_expansion.sql')
+  const domainDown = read('0002_domain_expansion.down.sql')
+  const latest = JSON.parse(read('meta/0002_snapshot.json'))
+  const journal = JSON.parse(read('meta/_journal.json'))
+  expect(latest.prevId).toBe(JSON.parse(read('meta/0001_snapshot.json')).id)
+  expect(latest.enums['public.domain_slug'].values).toEqual([
+    'camera_movement', 'lighting', 'composition', 'color', 'motion', 'editing', 'typography',
+    'ui_component', 'art_style', 'diagram',
+  ])
+  expect(domainUp).toContain("ADD VALUE 'ui_component'")
+  expect(domainUp).toContain("ADD VALUE 'art_style'")
+  expect(domainUp).toContain("ADD VALUE 'diagram'")
+  expect(domainDown).toContain(`WHERE created_at = ${journal.entries[2].when};`)
+  expect(domainDown).not.toMatch(/\bCASCADE\b/i)
+})
+
+it('adds web_interaction to domain_slug with a clean non-CASCADE rollback', () => {
+  const webUp = read('0003_web_interaction_domain.sql')
+  const webDown = read('0003_web_interaction_domain.down.sql')
+  const latest = JSON.parse(read('meta/0003_snapshot.json'))
+  const journal = JSON.parse(read('meta/_journal.json'))
+  expect(latest.prevId).toBe(JSON.parse(read('meta/0002_snapshot.json')).id)
+  expect(latest.enums['public.domain_slug'].values).toEqual([
+    'camera_movement', 'lighting', 'composition', 'color', 'motion', 'editing', 'typography',
+    'ui_component', 'art_style', 'diagram', 'web_interaction',
+  ])
+  expect(webUp).toContain("ADD VALUE 'web_interaction'")
+  expect(webDown).toContain(`WHERE created_at = ${journal.entries[3].when};`)
+  expect(webDown).not.toMatch(/\bCASCADE\b/i)
+})
+
+it('adds asset_origin enum, column and index with a clean non-CASCADE rollback', () => {
+  const originUp = read('0004_asset_origin.sql')
+  const originDown = read('0004_asset_origin.down.sql')
+  const latest = JSON.parse(read('meta/0004_snapshot.json'))
+  const journal = JSON.parse(read('meta/_journal.json'))
+  expect(latest.prevId).toBe(JSON.parse(read('meta/0003_snapshot.json')).id)
+  expect(latest.enums['public.asset_origin'].values).toEqual(['TEAM', 'SEED'])
+  expect(originUp).toContain(`CREATE TYPE "public"."asset_origin" AS ENUM('TEAM', 'SEED');`)
+  expect(originUp).toContain(`ADD COLUMN "origin" "asset_origin" DEFAULT 'TEAM' NOT NULL;`)
+  expect(originUp).toContain('INDEX "assets_origin_idx"')
+  expect(originDown).toContain(`WHERE created_at = ${journal.entries[4].when};`)
+  expect(originDown).not.toMatch(/\bCASCADE\b/i)
+})
+
+it('adds only the two partial asset search indexes and rolls both back independently', () => {
+  const indexes = read('0005_asset_search_indexes.sql')
+  const rollback = read('0005_asset_search_indexes.down.sql')
+  const journal = JSON.parse(read('meta/_journal.json'))
+  expect(JSON.parse(read('meta/0005_snapshot.json')).prevId).toBe(JSON.parse(read('meta/0004_snapshot.json')).id)
+  expect(indexes.split('--> statement-breakpoint').map(s => s.trim())).toEqual([
+    'CREATE INDEX "assets_source_domain_idx" ON "assets" USING btree ("source_domain") WHERE "assets"."source_domain" IS NOT NULL;',
+    'CREATE INDEX "assets_unindexed_search_idx" ON "assets" USING btree ("id") WHERE "assets"."search_vector" IS NULL;',
+  ])
+  expect(rollback).toContain('DROP INDEX IF EXISTS "public"."assets_source_domain_idx";')
+  expect(rollback).toContain('DROP INDEX IF EXISTS "public"."assets_unindexed_search_idx";')
+  expect(rollback).toContain(`WHERE created_at = ${journal.entries[5].when};`)
+  expect(rollback).not.toMatch(/\bCASCADE\b/i)
+})

@@ -51,14 +51,39 @@ type Address = { address: string; family: number }
 type Resolve = (host: string) => Promise<Address[]>
 const resolveAll: Resolve = host => lookup(host, { all: true })
 
-export async function validateExternalUrl(input: string | URL, resolve: Resolve = resolveAll) {
-  const raw = input.toString()
+// Only loopback, RFC 1918 and IPv6 ULA may supplement public addresses on a
+// configured probe. This excludes IPv4 link-local metadata, including mapped forms.
+const localProbeV4 = new BlockList()
+const localProbeV6 = new BlockList()
+localProbeV4.addSubnet('127.0.0.0', 8)
+localProbeV4.addSubnet('10.0.0.0', 8)
+localProbeV4.addSubnet('172.16.0.0', 12)
+localProbeV4.addSubnet('192.168.0.0', 16)
+localProbeV6.addAddress('::1', 'ipv6')
+localProbeV6.addSubnet('fc00::', 7, 'ipv6')
+const metadata = new BlockList()
+metadata.addAddress('fd00:ec2::254', 'ipv6')
+
+function isLocalProbeAddress({ address, family }: Address) {
+  if (family === 4) return localProbeV4.check(address, 'ipv4')
+  return family === 6 && !address.includes('%') &&
+    localProbeV6.check(address, 'ipv6') && !metadata.check(address, 'ipv6')
+}
+
+export function validateExternalUrl(input: string | URL, resolve: Resolve = resolveAll) {
+  return validateTarget(input.toString(), resolve)
+}
+
+async function validateTarget(raw: string, resolve: Resolve, selfHostedOrigin?: string) {
   const url = URL.parse(raw)
-  if (!url || !isPublicHttpUrl(url, raw)) throw new ExternalUrlBlockedError()
+  if (!url) throw new ExternalUrlBlockedError()
+  const selfHosted = url.origin === selfHostedOrigin && /^https?:$/.test(url.protocol) && !url.username && !url.password
+  if (!selfHosted && !isPublicHttpUrl(url, raw)) throw new ExternalUrlBlockedError()
   const host = url.hostname.replace(/^\[|\]$|\.$/g, '')
   const family = isIP(host)
   const addresses = family ? [{ address: host, family }] : await resolve(domainToASCII(host))
-  if (!addresses.length || addresses.some(a => a.family !== isIP(a.address) || isPrivateOrReservedIp(a.address))) {
+  if (!addresses.length || addresses.some(a => a.family !== isIP(a.address) ||
+    (isPrivateOrReservedIp(a.address) && !(selfHosted && isLocalProbeAddress(a))))) {
     throw new ExternalUrlBlockedError()
   }
   return { url, pinned: addresses[0]! }
@@ -78,14 +103,14 @@ function requestOnce(url: URL, pinned: Address, signal: AbortSignal, bearer?: st
 }
 
 type Download = { maxBytes?: number; timeoutMs?: number }
-type Probe = { statusOnly: true; bearer?: string; timeoutMs: number }
+type Probe = { statusOnly: true; bearer?: string; timeoutMs: number; selfHostedOrigin?: string }
 type Send = (url: URL, pinned: Address, signal: AbortSignal) => Promise<IncomingMessage>
 
 export function fetchExternalUrl(input: string, options: Probe): Promise<number>
 export function fetchExternalUrl(input: string, options?: Download, resolve?: Resolve, request?: Send): Promise<Buffer>
 export async function fetchExternalUrl(input: string, options: Download | Probe = {},
   resolve: Resolve = resolveAll, request: Send = requestOnce): Promise<Buffer | number> {
-  const probe = 'statusOnly' in options ? options : null
+  const probe = 'statusOnly' in options && options.statusOnly ? options : null
   const maxBytes = ('maxBytes' in options ? options.maxBytes : undefined) ?? 20 * 1024 * 1024
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new RangeError('Invalid byte limit')
   const signal = AbortSignal.timeout(options.timeoutMs ?? 15_000)
@@ -93,7 +118,7 @@ export async function fetchExternalUrl(input: string, options: Download | Probe 
     signal.addEventListener('abort', () => reject(new DOMException('Fetch timeout', 'TimeoutError')), { once: true }))
   let next = input
   for (let hops = 0; hops <= 3; hops++) {
-    const { url, pinned } = await Promise.race([validateExternalUrl(next, resolve), aborted])
+    const { url, pinned } = await Promise.race([validateTarget(next, resolve, probe?.selfHostedOrigin), aborted])
     signal.throwIfAborted()
     const pending = probe ? requestOnce(url, pinned, signal, probe.bearer) : request(url, pinned, signal)
     const response: IncomingMessage = await Promise.race([pending, aborted])

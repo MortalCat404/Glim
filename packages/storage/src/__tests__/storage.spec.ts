@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { buffer } from 'node:stream/consumers'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AliyunOssStorageDriver, derivativeAssetKey, LocalStorageDriver, originalAssetKey,
   S3StorageDriver, tempUploadKey } from '../index.js'
 
@@ -66,7 +66,9 @@ describe('private local object store', () => {
     const part = await driver.getObjectStream(key, { start: 1, end: 999 })
     expect(part.range).toEqual({ start: 1, end: data.length - 1 })
     expect(await buffer(part.stream)).toEqual(data.subarray(1))
-    await driver.copyObject(key, dest)
+    await expect(driver.copyObject(key, dest, { ifMatch: 'stale' })).rejects.toMatchObject({ status: 412 })
+    expect(await driver.headObject(dest)).toBeNull()
+    await driver.copyObject(key, dest, { ifMatch: result.etag })
     await expect(driver.putObject(key, data, '')).rejects.toThrow()
     await expect(driver.copyObject(key, dest)).rejects.toThrow()
     const file = join(root, 'copy')
@@ -91,6 +93,32 @@ describe('private local object store', () => {
 
 const config = { bucket: 'glim-test', accessKeyId: randomUUID(), endpoint: 'https://public.example.org',
   internalEndpoint: 'https://internal.example.org' }
+
+it('sends the inspected ETag as an S3 source condition', async () => {
+  const driver = new S3StorageDriver({ ...config, secretAccessKey: randomUUID(), region: 'us-east-1' })
+  const send = vi.fn().mockResolvedValue({ CopyObjectResult: { ETag: '"new"' } })
+  driver['origin'].send = send
+  await expect(driver.copyObject(key, dest, { ifMatch: '"source"' })).resolves.toEqual({ etag: '"new"' })
+  expect(send.mock.calls[0]![0].input).toMatchObject({
+    CopySource: `${config.bucket}/${key}`, Key: dest, CopySourceIfMatch: '"source"', MetadataDirective: 'REPLACE',
+  })
+})
+
+it('signs only the OSS source precondition, with no destination or double-prefixed header', async () => {
+  const driver = new AliyunOssStorageDriver({ ...config, accessKeySecret: randomUUID(), region: 'oss-cn-hangzhou' })
+  // Stub only the wire transport so the real SDK builds and signs the request.
+  const request = vi.fn().mockResolvedValue({ status: 200, headers: {},
+    data: Buffer.from('<CopyObjectResult><ETag>"new"</ETag></CopyObjectResult>') })
+  Object.assign(driver['origin'], { urllib: { request } })
+  await expect(driver.copyObject(key, dest, { ifMatch: '"source"' })).resolves.toEqual({ etag: '"new"' })
+  const [url, params] = request.mock.calls[0]!
+  expect(new URL(url).pathname).toBe('/' + dest)
+  expect(params.method).toBe('PUT')
+  expect(params.headers['x-oss-copy-source']).toBe(`/${config.bucket}/${encodeURIComponent(key)}`)
+  expect(params.headers['x-oss-metadata-directive']).toBe('REPLACE')
+  expect(Object.keys(params.headers).filter(key => /if-match/i.test(key))).toEqual(['x-oss-copy-source-if-match'])
+  expect(params.headers['x-oss-copy-source-if-match']).toBe('"source"')
+})
 it.each(['s3', 'aliyun-oss'])('requires HTTPS for both %s endpoints except opted-in local hosts', driver => {
   function create(overrides: { endpoint?: string; internalEndpoint?: string; allowInsecureHttp?: boolean }) {
     const options = { ...config, ...overrides }

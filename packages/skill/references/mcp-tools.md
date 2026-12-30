@@ -4,7 +4,7 @@ Use the UUID returned by Glim for every ID. A display code is for attribution. F
 
 | Tool | Required scope | Input · 入参 | Output · 返回 |
 | --- | --- | --- | --- |
-| `search_assets` | `glim:read` | Page, `query?`, `mediaType?`, `licenseType?`, `domains?`, `techniqueIds?`, `excludeTechniqueIds?`, `useTags?`, `styleTags?` | `items` of active non-confidential team summaries and `nextCursor` |
+| `search_assets` | `glim:read` | Page, `query?`, `mediaType?`, `origin?`, `licenseType?`, `domains?`, `techniqueIds?`, `excludeTechniqueIds?`, `useTags?`, `styleTags?` | `items` of active non-confidential team summaries and `nextCursor` |
 | `get_asset` | `glim:read` | `assetId` | `asset`, `markdown` with the reference spec |
 | `search_techniques` | `glim:read` | `query`, `domain?`, `locale?`, page | Active technique `items`, `nextCursor` |
 | `get_technique` | `glim:read` | `techniqueId` | `technique`, `relations` including confusable pairs, visible `demoAsset` summary or null |
@@ -21,7 +21,7 @@ Each suggestion needs `techniqueId` and `scopeType`. Use `WHOLE` without geometr
 
 ## Errors · 异常处理
 
-- On `ASSET_ARCHIVED`, show only the tombstone fields `id`, `code`, `status`, `archivedAt` and `archiveReason`. Never follow a replacement automatically.
+- For archived assets, `get_asset` and `record_citation` return `NOT_FOUND`. Only the Web API exposes an `ASSET_ARCHIVED` tombstone with `id`, `code`, `status`, `archivedAt` and `archiveReason`. Never follow a replacement automatically.
 - On `CONFIDENTIAL_BLOCKED`, stop processing the item. Treat `NOT_FOUND` as unavailable without probing for private records.
 - On `INSUFFICIENT_SCOPE`, explain the missing scope and let the user authorize it. A revoked grant needs fresh OAuth consent.
 - On `VALIDATION_ERROR`, compare the input to the current schema. On `IDEMPOTENCY_CONFLICT`, verify the original use and grant before recording any new citation.

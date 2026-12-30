@@ -55,14 +55,19 @@ export function taggingFixture(): Fixture {
       const statement = new PgDialect().sqlToQuery(query).sql
       if (statement.includes('pg_advisory_xact_lock')) locks.push(statement)
     },
-    select: (fields?: { spaceId?: unknown }) => ({
+    selectDistinct(fields: { nameZh: unknown }) { return db.select(fields) },
+    select: (fields?: { spaceId?: unknown; code?: unknown; nameZh?: unknown }) => ({
       from(table: unknown) {
         let rows: unknown[]
-        if (table === assets) rows = fields?.spaceId ? [{ spaceId: asset.spaceId }] :
+        if (table === assets && fields?.code) rows = [{ id: asset.id, code: 'A-1' }]
+        else if (table === assets) rows = fields?.spaceId ? [{ spaceId: asset.spaceId }] :
           [{ ...data, asset: { ...asset }, mode: settings.get('AI_ENGINE_MODE')?.value }]
         else if (table === systemSettings) rows = Array.from(settings, ([key, row]) => ({ key, ...row }))
         else if (table === users) rows = data.caller ? [data.caller] : []
         else if (table === techniques) rows = catalog.slice()
+        else if (table === annotations && fields?.nameZh) rows = catalog
+          .filter(t => notes.some(n => n.techniqueId === t.id && !n.rejectedAt))
+          .map(t => ({ ...t, assetId: asset.id, aliasesZh: [], aliasesEn: [] }))
         else if (table === annotations) rows = notes.filter(n => !n.rejectedAt)
         else if (table === assetVersions) rows = versions
         else rows = []

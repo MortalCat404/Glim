@@ -74,6 +74,21 @@ export function renderAssetMarkdownSpec({
   if (asset.licenseType === 'EXTERNAL_INSPIRATION') {
     out.push('', '## Inspiration-Only Guardrail', '', guardrail(locale))
   }
+  if (asset.motionParams?.specPoints?.length || asset.motionParams?.askAi || asset.motionParams?.keepTiming || asset.motionParams?.captureRangeMs) {
+    out.push('', '## Reproducible Specs & AI Guide')
+    if (asset.motionParams.captureRangeMs) {
+      out.push(`- Capture Range: ${asset.motionParams.captureRangeMs.startMs}ms–${asset.motionParams.captureRangeMs.endMs}ms`)
+    }
+    if (asset.motionParams.specPoints?.length) {
+      for (const bullet of asset.motionParams.specPoints) out.push(`- ${line(bullet)}`)
+    }
+    if (asset.motionParams.keepTiming) {
+      out.push('- Fidelity: Preserve exact timing and curve parameters')
+    }
+    if (asset.motionParams.askAi) {
+      out.push(`- How to ask an AI: ${line(asset.motionParams.askAi)}`)
+    }
+  }
   out.push('', '## Confirmed annotations')
   for (const { annotation: a, technique: t, domainSlug } of annotationsWithTechniques) {
     if (a.state !== 'CONFIRMED' || a.assetId !== asset.id || a.techniqueId !== t.id) continue

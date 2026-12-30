@@ -26,7 +26,7 @@ Use [the tool reference](references/mcp-tools.md) for exact fields, scopes and r
 
 ## 2. Reference retrieval and prompt compilation · 检索与提示词编译
 
-1. Separate positive intent, exclusions and domains. For “柔和侧光，避免快速剪辑”, look for soft side lighting in `lighting` and exclude fast cuts under `editing`. Resolve both labels to real IDs before filtering.
+1. Separate positive intent, exclusions and domains. For “柔和侧光，避免快速剪辑”, look for soft side lighting in `lighting` and exclude fast cuts under `camera_movement`. Resolve both labels to real IDs before filtering.
 2. Call `search_techniques` and inspect `get_technique` for definitions, demos and `CONFUSABLE` relations. Call `search_assets` with `techniqueIds`, `excludeTechniqueIds` and `domains` as needed. Check promising hits with `get_asset` for exact Markdown specs, license and confirmed annotations.
 3. Preserve `EXTERNAL_INSPIRATION` restrictions. Borrow general techniques and avoid copying distinctive source material. The catalog hides confidential assets and private drafts. If there are no matches, say so and identify the restrictive criteria. Never invent codes such as `#A-xxx` or silently substitute an archived item.
 4. Use `compose_reference_prompt` with the purpose, chosen items, what to borrow and what to avoid. Choose `VIDEO_GEN`, `IMAGE_GEN`, `CODE_AGENT`, `GENERAL_CHAT` or `COLLEAGUE`. Keep the warnings and preserve `// ref: glim #A-xxx` with the real returned code when writing code.

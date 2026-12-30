@@ -6,7 +6,7 @@ import {
 import { bit64, tsvector } from '../custom-types.js'
 import { createdAt, instant, type StoredMotionParams, textList, timestamps, uuidKey } from './common.js'
 import {
-  assetStatus, licenseType, mediaType, motionEntryKind, processState, spaceType,
+  assetOrigin, assetStatus, licenseType, mediaType, motionEntryKind, processState, spaceType,
   storageDriver, uploadSessionStatus,
 } from './enums.js'
 import { users } from './identity.js'
@@ -21,6 +21,7 @@ export const assets = pgTable('assets', {
   licenseType: licenseType('license_type').notNull().default('INTERNAL_ORIGINAL'),
   licenseInfo: text('license_info'),
   mediaType: mediaType('media_type').notNull(),
+  origin: assetOrigin('origin').notNull().default('TEAM'),
   title: text('title'),
   whySaved: text('why_saved'),
   sourceUrl: text('source_url'),
@@ -68,9 +69,12 @@ export const assets = pgTable('assets', {
   check('assets_sha256_check', sql`${t.sha256} IS NULL OR ${t.sha256} ~ '^[a-fA-F0-9]{64}$'`),
   index('assets_perm_public_idx').on(t.status, t.spaceType, t.licenseType, t.createdAt.desc()),
   index('assets_perm_owner_idx').on(t.ownerId, t.spaceType, t.status, t.createdAt.desc()),
+  index('assets_origin_idx').on(t.origin, t.status, t.createdAt.desc()),
   index('assets_space_status_idx').on(t.spaceId, t.status).where(sql`${t.spaceId} IS NOT NULL`),
   index('assets_sha256_idx').on(t.sha256).where(sql`${t.sha256} IS NOT NULL`),
   index('assets_source_url_idx').on(t.sourceUrl).where(sql`${t.sourceUrl} IS NOT NULL`),
+  index('assets_source_domain_idx').on(t.sourceDomain).where(sql`${t.sourceDomain} IS NOT NULL`),
+  index('assets_unindexed_search_idx').on(t.id).where(sql`${t.searchVector} IS NULL`),
   index('assets_search_vector_gin').using('gin', t.searchVector),
   index('assets_search_tokens_trgm_gin').using('gin', t.searchTokens.op('gin_trgm_ops')),
 ])

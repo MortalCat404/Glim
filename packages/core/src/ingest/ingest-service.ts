@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AssetDtoSchema, CreateAnnotationRequestSchema, CreateAssetRequestSchema, McpListInboxInputSchema,
-  McpSubmitDraftInputSchema, UpdateAssetRequestSchema, type ActorContext, type AnnotationDto, type AssetDto,
-  type AssetPolicyTarget, type CompleteUploadResponse, type CreateAnnotationRequest, type CreateAssetRequest,
-  type UpdateAssetRequest,
+  AssetDtoSchema, CreateAnnotationRequestSchema, CreateAssetRequestSchema, hasUiMotionOnlyParams,
+  McpListInboxInputSchema, McpSubmitDraftInputSchema, UpdateAssetRequestSchema, type ActorContext,
+  type AnnotationDto, type AssetDto, type AssetPolicyTarget, type CompleteUploadResponse,
+  type CreateAnnotationRequest, type CreateAssetRequest, type UpdateAssetRequest,
 } from '@glim/contracts'
 import {
   assets, assetVersions, domainEvents, spaces, uploadSessions, type GlimDbOrTx, type GlimTx,
@@ -13,7 +13,8 @@ import { buildMcpInboxAssetsWhere, buildReadableAssetsWhere, policyService } fro
 import { publicSource } from '../prompts/markdown-spec.js'
 import { activeAnnotations, audit, currentActor, insertNotes, readAsset, type Suggestion } from './annotations-service.js'
 import { nextAssetCode } from './asset-code.js'
-import { computeCompleteness, extractBasicSearchTokens, inferDefaultLicense } from './completeness.js'
+import { assetSearchFields } from './asset-search.js'
+import { computeCompleteness, inferDefaultLicense } from './completeness.js'
 import { findVisibleDuplicates, IngestError, normalizeSourceUrl, validateSourceUrlInput } from './dedupe.js'
 
 type Asset = typeof assets.$inferSelect
@@ -37,13 +38,15 @@ function assetDto(row: Asset, notes: AnnotationDto[]): AssetDto {
   })
 }
 
-function indexFields(input: Parameters<typeof computeCompleteness>[0] & { sourceUrl?: string | null | undefined },
-  notes: AnnotationDto[]) {
+type IndexInput = Parameters<typeof computeCompleteness>[0] & {
+  code: string; sourceUrl?: string | null | undefined
+}
+
+async function indexFields(tx: GlimTx, input: IndexInput, notes: AnnotationDto[]) {
   const sourceUrl = input.sourceUrl ? normalizeSourceUrl(input.sourceUrl) : null
   const sourceDomain = sourceUrl ? new URL(sourceUrl).hostname : null
-  const searchTokens = extractBasicSearchTokens({ ...input, sourceDomain })
-  return { sourceUrl, sourceDomain, searchTokens, searchVector: sql`to_tsvector('simple', ${searchTokens})`,
-    completeness: computeCompleteness(input, notes) }
+  const search = await assetSearchFields(tx, { ...input, sourceDomain }, notes[0]?.assetId)
+  return { sourceUrl, sourceDomain, ...search, completeness: computeCompleteness(input, notes) }
 }
 
 async function checkDestination(tx: GlimTx, actor: ActorContext, target: AssetPolicyTarget) {
@@ -69,8 +72,9 @@ async function save(tx: GlimTx, actor: ActorContext, asset: Asset, patch: Update
   requestId: string) {
   const next = Object.assign({}, asset, patch)
   const notes = await activeAnnotations(tx, [asset.id])
+  const index = await indexFields(tx, next, notes)
   const [row] = await tx.update(assets).set({
-    ...patch, ...indexFields(next, notes), updatedAt: sql`now()`,
+    ...patch, ...index, updatedAt: sql`now()`,
   }).where(eq(assets.id, asset.id)).returning()
   await assetChanged(tx, actor, asset.id, requestId, 'ASSET_UPDATE')
   return { row: row!, notes }
@@ -123,16 +127,20 @@ export async function createAsset(db: GlimDbOrTx, actor: ActorContext, input: Ca
     } else {
       const { motionCode, motionIdea, motionParams, motionKind } = data
       const inline = Boolean(motionCode || motionIdea)
-      const mediaType = data.mediaType ?? (inline || motionKind || motionParams ? 'UI_MOTION' : 'IMAGE')
+      const mediaType = data.mediaType ?? (inline || motionKind || hasUiMotionOnlyParams(motionParams) ? 'UI_MOTION' : 'IMAGE')
       const processState = (inline || Boolean(data.sourceUrl)) ? 'READY' : 'PENDING'
+      const code = await nextAssetCode(tx)
+      const index = await indexFields(tx, {
+        ...data, code, processState, motionCode: motionCode ?? null, motionIdea: motionIdea ?? null,
+      }, [])
       const [row] = await tx.insert(assets).values({
-        id: target.id, code: await nextAssetCode(tx), ownerId: current.userId,
+        id: target.id, code, ownerId: current.userId,
         spaceType, spaceId, licenseType, licenseInfo: data.licenseInfo ?? null, mediaType,
         motionKind: motionCode ? 'CODE' : motionIdea ? 'IDEA' : mediaType === 'UI_MOTION' ? 'RECORDING' : null,
         motionCode: motionCode ?? null, motionIdea: motionIdea ?? null, motionParams: motionParams ?? null,
         title: data.title ?? null, whySaved: data.whySaved ?? null,
         useTags: data.useTags ?? [], styleTags: data.styleTags ?? [], processState,
-        ...indexFields({ ...data, processState, motionCode: motionCode ?? null, motionIdea: motionIdea ?? null }, []),
+        ...index,
       }).returning()
       const notes = await insertNotes(tx, current, row!, suggestions, false, requestId)
       saved = { row: row!, notes }
@@ -154,7 +162,7 @@ async function saveDto(...args: Parameters<typeof save>): Promise<AssetDto> {
 
 function preparePatch(asset: Asset, patch: UpdateAssetRequest): UpdateAssetRequest {
   if ((patch.motionCode && asset.motionKind !== 'CODE') || (patch.motionIdea && asset.motionKind !== 'IDEA') ||
-      (patch.motionParams && asset.mediaType !== 'UI_MOTION')) throw new IngestError('VALIDATION_ERROR')
+      (hasUiMotionOnlyParams(patch.motionParams) && asset.mediaType !== 'UI_MOTION')) throw new IngestError('VALIDATION_ERROR')
   const result = { ...patch }
   if (patch.spaceType && patch.spaceType !== 'PROJECT_SPACE' && patch.spaceId === undefined) result.spaceId = null
   if (patch.spaceType === 'PROJECT_SPACE' && asset.spaceType !== patch.spaceType && !patch.licenseType) {

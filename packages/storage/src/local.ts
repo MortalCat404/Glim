@@ -4,7 +4,7 @@ import { link, lstat, mkdir, open, realpath, rename, rm, unlink } from 'node:fs/
 import { dirname, join, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { type ByteRange, type ObjectStream, rangeHeader, type StorageDriver, StreamingDriver,
+import { type ByteRange, type CopyOptions, type ObjectStream, rangeHeader, type StorageDriver, StreamingDriver,
   type TempUploadParams, uploadTarget } from './driver.js'
 import { checkedKey } from './keys.js'
 
@@ -99,10 +99,13 @@ export class LocalStorageDriver extends StreamingDriver implements StorageDriver
     }
   }
 
-  async copyObject(sourceKey: string, destKey: string) {
+  async copyObject(sourceKey: string, destKey: string, options?: CopyOptions) {
     checkedKey(destKey)
-    const { stream } = await this.getObjectStream(sourceKey)
+    const { stream, etag } = await this.getObjectStream(sourceKey)
     try {
+      if (options?.ifMatch && options.ifMatch !== etag) {
+        throw Object.assign(new Error('Source changed'), { status: 412 })
+      }
       return await this.putObject(destKey, stream, 'application/octet-stream')
     } finally {
       stream.destroy()

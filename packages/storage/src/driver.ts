@@ -24,6 +24,7 @@ export interface ObjectStream {
   etag: string
 }
 export interface WriteResult { etag: string; sizeBytes: number }
+export interface CopyOptions { ifMatch?: string }
 export interface StorageDriver {
   readonly driver: StorageDriverType
   createTempUploadTarget(params: TempUploadParams): Promise<InitUploadResponse>
@@ -31,7 +32,7 @@ export interface StorageDriver {
   readBytes(key: string, maxBytes: number): Promise<Buffer>
   getObjectStream(key: string, range?: ByteRange): Promise<ObjectStream>
   putObject(key: string, body: Buffer | Readable, contentType: string): Promise<WriteResult>
-  copyObject(sourceKey: string, destKey: string): Promise<{ etag: string }>
+  copyObject(sourceKey: string, destKey: string, options?: CopyOptions): Promise<{ etag: string }>
   deleteObject(key: string): Promise<void>
   downloadToFile(key: string, localPath: string): Promise<{ sizeBytes: number; sha256: string }>
   uploadFromFile(localPath: string, key: string, contentType: string): Promise<WriteResult>

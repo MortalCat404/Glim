@@ -1,0 +1,1 @@
+ALTER TYPE "public"."domain_slug" ADD VALUE 'web_interaction';

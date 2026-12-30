@@ -6,6 +6,7 @@ import { Readable } from 'node:stream'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { DOMAIN_MEDIA_APPLICABILITY, type MediaType } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
+import { refreshAssetSearch } from '@glim/core/ingest'
 import {
   annotations, assets, domainEvents, domains, spaces, techniques, type GlimDbOrTx, type GlimTx,
 } from '@glim/db'
@@ -215,6 +216,7 @@ export async function runAssetAiTagging(db: GlimDbOrTx, assetId: string, version
     }
     if (inserts.length) {
       await tx.insert(annotations).values(inserts)
+      await refreshAssetSearch(tx, assetId)
       await tx.insert(domainEvents).values({ type: 'ANNOTATIONS_CHANGED', resourceId: assetId })
     }
     return success(tx, inserts.length)

@@ -26,6 +26,7 @@ const expectedEnums = {
   space_type: C.SpaceTypeSchema.options,
   license_type: C.LicenseTypeSchema.options,
   media_type: C.MediaTypeSchema.options,
+  asset_origin: C.AssetOriginSchema.options,
   motion_entry_kind: C.MotionEntryKindSchema.options,
   asset_status: C.AssetStatusSchema.options,
   process_state: C.ProcessStateSchema.options,
@@ -57,11 +58,18 @@ const down = readFileSync(new URL('0000_wave0_foundation.down.sql', folder), 'ut
 
 const authUp = readFileSync(new URL('0001_wave1_auth.sql', folder), 'utf8')
 const authDown = readFileSync(new URL('0001_wave1_auth.down.sql', folder), 'utf8')
+const domainUp = readFileSync(new URL('0002_domain_expansion.sql', folder), 'utf8')
+const domainDown = readFileSync(new URL('0002_domain_expansion.down.sql', folder), 'utf8')
+const webDomainUp = readFileSync(new URL('0003_web_interaction_domain.sql', folder), 'utf8')
+const webDomainDown = readFileSync(new URL('0003_web_interaction_domain.down.sql', folder), 'utf8')
+const assetOriginUp = readFileSync(new URL('0004_asset_origin.sql', folder), 'utf8')
+const assetOriginDown = readFileSync(new URL('0004_asset_origin.down.sql', folder), 'utf8')
+const searchIndexesUp = readFileSync(new URL('0005_asset_search_indexes.sql', folder), 'utf8')
 
 describe('Wave 1A schema', () => {
-  it('exports the 30 application tables and exactly the 25 contract enums', () => {
+  it('exports the 30 application tables and exactly the 26 contract enums', () => {
     expect(tables.map(t => t.name).sort()).toEqual(expectedTables)
-    expect(enums).toHaveLength(25)
+    expect(enums).toHaveLength(26)
     expect(Object.fromEntries(enums.map(e => [e.enumName, e.enumValues]))).toEqual(expectedEnums)
   })
 
@@ -74,7 +82,11 @@ describe('Wave 1A schema', () => {
 
   it('loads only the UP statements through the Drizzle journal', () => {
     const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(folder) })
-    expect(migrations).toHaveLength(2)
+    expect(migrations).toHaveLength(6)
+    expect(migrations[5]?.sql).toEqual(searchIndexesUp.split('--> statement-breakpoint'))
+    expect(migrations[4]?.sql).toEqual(assetOriginUp.split('--> statement-breakpoint'))
+    expect(migrations[3]?.sql).toEqual(webDomainUp.split('--> statement-breakpoint'))
+    expect(migrations[2]?.sql).toEqual(domainUp.split('--> statement-breakpoint'))
     expect(migrations[1]?.sql).toEqual(authUp.split('--> statement-breakpoint'))
     expect(migrations[0]?.sql).toEqual(up.split('--> statement-breakpoint'))
     expect(up).toMatch(/^CREATE EXTENSION IF NOT EXISTS pg_trgm;/)
@@ -85,22 +97,41 @@ describe('Wave 1A schema', () => {
     expect(names(up + authUp, /CREATE TABLE (?:"public"\.)?"(\w+)"/g)).toEqual(expectedTables)
     expect(names(down + authDown, /DROP TABLE IF EXISTS "public"\."(\w+)"/g)).toEqual(expectedTables)
     const enumNames = Object.keys(expectedEnums).sort()
-    expect(names(up, /CREATE TYPE "public"\."(\w+)"/g)).toEqual(enumNames)
-    expect(names(down, /DROP TYPE IF EXISTS "public"\."(\w+)"/g)).toEqual(enumNames)
+    expect(names(up + assetOriginUp, /CREATE TYPE "public"\."(\w+)"/g)).toEqual(enumNames)
+    expect(names(down + assetOriginDown, /DROP TYPE IF EXISTS "public"\."(\w+)"/g)).toEqual(enumNames)
     for (const [name, options] of Object.entries(expectedEnums)) {
-      const values = options.map(option => `'${option}'`).join(', ')
-      expect(up).toContain(`CREATE TYPE "public"."${name}" AS ENUM (${values});`)
+      if (name === 'domain_slug') {
+        const base = options.slice(0, 7).map(option => `'${option}'`).join(', ')
+        const v2 = options.slice(0, 10).map(option => `'${option}'`).join(', ')
+        expect(up).toContain(`CREATE TYPE "public"."domain_slug" AS ENUM (${base});`)
+        for (const extra of options.slice(7, 10)) {
+          expect(domainUp).toContain(`ALTER TYPE "public"."domain_slug" ADD VALUE '${extra}';`)
+        }
+        for (const extra of options.slice(10)) {
+          expect(webDomainUp).toContain(`ALTER TYPE "public"."domain_slug" ADD VALUE '${extra}';`)
+        }
+        expect(domainDown).toContain(`CREATE TYPE "public"."domain_slug_v1" AS ENUM (${base});`)
+        expect(webDomainDown).toContain(`CREATE TYPE "public"."domain_slug_v2" AS ENUM (${v2});`)
+      } else if (name === 'asset_origin') {
+        const values = options.map(option => `'${option}'`).join(', ')
+        expect(assetOriginUp).toContain(`CREATE TYPE "public"."asset_origin" AS ENUM(${values});`)
+        expect(assetOriginDown).toContain('DROP TYPE IF EXISTS "public"."asset_origin";')
+      } else {
+        const values = options.map(option => `'${option}'`).join(', ')
+        expect(up).toContain(`CREATE TYPE "public"."${name}" AS ENUM (${values});`)
+      }
     }
     expect(down).toContain('DROP TABLE IF EXISTS "drizzle"."__drizzle_migrations";')
     expect(down).toContain('DROP SCHEMA IF EXISTS "drizzle";')
   })
 
   it('includes every declared check, foreign key and index', () => {
+    const allMigrations = up + authUp + assetOriginUp + searchIndexesUp
     for (const table of tables) {
       const migration = authTables.includes(table.name) ? authUp : up
       for (const check of table.checks) expect(migration).toContain(`CONSTRAINT "${check.name}" CHECK`)
       for (const fk of table.foreignKeys) expect(migration).toContain(`ADD CONSTRAINT "${fk.getName()}"`)
-      for (const index of table.indexes) expect(migration.replaceAll('"public".', '')).toContain(`INDEX "${index.config.name}" ON "${table.name}"`)
+      for (const index of table.indexes) expect(allMigrations.replaceAll('"public".', '')).toContain(`INDEX "${index.config.name}" ON "${table.name}"`)
     }
   })
 

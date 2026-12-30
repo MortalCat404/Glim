@@ -8,6 +8,7 @@ export const LicenseTypeSchema = z.enum([
   'INTERNAL_ORIGINAL', 'COMMERCIAL', 'EXTERNAL_INSPIRATION', 'CONFIDENTIAL',
 ])
 export const MediaTypeSchema = z.enum(['IMAGE', 'VIDEO', 'UI_MOTION'])
+export const AssetOriginSchema = z.enum(['TEAM', 'SEED'])
 export const MotionEntryKindSchema = z.enum(['CODE', 'RECORDING', 'IDEA'])
 export const AssetStatusSchema = z.enum(['ACTIVE', 'ARCHIVED'])
 export const ProcessStateSchema = z.enum(['PENDING', 'PROCESSING', 'READY', 'FAILED'])
@@ -31,6 +32,7 @@ export const MediaVariantSchema = z.enum([
 export const LocaleSchema = z.enum(['zh-CN', 'en'])
 export const DomainSlugSchema = z.enum([
   'camera_movement', 'lighting', 'composition', 'color', 'motion', 'editing', 'typography',
+  'ui_component', 'art_style', 'diagram', 'web_interaction',
 ])
 
 export type UserRole = z.infer<typeof UserRoleSchema>
@@ -38,6 +40,7 @@ export type UserStatus = z.infer<typeof UserStatusSchema>
 export type SpaceType = z.infer<typeof SpaceTypeSchema>
 export type LicenseType = z.infer<typeof LicenseTypeSchema>
 export type MediaType = z.infer<typeof MediaTypeSchema>
+export type AssetOrigin = z.infer<typeof AssetOriginSchema>
 export type MotionEntryKind = z.infer<typeof MotionEntryKindSchema>
 export type AssetStatus = z.infer<typeof AssetStatusSchema>
 export type ProcessState = z.infer<typeof ProcessStateSchema>
@@ -65,7 +68,7 @@ export const INVITE_DEFAULT_TTL_HOURS = 72
 export const PASSWORD_RESET_DEFAULT_TTL_MINUTES = 30
 
 export const DOMAIN_MEDIA_APPLICABILITY = Object.freeze({
-  VIDEO: Object.freeze(['camera_movement', 'editing', 'lighting', 'color', 'composition', 'typography'] as const),
-  IMAGE: Object.freeze(['composition', 'lighting', 'color', 'typography'] as const),
-  UI_MOTION: Object.freeze(['motion', 'typography'] as const),
+  VIDEO: Object.freeze(['camera_movement', 'lighting', 'motion', 'art_style', 'editing', 'color', 'composition', 'typography'] as const),
+  IMAGE: Object.freeze(['lighting', 'art_style', 'diagram', 'composition', 'color', 'typography'] as const),
+  UI_MOTION: Object.freeze(['motion', 'web_interaction', 'art_style', 'diagram', 'ui_component', 'typography'] as const),
 } satisfies Record<MediaType, readonly DomainSlug[]>)

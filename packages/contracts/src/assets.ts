@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  AnnotationScopeTypeSchema, AnnotationStateSchema, AssetStatusSchema, LicenseTypeSchema,
+  AnnotationScopeTypeSchema, AnnotationStateSchema, AssetOriginSchema, AssetStatusSchema, LicenseTypeSchema,
   MediaTypeSchema, MotionEntryKindSchema, ProcessStateSchema, SpaceTypeSchema, UPLOAD_LIMITS_BYTES,
 } from './enums.js'
 import {
@@ -21,6 +21,11 @@ export const MotionIdeaSpecSchema = z.strictObject({
   endState: text,
 })
 
+export const CaptureRangeSchema = z.strictObject({
+  startMs: count,
+  endMs: count,
+}).refine(value => value.endMs > value.startMs, 'End must be after start')
+
 export const MotionParamsSchema = z.strictObject({
   durationMs: count.optional(),
   easing: text.optional(),
@@ -31,8 +36,18 @@ export const MotionParamsSchema = z.strictObject({
   }).optional(),
   displacement: z.strictObject({ x: z.number(), y: z.number() }).optional(),
   delayMs: count.optional(),
+  specPoints: z.array(text.max(240)).max(12).optional(),
+  askAi: text.max(500).optional(),
+  keepTiming: z.boolean().optional(),
+  captureRangeMs: CaptureRangeSchema.optional(),
   extra: z.record(z.string(), z.json()).optional(),
 })
+
+export function hasUiMotionOnlyParams(params: z.infer<typeof MotionParamsSchema> | null | undefined): boolean {
+  if (!params) return false
+  return params.durationMs !== undefined || params.easing !== undefined || params.spring !== undefined
+    || params.displacement !== undefined || params.delayMs !== undefined
+}
 
 const annotation = z.strictObject({
   techniqueId: id,
@@ -118,6 +133,7 @@ export const AssetDtoSchema = metadata.extend({
   ownerId: userId,
   sourceDomain: text.nullable(),
   mediaType: MediaTypeSchema,
+  origin: AssetOriginSchema,
   status: AssetStatusSchema,
   processState: ProcessStateSchema,
   processError: text.nullable(),
@@ -171,7 +187,7 @@ export const CreateAssetRequestSchema = metadata.partial().extend({
   if ([uploadSessionId, motionCode, motionIdea].filter(Boolean).length > 1) {
     ctx.addIssue({ code: 'custom', message: 'Choose one capture input' })
   }
-  if (mediaType && mediaType !== 'UI_MOTION' && (motionKind || motionCode || motionIdea || value.motionParams)) {
+  if (mediaType && mediaType !== 'UI_MOTION' && (motionKind || motionCode || motionIdea || hasUiMotionOnlyParams(value.motionParams))) {
     ctx.addIssue({ code: 'custom', path: ['mediaType'], message: 'Motion fields require UI_MOTION' })
   }
   const inferredKind = motionCode ? 'CODE' : motionIdea ? 'IDEA' : 'RECORDING'
@@ -195,6 +211,7 @@ export const DuplicateMatchDtoSchema = z.strictObject({
   hammingDistance: count.max(64).nullable(),
 })
 
+export type CaptureRange = z.infer<typeof CaptureRangeSchema>
 export type NormalizedRegion = z.infer<typeof NormalizedRegionSchema>
 export type MotionIdeaSpec = z.infer<typeof MotionIdeaSpecSchema>
 export type MotionParams = z.infer<typeof MotionParamsSchema>

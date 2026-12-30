@@ -77,16 +77,27 @@ export async function getAiRuntimeConfig(db: GlimDbOrTx, masterKey: string) {
   return { ...dto, apiKey }
 }
 
+function matchesSelfHostedHost(url: URL, raw: string, hosts: readonly string[]) {
+  // Compare the submitted authority as well to reject userinfo and ambiguous IPv4 spellings.
+  const authority = /^https?:\/\/([^/?#\\]+)/i.exec(raw)?.[1]?.toLowerCase()
+  const hostPort = url.hostname + ':' + (url.port || (url.protocol === 'https:' ? '443' : '80'))
+  return (authority === url.hostname || authority === hostPort) &&
+    (hosts.includes(url.hostname) || hosts.includes(hostPort) ||
+      (url.hostname.startsWith('[') && hosts.includes(url.hostname.slice(1, -1))))
+}
+
 // Read-only connectivity check. Never send media, persist input or return provider data.
 export async function testAiEngineConnection(db: GlimDbOrTx, rawInput: unknown,
-  config: { masterKey: string }): Promise<TestAiEngineConnectionResponse> {
+  config: { masterKey: string; selfHostedAllowedHosts?: readonly string[] }): Promise<TestAiEngineConnectionResponse> {
   const parsed = TestAiEngineConnectionRequestSchema.safeParse(rawInput)
   if (!parsed.success) throw new AiSettingsError('VALIDATION_ERROR')
   const input = parsed.data
   const endpoint = canonicalEndpoint(input.endpoint)!
   requireCloudHttps(input.mode, endpoint)
-  // Manual probes must never become an internal network scanner, even in SELF_HOSTED mode.
-  if (!isPublicHttpUrl(new URL(input.endpoint), input.endpoint)) throw new AiSettingsError('SSRF_BLOCKED')
+  const url = new URL(input.endpoint)
+  const selfHosted = input.mode === 'SELF_HOSTED' &&
+    matchesSelfHostedHost(url, input.endpoint, config.selfHostedAllowedHosts ?? [])
+  if (!selfHosted && !isPublicHttpUrl(url, input.endpoint)) throw new AiSettingsError('SSRF_BLOCKED')
   let bearer = input.apiKey
   if (bearer === undefined) {
     const { dto, secret } = await readSettings(db)
@@ -100,6 +111,7 @@ export async function testAiEngineConnection(db: GlimDbOrTx, rawInput: unknown,
   try {
     const status = await fetchExternalUrl(endpoint + '/models', {
       statusOnly: true, timeoutMs: 5_000, ...(bearer && { bearer }),
+      ...(selfHosted && { selfHostedOrigin: url.origin }),
     })
     const ok = status >= 200 && status < 300
     return TestAiEngineConnectionResponseSchema.parse({

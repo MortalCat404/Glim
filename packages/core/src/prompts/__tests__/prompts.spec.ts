@@ -151,4 +151,29 @@ describe('five-part reference prompts', () => {
     expect(warnings[2]?.assetIds).toEqual([a.assetId])
     expect(detectBasketConflicts([b])).toEqual([])
   })
+
+  it('prioritizes measured asset specPoints and separates adaptation askAi cues in prompts and markdown', () => {
+    const richAsset = {
+      ...asset,
+      motionParams: {
+        durationMs: 320,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        specPoints: ['stiffness: 380, damping: 18', 'opacity 0 -> 1 over 240ms'],
+        askAi: 'Make the card lift softly with spring physics on press',
+        keepTiming: true,
+        captureRangeMs: { startMs: 400, endMs: 1800 },
+      },
+    }
+    const result = assemblePrompt({
+      target: 'CODE_AGENT', locale: 'en', purpose: 'Button hover', items: [{ assetId: richAsset.id }],
+    }, [richAsset], [row], appOrigin)
+    expect(result.skeleton.borrow).toContain('Measured specs: stiffness: 380, damping: 18; opacity 0 -> 1 over 240ms')
+    expect(result.skeleton.borrow).toContain('Preserve exact timing & easing parameters')
+    expect(result.skeleton.borrow).toContain('Adaptation cue: Make the card lift softly with spring physics on press')
+    expect(result.skeleton.borrow.indexOf('Measured specs')).toBeLessThan(result.skeleton.borrow.indexOf('Glide into view'))
+    const md = renderAssetMarkdownSpec({ asset: richAsset, annotationsWithTechniques: [row], appOrigin, locale: 'en' })
+    expect(md).toContain('## Reproducible Specs & AI Guide')
+    expect(md).toContain('Capture Range: 400ms–1800ms')
+    expect(md).toContain('How to ask an AI: Make the card lift softly with spring physics on press')
+  })
 })

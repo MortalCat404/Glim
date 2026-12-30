@@ -9,7 +9,12 @@ export async function getMyContributions(db: GlimDbOrTx, actor: ActorContext,
   options: { sort?: 'citations' | 'newest' } = {}): Promise<MyContributionsResponse> {
   if (actor.type !== 'web' || actor.status !== 'ACTIVE') throw new ReferenceServiceError('FORBIDDEN')
 
-  const owned = and(buildReadableAssetsWhere(actor), eq(assets.ownerId, actor.userId), eq(assets.status, 'ACTIVE'))
+  const owned = and(
+    buildReadableAssetsWhere(actor),
+    eq(assets.ownerId, actor.userId),
+    eq(assets.status, 'ACTIVE'),
+    ne(assets.origin, 'SEED'),
+  )
   const published = ne(assets.spaceType, 'PERSONAL_DRAFT')
   const visible = and(owned, published)
   const draft = eq(assets.spaceType, 'PERSONAL_DRAFT')

@@ -8,9 +8,10 @@ import {
   agentGrants, annotations, assets, domainEvents, spaceMembers, spaces, techniques, users,
   type GlimDbOrTx, type GlimTx,
 } from '@glim/db'
-import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { auditService } from '../audit/index.js'
 import { buildReadableAssetsWhere, policyService } from '../policy/index.js'
+import { assetSearchFields } from './asset-search.js'
 import { computeCompleteness } from './completeness.js'
 import { IngestError } from './dedupe.js'
 
@@ -81,7 +82,7 @@ export async function listAnnotations(db: GlimDbOrTx, actor: ActorContext, asset
 async function verifyTechniques(tx: GlimTx, ids: string[]) {
   const unique = [...new Set(ids)]
   const found = await tx.select({ id: techniques.id }).from(techniques)
-    .where(and(inArray(techniques.id, unique), ne(techniques.status, 'DEPRECATED'))).for('share')
+    .where(and(inArray(techniques.id, unique), inArray(techniques.status, ['ACTIVE', 'PROPOSED']))).for('share')
   if (found.length !== unique.length) throw new IngestError('VALIDATION_ERROR')
 }
 
@@ -93,7 +94,8 @@ function checkRange(asset: Asset, input: Pick<CreateAnnotationRequest, 'endMs'>)
 
 async function changed(tx: GlimTx, asset: Asset) {
   const notes = await activeAnnotations(tx, [asset.id])
-  await tx.update(assets).set({ completeness: computeCompleteness(asset, notes), updatedAt: sql`now()` })
+  const search = await assetSearchFields(tx, asset, notes[0]?.assetId)
+  await tx.update(assets).set({ ...search, completeness: computeCompleteness(asset, notes), updatedAt: sql`now()` })
     .where(eq(assets.id, asset.id))
   await tx.insert(domainEvents).values({ type: 'ANNOTATIONS_CHANGED', resourceId: asset.id })
 }

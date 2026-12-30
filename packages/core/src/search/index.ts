@@ -1,2 +1,5 @@
 export { buildSimpleTsQuery, formatSearchTokens, tokenizeBilingualText } from './tokenizer.js'
-export { getDiscoverFeed, getSearchSuggestions, searchAssets, type SearchAssetsParams } from './search-service.js'
+export {
+  getDiscoverFeed, getSearchFacets, getSearchSuggestions, searchAssets,
+  type SearchAssetsParams, type SearchFacets,
+} from './search-service.js'

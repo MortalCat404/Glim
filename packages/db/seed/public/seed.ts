@@ -4,13 +4,14 @@ import { seedPublicCatalog } from './index.js'
 
 async function main() {
   const { values } = parseArgs({
-    options: { 'with-media': { type: 'boolean' }, 'storage-root': { type: 'string' } },
+    options: {
+      'refresh-techniques': { type: 'boolean' },
+    },
   })
   const db = createDb()
   try {
     const report = await seedPublicCatalog(db, {
-      withMedia: values['with-media'] ?? false,
-      storageRoot: values['storage-root'] ?? process.env.LOCAL_STORAGE_ROOT ?? '',
+      refreshTechniques: values['refresh-techniques'] ?? false,
     })
     console.log('Glim public catalog', report)
   } finally {

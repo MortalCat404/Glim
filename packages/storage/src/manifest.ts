@@ -11,8 +11,10 @@ export const mediaExtensions: ReadonlyMap<string, readonly string[]> = new Map([
 export type Derivative = Exclude<MediaVariant, 'original'>
 export interface StoredDerivative { storageKey: string; sizeBytes: number; sha256: string }
 export type MediaManifest = Partial<Record<Derivative, StoredDerivative>> & {
+  coverOnly?: boolean
   retry?: number
   shotBoundariesMs?: number[]
+  enhanceError?: 'MEDIA_ENHANCE_FAILED'
 }
 
 export function readManifest(input: unknown): MediaManifest {

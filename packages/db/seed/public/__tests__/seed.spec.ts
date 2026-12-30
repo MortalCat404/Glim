@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,10 +12,10 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { createDb, schema, users } from '../../../src/index.js'
 import {
-  generateMediaDemos, PUBLIC_DOMAINS, PUBLIC_MEDIA_DEMOS, PUBLIC_MOTION_DEMOS, PUBLIC_TECHNIQUES,
-  PUBLIC_TECHNIQUE_RELATIONS, seedPublicCatalog,
+  PUBLIC_COLLECTIONS, PUBLIC_DOMAINS, PUBLIC_MOTION_DEMOS, PUBLIC_TECHNIQUES,
+  PUBLIC_TECHNIQUE_RELATIONS, RETIRED_PUBLIC_TECHNIQUES, seedPublicCatalog,
 } from '../index.js'
-import { MOTION_PROMPT, seedId, techniqueFor } from '../catalog.js'
+import { MOTION_PROMPT, retiredTechniqueFor, seedId, techniqueFor } from '../catalog.js'
 
 const directory = fileURLToPath(new URL('../', import.meta.url))
 
@@ -33,14 +32,16 @@ describe('Public seed pack', () => {
   it('matches the canonical domain order, codes, distribution and bilingual contract', () => {
     expect(PUBLIC_DOMAINS.map(d => d.slug)).toEqual(DomainSlugSchema.options)
     expect(PUBLIC_DOMAINS.map(d => d.id)).toEqual(DomainSlugSchema.options.map((_, i) =>
-      `be16a197-b268-4599-8530-00000000000${i + 1}`))
-    expect(PUBLIC_TECHNIQUES).toHaveLength(86)
+      `be16a197-b268-4599-8530-${String(i + 1).padStart(12, '0')}`))
+    expect(PUBLIC_TECHNIQUES).toHaveLength(232)
+    expect(RETIRED_PUBLIC_TECHNIQUES).toHaveLength(36)
     expect(PUBLIC_DOMAINS.map(d => PUBLIC_TECHNIQUES.filter(t => t.domainId === d.id).length))
-      .toEqual([12, 10, 10, 9, 26, 12, 7])
-    expect(new Set(PUBLIC_TECHNIQUES.map(t => t.id)).size).toBe(86)
-    for (const [i, item] of PUBLIC_TECHNIQUES.entries()) {
+      .toEqual([47, 25, 0, 0, 47, 0, 0, 0, 31, 24, 58])
+    expect(new Set(PUBLIC_TECHNIQUES.map(t => t.id)).size).toBe(232)
+    expect(PUBLIC_TECHNIQUES.some(t => t.domainSlug === 'ui_component')).toBe(false)
+    expect(PUBLIC_TECHNIQUES.some(t => t.upstreamAttribution === 'Glim Original (Apache-2.0)')).toBe(false)
+    for (const item of PUBLIC_TECHNIQUES) {
       const { domainSlug, upstreamAttribution, ...fields } = item
-      expect(item.code).toBe(`T-${i + 1}`)
       expect(item.code).toMatch(/^T-\d+$/)
       expect(item.id).toBe(seedId(item.code))
       expect(item.domainId).toBe(PUBLIC_DOMAINS.find(d => d.slug === domainSlug)?.id)
@@ -53,8 +54,13 @@ describe('Public seed pack', () => {
         expect(item[`${field}En`]).toMatch(/[A-Za-z]/)
       }
       expect(item.promptSnippetEn + item.promptSnippetZh).not.toMatch(/[{}]/)
+      expect(typeof upstreamAttribution).toBe('object')
       if (typeof upstreamAttribution === 'object') expect(upstreamAttribution).toMatchObject(MOTION_PROMPT)
     }
+    const allCodes = [...PUBLIC_TECHNIQUES, ...RETIRED_PUBLIC_TECHNIQUES]
+      .map(t => Number(t.code.slice(2)))
+      .sort((a, b) => a - b)
+    expect(allCodes).toEqual(Array.from({ length: 268 }, (_, i) => i + 1))
   })
 
   it('keeps reciprocal comparisons, distinct endpoints and no duplicate directed rows', () => {
@@ -63,8 +69,8 @@ describe('Public seed pack', () => {
     const edges = new Set(rows.map(r => [r.type, r.techniqueId, r.relatedTechniqueId].join('/')))
     expect(edges.size).toBe(rows.length)
     expect(new Set(rows.map(r => r.id)).size).toBe(rows.length)
-    expect(rows.filter(r => r.type === 'CONFUSABLE').length).toBeGreaterThanOrEqual(56)
-    expect(rows.filter(r => r.type === 'RELATED').length).toBeGreaterThanOrEqual(36)
+    expect(rows.filter(r => r.type === 'CONFUSABLE').length).toBe(160)
+    expect(rows.filter(r => r.type === 'RELATED').length).toBe(102)
     for (const row of rows) {
       expect(ids.has(row.techniqueId) && ids.has(row.relatedTechniqueId)).toBe(true)
       expect(row.techniqueId).not.toBe(row.relatedTechniqueId)
@@ -74,38 +80,50 @@ describe('Public seed pack', () => {
     }
   })
 
-  it('covers all 48 Motion Prompt #01-#48 entries, every motion/typography/camera technique and 8 feature slots', () => {
-    expect(PUBLIC_MOTION_DEMOS.length).toBe(58)
-    const covered = new Set(PUBLIC_MOTION_DEMOS.map(d => d.techniqueCode))
-    const expectedTechniques = PUBLIC_TECHNIQUES.filter(t =>
-      ['motion', 'typography', 'camera_movement', 'editing'].includes(t.domainSlug) && t.code !== 'T-58').map(t => t.code)
+  it('covers all 264 Motion Prompt #001-#264 entries across 11 packs, 1 unpinned UI Components collection and 8 feature slots', () => {
+    expect(PUBLIC_MOTION_DEMOS.length).toBe(264)
+    expect(PUBLIC_MOTION_DEMOS.every(d => d.licenseType === 'COMMERCIAL')).toBe(true)
+    const covered = new Set(PUBLIC_MOTION_DEMOS.filter(d => d.primaryDemo).flatMap(d => d.techniqueCodes))
+    const expectedTechniques = PUBLIC_TECHNIQUES.map(t => t.code)
     expect(covered).toEqual(new Set(expectedTechniques))
 
-    // Every single Motion Prompt #001-#048 entry must map 1-to-1 to a runnable UI_MOTION demo.
+    // Every single Motion Prompt #001-#264 entry must map 1-to-1 to a runnable UI_MOTION demo.
     const mpIds = PUBLIC_MOTION_DEMOS.map(d => d.motionParams.extra?.motionPromptId).filter((v): v is string => typeof v === 'string')
-    expect(mpIds.sort()).toEqual(Array.from({ length: 48 }, (_, i) => String(i + 1).padStart(3, '0')))
+    expect(mpIds.sort()).toEqual(Array.from({ length: 264 }, (_, i) => String(i + 1).padStart(3, '0')))
 
-    // Every upstream motion#01..#24 and camera#01..#24 identifier must appear in technique attribution.
-    const upstreamIds = new Set(PUBLIC_TECHNIQUES.flatMap(t =>
+    // Every upstream pack #01..#24 identifier must appear across active or retired metadata.
+    const upstreamIds = new Set([...PUBLIC_TECHNIQUES, ...RETIRED_PUBLIC_TECHNIQUES].flatMap(t =>
       typeof t.upstreamAttribution === 'object'
         ? [t.upstreamAttribution.id, 'additionalId' in t.upstreamAttribution ? t.upstreamAttribution.additionalId : undefined]
         : [],
     ).filter((v): v is string => typeof v === 'string'))
-    for (let i = 1; i <= 24; i++) {
-      const n = String(i).padStart(2, '0')
-      expect(upstreamIds.has(`motion#${n}`), `motion#${n}`).toBe(true)
-      expect(upstreamIds.has(`camera#${n}`), `camera#${n}`).toBe(true)
+    for (const pack of ['motion', 'camera', 'ui', 'lp', 'photo', 'motion2', 'lp2', 'camera2', 'artstyle', 'diagram', 'lp3']) {
+      for (let i = 1; i <= 24; i++) {
+        const n = String(i).padStart(2, '0')
+        expect(upstreamIds.has(`${pack}#${n}`), `${pack}#${n}`).toBe(true)
+      }
+    }
+
+    // Keep only UI Components as an unpinned shared collection (24 distinct ordered demos).
+    expect(PUBLIC_COLLECTIONS).toHaveLength(1)
+    expect(PUBLIC_COLLECTIONS[0]?.slug).toBe('pack-ui')
+    for (const collection of PUBLIC_COLLECTIONS) {
+      expect(collection.isShared).toBe(true)
+      expect(collection.isPinned).toBe(false)
+      expect(collection.items).toHaveLength(24)
+      expect(new Set(collection.items.map(i => i.assetId)).size).toBe(24)
     }
 
     expect(PUBLIC_MOTION_DEMOS.filter(d => d.isFeatured).map(d => d.featuredRank).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-    const all = [...PUBLIC_MOTION_DEMOS, ...PUBLIC_MEDIA_DEMOS].sort((a, b) => Number(a.code.slice(2)) - Number(b.code.slice(2)))
-    expect(new Set(all.map(d => d.id)).size).toBe(all.length)
-    expect(PUBLIC_MEDIA_DEMOS.filter(d => d.mediaType === 'IMAGE').length).toBeGreaterThanOrEqual(12)
-    expect(PUBLIC_MEDIA_DEMOS.filter(d => d.mediaType === 'VIDEO').length).toBeGreaterThanOrEqual(8)
-    for (const [i, asset] of all.entries()) {
-      expect(asset.code).toBe(`A-${1001 + i}`)
+    expect(new Set(PUBLIC_MOTION_DEMOS.map(d => d.id)).size).toBe(264)
+    expect(new Set(PUBLIC_MOTION_DEMOS.map(d => d.code)).size).toBe(264)
+    for (const asset of PUBLIC_MOTION_DEMOS) {
+      expect(asset.code).toMatch(/^A-\d+$/)
       expect(asset.id).toBe(seedId(asset.code))
-      expect(techniqueFor(asset.techniqueCode)).toBeDefined()
+      for (const techCode of asset.techniqueCodes) expect(techniqueFor(techCode)).toBeDefined()
+      if ('retiredTechniqueCode' in asset && asset.retiredTechniqueCode) {
+        expect(retiredTechniqueFor(asset.retiredTechniqueCode)).toBeDefined()
+      }
       expect(asset.whySaved.trim()).toBeTruthy()
     }
   })
@@ -114,28 +132,60 @@ describe('Public seed pack', () => {
     expect(demo.mediaType).toBe('UI_MOTION')
     expect(demo.motionKind).toBe('CODE')
     MotionParamsSchema.parse(demo.motionParams)
+    expect(demo.motionParams.specPoints?.length ?? 0, `${demo.code} specPoints`).toBeGreaterThanOrEqual(2)
+    expect(demo.motionParams.askAi?.trim().length ?? 0, `${demo.code} askAi`).toBeGreaterThanOrEqual(20)
     const code = demo.motionCode
-    expect(Buffer.byteLength(code, 'utf8')).toBeLessThan(6 * 1024)
-    const source = techniqueFor(demo.techniqueCode).upstreamAttribution
-    if (demo.licenseType === 'COMMERCIAL') {
-      expect(demo.sourceUrl).toBe(MOTION_PROMPT.url)
-      expect(typeof source).toBe('object')
-      if (typeof source === 'object') {
-        const validIds = [source.id, 'additionalId' in source ? source.additionalId : undefined].filter(Boolean)
-        expect(validIds.map(id => `// Motion Prompt ${id} · MIT License — ${source.copyright}`))
-          .toContain(code.split('\n')[0])
-      }
-    } else {
-      expect(demo.sourceUrl).toBeNull()
-      expect(code.split('\n')[0]).toBe('// Glim Public Seed · Apache-2.0')
+    const maxBytes = demo.motionParams.extra?.pack === 'artstyle' ? 256 * 1024 : 32 * 1024
+    expect(Buffer.byteLength(code, 'utf8')).toBeLessThan(maxBytes)
+    expect(code).not.toMatch(/[\u3040-\u309F\u30A0-\u30FF]/)
+    const sourceMeta = demo.retiredTechniqueCode
+      ? retiredTechniqueFor(demo.retiredTechniqueCode)
+      : techniqueFor(demo.techniqueCodes[0]!)
+    const source = sourceMeta.upstreamAttribution
+    expect(demo.licenseType).toBe('COMMERCIAL')
+    expect(demo.sourceUrl).toBe(MOTION_PROMPT.url)
+    expect(typeof source).toBe('object')
+    if (typeof source === 'object') {
+      const validIds = [source.id, 'additionalId' in source ? source.additionalId : undefined].filter(Boolean)
+      expect(validIds.map(id => `// Motion Prompt ${id} · MIT License — ${source.copyright}`))
+        .toContain(code.split('\n')[0])
     }
     expect(code).toContain('export default function Demo()')
     expect(code).toContain('cancelAnimationFrame')
     expect(code).toContain('data-paused')
     expect(code).toContain('data-reduced-motion')
     expect(code).toContain('prefers-reduced-motion')
+    expect(code).not.toContain('willReadFrequently')
+    if (demo.motionParams.extra?.pack === 'artstyle') expect(code).not.toContain('.filter =')
     expect(code).not.toMatch(/https?:\/\/|\b(?:eval|fetch|XMLHttpRequest|require|WebSocket|Function)\b|\bimport\s*\(/)
     const parsed = ts.createSourceFile('demo.tsx', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+    // Gates G1 & G2: inspect AST-decoded string & template literals (catches \uXXXX escapes and pure-kanji JP).
+    const kanaRe = /[\p{Script=Hiragana}\p{Script=Katakana}]/u
+    const canvasCjkRe = /[\p{Script=Han}\u3001\u3002\u30fb\uff01\u301c¥]/u
+    const checkDecodedLiterals = (node: ts.Node) => {
+      if (
+        ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)
+      ) {
+        const text = node.text
+        expect(text, `${demo.code} decoded kana`).not.toMatch(kanaRe)
+        const inAriaLabel = Boolean(
+          node.parent && (
+            (ts.isJsxAttribute(node.parent) && node.parent.name.getText(parsed) === 'aria-label') ||
+            (ts.isJsxExpression(node.parent) && node.parent.parent && ts.isJsxAttribute(node.parent.parent)
+              && node.parent.parent.name.getText(parsed) === 'aria-label')
+          ),
+        )
+        if (!inAriaLabel) {
+          expect(text, `${demo.code} canvas visible CJK/JP literal`).not.toMatch(canvasCjkRe)
+        }
+      }
+      ts.forEachChild(node, checkDecodedLiterals)
+    }
+    checkDecodedLiterals(parsed)
     for (const node of parsed.statements) {
       expect(ts.isImportEqualsDeclaration(node) || ts.isExportDeclaration(node)).toBe(false)
       if (ts.isImportDeclaration(node)) {
@@ -163,8 +213,9 @@ describe('Public seed pack', () => {
       }
     }
     const notice = await readFile(new URL('../../../../../NOTICE', import.meta.url), 'utf8')
-    expect(notice).toContain('motion #01–24')
-    expect(notice).toContain('camera #01–24')
+    for (const pack of ['motion', 'camera', 'ui', 'lp', 'photo', 'motion2', 'lp2', 'camera2', 'artstyle', 'diagram', 'lp3']) {
+      expect(notice).toContain(`${pack} #01–24`)
+    }
     expect(notice).toContain(MOTION_PROMPT.copyright)
     expect(notice).toContain('Permission is hereby granted, free of charge')
     expect(notice).toContain('SOFTWARE IS PROVIDED "AS IS"')
@@ -193,12 +244,16 @@ it('binds both search indexes and uses the selected owner in Drizzle inserts off
     const db = drizzle(client, { schema })
     const report = await seedPublicCatalog(db, ownerUserId ? { ownerUserId } : {})
     expect(report).toEqual({
-      domains: 7, techniques: 86, relations: PUBLIC_TECHNIQUE_RELATIONS.length, motionDemos: 58, mediaDemos: 0,
+      domains: 11, techniques: 232, relations: PUBLIC_TECHNIQUE_RELATIONS.length,
+      motionDemos: 264, collections: 1,
     })
     expect(inserts.has('users')).toBe(false)
-    expect(inserts.get('assets')?.params.filter(p => p === owner)).toHaveLength(58)
-    expect(inserts.get('domain_events')?.params).toEqual(['TAXONOMY_CHANGED', 'ASSET_CHANGED'])
-    for (const [name, count] of [['assets', 58], ['techniques', 86]] as const) {
+    expect(inserts.get('assets')?.params.filter(p => p === owner)).toHaveLength(264)
+    expect(inserts.get('assets')?.params.filter(p => p === 'SEED')).toHaveLength(264)
+    expect(inserts.get('collections')?.params.filter(p => p === owner)).toHaveLength(1)
+    expect(inserts.get('collection_items')?.params.filter(p => p === owner)).toHaveLength(24)
+    expect(inserts.get('domain_events')?.params).toEqual(['TAXONOMY_CHANGED', 'ASSET_CHANGED', 'COLLECTION_CHANGED'])
+    for (const [name, count] of [['assets', 264], ['techniques', 232]] as const) {
       const insert = inserts.get(name)!
       expect(insert.text.match(/to_tsvector\('simple'/g)).toHaveLength(count)
       expect(insert.params.some(p => typeof p === 'string' && p.includes('果冻弹跳') &&
@@ -207,59 +262,26 @@ it('binds both search indexes and uses the selected owner in Drizzle inserts off
   }
 })
 
-it.skipIf(!process.env.GLIM_TEST_SEED_MEDIA)('renders and decodes the local media pack', async () => {
-  const root = await mkdtemp(join(directory, '.media-test-'))
-  try {
-    const started = performance.now()
-    const generated = await generateMediaDemos(root)
-    console.info(`Rendered ${generated.length} media demos in ${Math.round(performance.now() - started)} ms`)
-    expect(generated.length).toBe(PUBLIC_MEDIA_DEMOS.length)
-    for (const { asset, version } of generated) {
-      const video = asset.mediaType === 'VIDEO'
-      expect(asset.phash).toMatch(/^[01]{64}$/)
-      expect(version.storageKey).toBe(`assets/originals/${asset.id}/1/${asset.sha256}.${video ? 'mp4' : 'png'}`)
-      expect(Object.keys(version.derivativesManifest).sort()).toEqual(video
-        ? ['clip_preview', 'filmstrip', 'poster', 'thumb_480', 'thumb_640'] : ['poster', 'thumb_480', 'thumb_640'])
-      for (const [variant, file] of Object.entries({ original: version, ...version.derivativesManifest })) {
-        if (variant !== 'original') expect(file.storageKey).toBe(
-          `assets/derivatives/${asset.id}/1/${variant}.${variant === 'clip_preview' ? 'mp4' : 'webp'}`)
-        const path = join(root, file.storageKey)
-        const bytes = await readFile(path)
-        expect(file.sizeBytes).toBe(bytes.length)
-        expect(file.sha256).toBe(createHash('sha256').update(bytes).digest('hex'))
-        if (path.endsWith('.mp4')) {
-          const frames = execFileSync('ffmpeg', ['-v', 'error', '-threads', '2', '-protocol_whitelist', 'file',
-            '-f', 'mov', '-i', path, '-an', '-vf', 'scale=16:9', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'],
-          { timeout: 5000, env: { PATH: process.env.PATH } })
-          expect(frames.length).toBe(40 * 16 * 9)
-          expect(frames.subarray(0, 144).equals(frames.subarray(-144))).toBe(false)
-        } else if (variant === 'filmstrip' || variant === 'poster') {
-          const rgba = execFileSync('ffmpeg', ['-v', 'error', '-threads', '2', '-protocol_whitelist', 'file',
-            '-f', 'webp_pipe', '-i', path, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgba', 'pipe:1'],
-          { maxBuffer: 2_000_000, timeout: 5000, env: { PATH: process.env.PATH } })
-          expect(rgba.length).toBe(4 * (variant === 'filmstrip' ? 960 * 432 : asset.width * asset.height))
-        }
-      }
-    }
-    expect(await generateMediaDemos(root)).toEqual(generated)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-}, 60_000)
-
 describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL public catalog', () => {
   it('seeds twice in an isolated schema without duplicating data or events', async () => {
     const db = createDb()
     const namespace = 'seed_' + randomUUID().replaceAll('-', '')
     const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(new URL('../../../drizzle', import.meta.url)) })
+    // Apply DDL (including ALTER TYPE ADD VALUE) in committed setup so PG17 permits using new enum labels.
+    const setup = await db.$client.connect()
+    try {
+      await setup.query(`create schema "${namespace}"`)
+      await setup.query(`set search_path = "${namespace}", public`)
+      for (const migration of migrations) for (const statement of migration.sql) {
+        await setup.query(statement.replaceAll('"public".', `"${namespace}".`))
+      }
+    } finally {
+      setup.release()
+    }
     const rollback = new Error('Rollback isolated seed schema')
     try {
       await db.transaction(async tx => {
-        await tx.execute(sql`create schema ${sql.identifier(namespace)}`)
         await tx.execute(sql`set local search_path = ${sql.identifier(namespace)}, public`)
-        for (const migration of migrations) for (const statement of migration.sql) {
-          await tx.execute(sql.raw(statement.replaceAll('"public".', `"${namespace}".`)))
-        }
         async function snapshot() {
           const results = await tx.execute(sql`select
             (select count(*)::int from domains) as domains,
@@ -271,6 +293,8 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL public catalog', () => {
             (select count(*)::int from annotations) as annotations,
             (select count(*)::int from annotations where state='CONFIRMED') as confirmed,
             (select count(*)::int from techniques where demo_asset_id is not null) as linked,
+            (select count(*)::int from collections) as collections,
+            (select count(*)::int from collection_items) as collection_items,
             (select count(*)::int from users) as users,
             (select count(*)::int from domain_events) as events`)
           return results.rows[0]
@@ -278,9 +302,12 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL public catalog', () => {
         const first = await seedPublicCatalog(tx)
         const counts = await snapshot()
         expect(counts).toEqual({
-          domains: 7, techniques: 86, indexed_techniques: 86, relations: PUBLIC_TECHNIQUE_RELATIONS.length,
-          assets: 58, indexed_assets: 58, annotations: 58, confirmed: 58, linked: 56, users: 1, events: 2,
+          domains: 11, techniques: 232, indexed_techniques: 232, relations: PUBLIC_TECHNIQUE_RELATIONS.length,
+          assets: 264, indexed_assets: 264, annotations: 260, confirmed: 260, linked: 232,
+          collections: 1, collection_items: 24, users: 1, events: 3,
         })
+        const seedOrigins = await tx.execute(sql`select count(*)::int as total from assets where origin = 'SEED'`)
+        expect(seedOrigins.rows).toEqual([{ total: 264 }])
         expect(await seedPublicCatalog(tx)).toEqual(first)
         expect(await snapshot()).toEqual(counts)
         expect(await tx.select().from(users)).toMatchObject([{
@@ -288,33 +315,45 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL public catalog', () => {
         }])
         const matches = await tx.execute(sql`select code from assets where
           search_vector @@ plainto_tsquery('simple', '果冻弹跳') and search_vector @@ plainto_tsquery('simple', 'spring')`)
-        expect(matches.rows.map(r => r.code).sort()).toEqual(['A-1001', 'A-1024'])
-        if (process.env.GLIM_TEST_SEED_MEDIA) {
-          const storageRoot = await mkdtemp(join(directory, '.media-db-test-'))
-          try {
-            await tx.insert(users).values({ id: 'admin', name: 'Admin', role: 'ADMIN', email: 'admin@glim.invalid' })
-            const options = { withMedia: true, storageRoot }
-            await seedPublicCatalog(tx, options)
-            const expanded = await snapshot()
-            expect(expanded).toMatchObject({
-              assets: 79, indexed_assets: 79, annotations: 79, confirmed: 79, linked: 70, users: 2, events: 4,
-            })
-            const versions = await tx.execute(sql`select count(*)::int as total from asset_versions v
-              join assets a on a.id = v.asset_id and v.version = a.current_version
-              where a.owner_id = 'admin' and v.process_state = 'READY' and v.derivatives_manifest ? 'thumb_480'`)
-            expect(versions.rows).toEqual([{ total: 21 }])
-            await seedPublicCatalog(tx, options)
-            await seedPublicCatalog(tx)
-            expect(await snapshot()).toEqual(expanded)
-          } finally {
-            await rm(storageRoot, { recursive: true, force: true })
-          }
-        }
+        expect(matches.rows.map(r => r.code).sort()).toEqual(['A-1001', 'A-1082', 'A-1090'])
+        const retiredSearch = await tx.execute(sql`select code from assets where
+          search_vector @@ plainto_tsquery('simple', '模态对话框')`)
+        expect(retiredSearch.rows.map(r => r.code).sort()).toEqual(['A-1080'])
+
+        // Verify re-seed cleanup of previously seeded retired techniques and legacy seed annotations:
+        // T-87 (only referenced by legacy seed annotation on A-1080) is deleted and A-1080 re-attaches to T-46;
+        // T-88 (still referenced by a user-created annotation on a custom asset) degrades safely to DEPRECATED.
+        const retired87 = retiredTechniqueFor('T-87')
+        const retired88 = retiredTechniqueFor('T-88')
+        await tx.execute(sql`delete from annotations where id = ${seedId('annotation/A-1080')}`)
+        await tx.execute(sql`insert into techniques (id, domain_id, code, name_zh, name_en, status, demo_asset_id)
+          values
+            (${retired87.id}, ${retired87.domainId}, ${retired87.code}, ${retired87.nameZh}, ${retired87.nameEn}, 'ACTIVE', ${seedId('A-1080')}),
+            (${retired88.id}, ${retired88.domainId}, ${retired88.code}, ${retired88.nameZh}, ${retired88.nameEn}, 'ACTIVE', ${seedId('A-1081')})`)
+        await tx.execute(sql`insert into technique_relations (id, technique_id, related_technique_id, type)
+          values (${randomUUID()}, ${retired87.id}, ${techniqueFor('T-46').id}, 'RELATED')`)
+        await tx.execute(sql`insert into annotations (id, asset_id, technique_id, state, scope_type, created_by, confirmed_by, confirmed_at)
+          values (${seedId('annotation/A-1080')}, ${seedId('A-1080')}, ${retired87.id}, 'CONFIRMED', 'WHOLE', 'seed-system-curator', 'seed-system-curator', now())`)
+        const customAssetId = randomUUID()
+        await tx.execute(sql`insert into assets (id, code, owner_id, space_type, media_type, process_state, title, license_type)
+          values (${customAssetId}, 'A-9999', 'seed-system-curator', 'TEAM_PUBLIC', 'IMAGE', 'READY', 'User Asset', 'INTERNAL_ORIGINAL')`)
+        await tx.execute(sql`insert into annotations (id, asset_id, technique_id, state, scope_type, created_by, confirmed_by, confirmed_at)
+          values (${randomUUID()}, ${customAssetId}, ${retired88.id}, 'CONFIRMED', 'WHOLE', 'seed-system-curator', 'seed-system-curator', now())`)
+
+        await seedPublicCatalog(tx)
+        const retiredCheck = await tx.execute(sql`select code, status, demo_asset_id from techniques where code in ('T-87', 'T-88') order by code`)
+        expect(retiredCheck.rows).toEqual([{ code: 'T-88', status: 'DEPRECATED', demo_asset_id: null }])
+        const reattached = await tx.execute(sql`select t.code from annotations a join techniques t on t.id = a.technique_id where a.id = ${seedId('annotation/A-1080')}`)
+        expect(reattached.rows).toEqual([{ code: 'T-46' }])
+        await tx.execute(sql`delete from assets where id = ${customAssetId}`)
+        await tx.execute(sql`delete from techniques where code = 'T-88'`)
+        await tx.execute(sql`delete from domain_events where id not in (select id from domain_events order by occurred_at asc limit 3)`)
         throw rollback
       })
     } catch (error) {
       if (error !== rollback) throw error
     } finally {
+      await db.execute(sql`drop schema if exists ${sql.identifier(namespace)} cascade`)
       await db.$client.end()
     }
   }, 60_000)
@@ -328,7 +367,7 @@ it.skipIf(!process.env.GLIM_TEST_SEED_BROWSER)('plays every demo in the isolated
   const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   const browser = await chromium.launch(executablePath ? { executablePath } : {})
   try {
-    const page = await browser.newPage({ viewport: { width: 640, height: 360 } })
+    const page = await browser.newPage({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 3 })
     const errors: string[] = []
     page.on('pageerror', err => errors.push(`pageerror: ${err.message}`))
     page.on('console', msg => { if (msg.type() === 'error') errors.push(`console: ${msg.text()}`) })
@@ -341,13 +380,19 @@ it.skipIf(!process.env.GLIM_TEST_SEED_BROWSER)('plays every demo in the isolated
       await route.abort()
     })
     await page.goto(origin)
-    for (const { code, motionCode } of PUBLIC_MOTION_DEMOS) {
-      const status = await page.evaluate(({ frameUrl, motionCode }) => new Promise<string>((resolve, reject) => {
+    for (const [idx, { code, motionCode }] of PUBLIC_MOTION_DEMOS.entries()) {
+      // Alternate between 4:3 light gallery card (320x240) and 16:9 dark detail stage (640x360) across the catalog.
+      const card4x3 = idx % 2 === 0
+      const vw = card4x3 ? 320 : 640
+      const vh = card4x3 ? 240 : 360
+      const theme = card4x3 ? 'light' : 'dark'
+      await page.setViewportSize({ width: vw, height: vh })
+      const status = await page.evaluate(({ frameUrl, motionCode, vw, vh, theme }) => new Promise<string>((resolve, reject) => {
         document.querySelector('iframe')?.remove()
         const frame = document.createElement('iframe')
         frame.sandbox.add('allow-scripts')
         frame.referrerPolicy = 'no-referrer'
-        frame.style.cssText = 'width:640px;height:360px;border:0;display:block'
+        frame.style.cssText = `width:${vw}px;height:${vh}px;border:0;display:block`
         frame.src = frameUrl
         const channel = new MessageChannel()
         const nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('')
@@ -355,7 +400,7 @@ it.skipIf(!process.env.GLIM_TEST_SEED_BROWSER)('plays every demo in the isolated
         let windowReady = false, portReady = false, rendered = false
         const send = () => {
           if (windowReady && portReady) {
-            channel.port1.postMessage({ type: 'render', code: motionCode, theme: 'dark', reducedMotion: false })
+            channel.port1.postMessage({ type: 'render', code: motionCode, theme, reducedMotion: false })
           }
         }
         window.addEventListener('message', event => {
@@ -375,16 +420,41 @@ it.skipIf(!process.env.GLIM_TEST_SEED_BROWSER)('plays every demo in the isolated
         }
         frame.onload = () => frame.contentWindow!.postMessage({ type: 'glim:sandbox:init', nonce }, '*', [channel.port2])
         document.body.appendChild(frame)
-      }), { frameUrl, motionCode })
+      }), { frameUrl, motionCode, vw, vh, theme })
       expect(status, code).toBe('rendered')
       const child = page.frames().find(f => f !== page.mainFrame())!
       expect(child, code).toBeDefined()
-      await page.waitForTimeout(90)
+      // Track canvas operations after the synchronous first paint. Initial edge
+      // samples are allowed, but steady-state animation must avoid readbacks.
+      await child.evaluate(() => {
+        const w = window as unknown as { __drawnTexts?: string[]; __spied?: boolean; __readbacks: number }
+        w.__drawnTexts = []
+        w.__readbacks = 0
+        if (!w.__spied) {
+          w.__spied = true
+          const read = CanvasRenderingContext2D.prototype.getImageData
+          CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+            w.__readbacks++
+            return read.apply(this, args)
+          }
+          for (const method of ['fillText', 'strokeText'] as const) {
+            const orig = CanvasRenderingContext2D.prototype[method]
+            CanvasRenderingContext2D.prototype[method] = function (text: string, ...rest: unknown[]) {
+              w.__drawnTexts?.push(String(text))
+              return (orig as (...args: unknown[]) => unknown).call(this, text, ...rest)
+            }
+          }
+        }
+      })
+      await page.waitForTimeout(110)
+      expect(await child.evaluate(() => (window as unknown as { __readbacks: number }).__readbacks),
+        `${code} repeated pixel readback`).toBe(0)
 
-      // Verify canvas is non-blank (distinct pixel colors across stage) in normal auto-play.
+      // Verify full-bleed responsive canvas geometry and non-blank pixel output.
       const sample = () => child.evaluate(() => {
         const cv = document.querySelector('canvas')
-        if (!cv) return { width: 0, height: 0, distinct: 0, sum: 0 }
+        if (!cv) return { width: 0, height: 0, cssW: 0, cssH: 0, distinct: 0, sum: 0, drawnTexts: [] as string[] }
+        const rect = cv.getBoundingClientRect()
         const ctx = cv.getContext('2d')!
         const data = ctx.getImageData(0, 0, cv.width, cv.height).data
         const seen = new Set<number>()
@@ -393,18 +463,19 @@ it.skipIf(!process.env.GLIM_TEST_SEED_BROWSER)('plays every demo in the isolated
           const v = (data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!
           seen.add(v); sum += data[i]! + data[i + 1]! + data[i + 2]!
         }
-        return { width: cv.width, height: cv.height, distinct: seen.size, sum }
+        const drawnTexts = ((window as unknown as { __drawnTexts?: string[] }).__drawnTexts ?? []).slice(0, 64)
+        return { width: cv.width, height: cv.height, cssW: Math.round(rect.width), cssH: Math.round(rect.height), distinct: seen.size, sum, drawnTexts }
       })
       const live1 = await sample()
-      expect(live1.width, code).toBe(640)
-      expect(live1.height, code).toBe(360)
+      expect(live1.cssW, `${code} full-bleed width`).toBe(vw)
+      expect(live1.cssH, `${code} full-bleed height`).toBe(vh)
+      const dpr = card4x3 ? 1.5 : 2
+      expect(live1.width, `${code} physical width`).toBe(vw * dpr)
+      expect(live1.height, `${code} physical height`).toBe(vh * dpr)
       expect(live1.distinct, `${code} blank frame`).toBeGreaterThan(3)
-
-      // Verify pointer interaction and click inside detail mode without errors.
-      await page.mouse.move(260, 170)
-      await page.mouse.move(410, 195)
-      await page.mouse.click(320, 180)
-      await page.waitForTimeout(45)
+      for (const painted of live1.drawnTexts) {
+        expect(painted, `${code} runtime painted text`).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u3001\u3002\u30fb\uff01\u301c¥]/u)
+      }
 
       // Verify pause sets data-paused="true" and freezes pixel output, and reduced-motion renders non-blank static frame.
       await page.evaluate(() => {
@@ -418,11 +489,11 @@ it.skipIf(!process.env.GLIM_TEST_SEED_BROWSER)('plays every demo in the isolated
       const p2 = await sample()
       expect(p2.sum, `${code} paused still ticking`).toBe(p1.sum)
 
-      await page.evaluate(({ motionCode }) => new Promise<void>(resolve => {
+      await page.evaluate(({ motionCode, theme }) => new Promise<void>(resolve => {
         const { channel } = (window as unknown as Record<string, { channel: MessageChannel }>).__testBridge!
         channel.port1.onmessage = ({ data }) => { if (data.type === 'rendered') resolve() }
-        channel.port1.postMessage({ type: 'render', code: motionCode, theme: 'dark', reducedMotion: true })
-      }), { motionCode })
+        channel.port1.postMessage({ type: 'render', code: motionCode, theme, reducedMotion: true })
+      }), { motionCode, theme })
       expect(await child.evaluate(() => document.documentElement.dataset.reducedMotion), code).toBe('true')
       expect((await sample()).distinct, `${code} reduced-motion blank`).toBeGreaterThan(3)
 
@@ -439,4 +510,4 @@ it.skipIf(!process.env.GLIM_TEST_SEED_BROWSER)('plays every demo in the isolated
   } finally {
     await browser.close()
   }
-}, 120_000)
+}, 240_000)

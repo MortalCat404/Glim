@@ -15,6 +15,34 @@
       "when": 1797223768944,
       "tag": "0001_wave1_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797355611689,
+      "tag": "0002_domain_expansion",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797483531321,
+      "tag": "0003_web_interaction_domain",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797559502600,
+      "tag": "0004_asset_origin",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797737202915,
+      "tag": "0005_asset_search_indexes",
+      "breakpoints": true
     }
   ]
 }
