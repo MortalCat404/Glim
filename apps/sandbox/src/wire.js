@@ -40,6 +40,16 @@ export function isSandboxMessage(value) {
       return exact(value, 'blockedURI', 'violatedDirective')
         && typeof value.blockedURI === 'string' && value.blockedURI.length <= 2048
         && typeof value.violatedDirective === 'string' && value.violatedDirective.length <= 256
+    case 'captured':
+      return exact(value, 'requestId', 'mimeType', 'bytes')
+        && nonce(value.requestId)
+        && value.mimeType === 'image/png'
+        && value.bytes instanceof Uint8Array
+        && value.bytes.byteLength > 0 && value.bytes.byteLength <= 10 * 1024 * 1024
+    case 'capture-failed':
+      return exact(value, 'requestId', 'message')
+        && nonce(value.requestId)
+        && typeof value.message === 'string' && value.message.length <= 512
     default:
       return false
   }

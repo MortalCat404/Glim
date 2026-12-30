@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { crc32 } from 'node:zlib'
-import { assets, assetVersions, type GlimDb } from '@glim/db'
+import { annotations, assets, assetVersions, domainEvents, type GlimDb } from '@glim/db'
 import { LocalStorageDriver, originalAssetKey } from '@glim/storage'
 import { execa } from 'execa'
 import { PgBoss } from 'pg-boss'
@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { assertLocalPath, computePHash64, detectAdaptiveShots, detectShotBoundaries, generateClipPreview,
   processImageFile, processVideoBasicFile } from '../ffmpeg.js'
 import { fetchExternalUrl, isBlockedAddress, validateExternalUrl } from '../ssrf.js'
-import { handleMediaBasicJob } from '../jobs.js'
+import { handleMediaBasicJob, handleMediaEnhanceJob } from '../jobs.js'
 
 describe('isolated media commands', () => {
   let dir: string
@@ -45,6 +45,7 @@ describe('isolated media commands', () => {
     const result = await processVideoBasicFile(file, dir)
     expect(result).toMatchObject({ width: 320, height: 180, durationMs: 4000 })
     expect(result.phash).toMatch(/^[01]{64}$/)
+    expect((await sharp(result.files.poster).stats()).channels[0]!.mean).toBeGreaterThan(245)
     expect(await sharp(result.files.filmstrip).metadata()).toMatchObject({ width: 960, height: 432, format: 'webp' })
     const pixels = await sharp(result.files.filmstrip).greyscale().raw().toBuffer()
     expect(pixels[960 * 54 + 96]).toBeLessThan(10)
@@ -57,6 +58,19 @@ describe('isolated media commands', () => {
       '-show_entries', 'stream=codec_name,pix_fmt,duration', clip])
     expect(JSON.parse(stdout).streams).toEqual([{ codec_name: 'h264', duration: '2.000000', pix_fmt: 'yuv420p' }])
     await expect(generateClipPreview(file, clip, 0, 6)).rejects.toThrow()
+  })
+
+  it.each([
+    ['fade-in', 'color=white:s=160x90:r=24:d=4,fade=t=in:st=1:d=1', 255],
+    ['one frame', 'color=white:s=160x90:r=24:d=0.04', 255],
+    ['all dark', 'color=black:s=160x90:r=24:d=1', 0],
+  ] as const)('selects a valid poster for %s', async (_scenario, input, brightness) => {
+    const file = join(dir, 'poster-test.mp4')
+    await execa('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', input,
+      '-c:v', 'libx264', '-threads', '2', '-pix_fmt', 'yuv420p', file])
+    const { files } = await processVideoBasicFile(file, dir)
+    const mean = (await sharp(files.poster).stats()).channels[0]!.mean
+    expect(Math.abs(mean - brightness)).toBeLessThan(10)
   })
 
   it('rejects remote inputs, playlists, malformed images and video', async () => {
@@ -95,12 +109,15 @@ describe('isolated media commands', () => {
     const writes = new Map<unknown, Record<string, unknown>>()
     // Simulate the two row locks after real disk transfers and real Sharp processing.
     const tx = {
-      select: () => ({ from: (table: unknown) => ({ where: () => ({ for: async () => {
-        if (table === assetVersions) return [source]
-        return scenario === 'archived-during-upload' ? [] : [{ id: job.assetId }]
-      } }) }) }),
+      select: () => ({ from: (table: unknown) => ({ where: () => {
+        if (table === annotations) return [{ state: 'CONFIRMED' }]
+        if (table === assetVersions) return { for: async () => [source] }
+        if (table !== assets || scenario === 'archived-during-upload') return { for: async () => [] }
+        return { for: async () => [{ id: job.assetId, title: 'Blue' }] }
+      } }) }),
       update: (table: unknown) => ({ set: (values: Record<string, unknown>) =>
         ({ where: () => writes.set(table, values) }) }),
+      insert: (table: unknown) => ({ values: (values: Record<string, unknown>) => writes.set(table, values) }),
     }
     const db = {
       select: () => ({ from: () => ({ innerJoin: () => ({ where: async () => [{ media: 'IMAGE', source }] }) }) }),
@@ -112,19 +129,57 @@ describe('isolated media commands', () => {
       await expect(result).rejects.toThrow('MEDIA_PROCESSING_FAILED')
       expect(writes.get(assets)).toMatchObject({ processState: 'FAILED', processError: 'MEDIA_PROCESSING_FAILED' })
       expect(writes.get(assetVersions)).toMatchObject({ processState: 'FAILED' })
+      expect(writes.has(domainEvents)).toBe(false)
       expect(uploads).not.toHaveBeenCalled()
     } else {
       await result
       expect(uploads).toHaveBeenCalledTimes(3)
       if (scenario === 'archived-during-upload') expect(writes.size).toBe(0)
       else {
-        expect(writes.get(assets)).toMatchObject({ processState: 'READY', width: 16, height: 8 })
+        expect(writes.get(assets)).toMatchObject({ processState: 'READY', width: 16, height: 8, completeness: 60 })
+        expect(writes.get(domainEvents)).toEqual({ type: 'ASSET_CHANGED', resourceId: job.assetId })
         expect(writes.get(assetVersions)).toMatchObject({ processState: 'READY',
           derivativesManifest: { poster: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/) } } })
       }
     }
     expect(await storage.readBytes(storageKey, data.length)).toEqual(data)
     await expect(access(join(download.mock.calls[0]![1], '..'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('keeps READY and the poster on enhancement failure, then clears only the marker on retry', async () => {
+    const storage = new LocalStorageDriver(dir)
+    const job = { assetId: randomUUID(), version: 1 }
+    const file = join(dir, 'recording.mp4')
+    await execa('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x90:r=24:d=1',
+      '-c:v', 'libx264', '-threads', '2', file])
+    const bytes = await readFile(file)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const storageKey = originalAssetKey(job.assetId, 1, sha256, 'mp4')
+    await storage.putObject(storageKey, bytes, 'video/mp4')
+    const asset = { processState: 'READY', processError: null }
+    const poster = { storageKey: 'poster', sizeBytes: 100, sha256 }
+    const source = { ...asset, storageKey, sha256, sizeBytes: bytes.length, durationMs: 1000,
+      derivativesManifest: { poster } }
+    const tx = {
+      select: () => ({ from: (table: unknown) => ({
+        where: () => ({ for: async () => [table === assetVersions ? source : asset] }),
+      }) }),
+      update: (table: unknown) => ({ set: (values: object) =>
+        ({ where: () => Object.assign(table === assetVersions ? source : asset, values) }) }),
+    }
+    const db = {
+      select: () => ({ from: () => ({ innerJoin: () => ({ where: async () => [{ media: 'VIDEO', source }] }) }) }),
+      transaction: (fn: (arg: unknown) => unknown) => fn(tx),
+    } as unknown as GlimDb
+    const deps = { db, storage, boss: new PgBoss('postgresql://localhost/test') }
+    vi.spyOn(storage, 'headObject').mockRejectedValueOnce(new Error('private details'))
+    await expect(handleMediaEnhanceJob(deps, job)).rejects.toThrow('MEDIA_PROCESSING_FAILED')
+    expect(asset).toEqual({ processState: 'READY', processError: null })
+    expect(source).toMatchObject({ processState: 'READY', processError: null })
+    expect(source.derivativesManifest).toEqual({ poster, enhanceError: 'MEDIA_ENHANCE_FAILED' })
+    await handleMediaEnhanceJob(deps, job)
+    expect(source.derivativesManifest).toMatchObject({ poster, clip_preview: { sizeBytes: expect.any(Number) } })
+    expect(source.derivativesManifest).not.toHaveProperty('enhanceError')
   })
 
   it('keeps the strongest nearby peak and drops isolated low scores', () => {

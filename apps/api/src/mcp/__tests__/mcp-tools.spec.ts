@@ -95,7 +95,7 @@ it('negotiates all schemas with the v2 client, enforces scopes before input and 
     ? handleMcp(req, actor, { db, config, requestId: randomUUID() }) : new Response(null, { status: 405 }), newToken())
   try {
     await list(client)
-    expect((await success(client, 'list_taxonomy')).domains).toHaveLength(7)
+    expect((await success(client, 'list_taxonomy')).domains).toHaveLength(11)
     await failure(client, 'get_asset', { assetId: 'invalid' }, 'VALIDATION_ERROR')
     for (const name of ['submit_draft', 'record_citation', 'list_inbox', 'suggest_annotations'] as const) {
       await failure(client, name, { unexpected: true }, 'INSUFFICIENT_SCOPE')
@@ -237,8 +237,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Remote MCP v2 with real PG17, signed
     db = createDb(url.toString())
     await db.$client.query(`CREATE SCHEMA "${schema}"`)
     expect((await db.$client.query('select current_schema() as name')).rows[0].name).toBe(schema)
-    for (const file of ['0000_wave0_foundation', '0001_wave1_auth']) {
-      const migration = await readFile(new URL(`../../../../../packages/db/drizzle/${file}.sql`, import.meta.url), 'utf8')
+    const migrations = new URL('../../../../../packages/db/drizzle/', import.meta.url)
+    const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8'))
+    for (const { tag } of journal.entries) {
+      const migration = await readFile(new URL(`${tag}.sql`, migrations), 'utf8')
       await db.$client.query(migration.replaceAll('"public".', `"${schema}".`))
     }
     app = createApp({ db, config })

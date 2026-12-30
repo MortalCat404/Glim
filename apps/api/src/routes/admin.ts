@@ -143,7 +143,9 @@ export function registerAdminRoutes(app: ApiApp, deps: ApiDeps, services?: { bos
   app.post('/api/v1/admin/ai/test', async c => {
     await admin(c)
     try {
-      return c.json(await testAiEngineConnection(db, await body(c), { masterKey: config.masterEncryptionKey ?? '' }))
+      return c.json(await testAiEngineConnection(db, await body(c), {
+        masterKey: config.masterEncryptionKey ?? '', selfHostedAllowedHosts: config.selfHostedAllowedHosts ?? [],
+      }))
     } catch (error) {
       if (error instanceof AiSettingsError) throw new AuthError(error.code, 400)
       throw error

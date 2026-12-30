@@ -100,16 +100,26 @@ async function openGallery(page, app, motion = false) {
 }
 
 async function prepareScroll(page) {
-  // The library uses an explicit Load More button. Avoid timing requests and
-  // pre-load enough rows to force the virtualizer to recycle the initial cells.
-  for (let i = 0; i < 4; i++) {
-    const height = await page.locator('.gl-masonry').evaluate(el => el.offsetHeight)
-    if (height >= page.viewportSize().height * 5 || !await page.locator('.gl-more').count()) break
-    await page.locator('.gl-more').click()
-    await page.waitForFunction(old => document.querySelector('.gl-masonry')?.offsetHeight > old, height)
-  }
   await page.mouse.move(1, 1)
+  // Let the real lookahead request the next cursor. Skeletons extend the masonry
+  // temporarily, so only count settled rows toward the scroll distance.
+  let previous = 0
+  while (previous < page.viewportSize().height * 5) {
+    const ready = await page.waitForFunction(old => {
+      if (document.querySelector('.gl-library [role="alert"]')) return { failed: true }
+      const gallery = document.querySelector('.gl-masonry[aria-busy="false"]')
+      const end = !!document.querySelector('.gl-feed-end')
+      if (gallery && (end || gallery.offsetHeight > old)) return { height: gallery.offsetHeight, end }
+    }, previous, { polling: 50 })
+    const state = await ready.jsonValue()
+    await ready.dispose()
+    check(!state.failed, 'Gallery page failed while preparing scroll')
+    previous = state.height
+    if (state.end || previous >= page.viewportSize().height * 5) break
+    await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
+  }
   await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
+  await page.waitForFunction(() => scrollY === 0 && !!document.querySelector('.gl-cell[data-index="0"]'))
   await sleep(500)
 }
 

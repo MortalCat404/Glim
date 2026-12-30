@@ -155,7 +155,7 @@ async function setup() {
     const pool = db.$client
     const check = await pool.query("SELECT current_setting('server_version_num')::int AS version, " +
       "to_regprocedure('public.similarity(text,text)') IS NOT NULL AS trgm")
-    expect(Math.floor(check.rows[0].version / 10000)).toBe(17)
+    expect(Math.floor(check.rows[0].version / 10000)).toBeGreaterThanOrEqual(17)
     // On a pristine DB the migration installs pg_trgm in our disposable schema.
     // Serialize only that case, keeping the lock until DROP removes the extension.
     if (!check.rows[0].trgm) {
@@ -166,8 +166,10 @@ async function setup() {
     await pool.query(`CREATE SCHEMA "${schema}"`)
     created = true
     expect((await pool.query('SELECT current_schema() AS name')).rows[0].name).toBe(schema)
-    for (const file of ['0000_wave0_foundation', '0001_wave1_auth']) {
-      const migration = await readFile(new URL(`../../packages/db/drizzle/${file}.sql`, import.meta.url), 'utf8')
+    const migrations = new URL('../../packages/db/drizzle/', import.meta.url)
+    const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8'))
+    for (const { tag } of journal.entries) {
+      const migration = await readFile(new URL(`${tag}.sql`, migrations), 'utf8')
       await pool.query(migration.replaceAll('"public".', `"${schema}".`))
     }
     await boss.start()

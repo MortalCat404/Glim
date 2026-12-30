@@ -17,6 +17,8 @@ export function isHostMessage(value: unknown): value is HostMessage {
     case 'resume':
     case 'dispose':
       return exact(value)
+    case 'capture':
+      return exact(value, 'requestId') && nonce(value.requestId)
     default:
       return false
   }

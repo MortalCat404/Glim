@@ -1,5 +1,6 @@
 import type { GlimDb } from '@glim/db'
 import type { Auth } from 'better-auth'
+import { sql } from 'drizzle-orm'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
@@ -10,6 +11,7 @@ import { requestContext, type ApiEnv } from './auth/middleware.js'
 import { SlidingWindowLimiter } from './auth/rate-limit.js'
 import { registerAuthRoutes } from './auth/routes.js'
 import type { AuthConfig } from './config.js'
+import { apiLogger, sanitizeLogText, summarizeError, type ApiLogger } from './logger.js'
 import { registerMcpRoutes } from './mcp/routes.js'
 
 export type ApiApp = Hono<ApiEnv>
@@ -18,8 +20,11 @@ export interface ApiDeps {
   config: AuthConfig
   auth: Auth
   limiter: SlidingWindowLimiter
+  logger: ApiLogger
+  shutdownSignal?: AbortSignal
 }
-export interface CreateAppDeps extends Pick<ApiDeps, 'db' | 'config'>, Partial<Pick<ApiDeps, 'auth' | 'limiter'>> {
+export interface CreateAppDeps extends Pick<ApiDeps, 'db' | 'config'>,
+  Partial<Pick<ApiDeps, 'auth' | 'limiter' | 'logger' | 'shutdownSignal'>> {
   registerRoutes?: (app: ApiApp, deps: ApiDeps) => void
 }
 
@@ -52,12 +57,34 @@ export function createApp(input: CreateAppDeps): ApiApp {
   const deps: ApiDeps = {
     db: input.db, config: input.config, auth: input.auth ?? createAuth(input.db, input.config),
     limiter: input.limiter ?? new SlidingWindowLimiter(),
+    logger: input.logger ?? apiLogger,
+    ...(input.shutdownSignal && { shutdownSignal: input.shutdownSignal }),
   }
   app.use('*', requestContext)
+  app.get('/healthz', async c => {
+    c.header('Cache-Control', 'no-store')
+    try {
+      await deps.db.execute(sql`select 1`)
+      return c.json({ ok: true })
+    } catch (error) {
+      deps.logger.error('api.healthz_failed', { requestId: c.get('requestId'), ...summarizeError(error) })
+      return c.json({ ok: false }, 503)
+    }
+  })
   app.onError((error, c) => {
     if (error instanceof HTTPException) return error.getResponse()
     const failure = error instanceof AuthError ? error :
       error instanceof ZodError ? new AuthError('VALIDATION_ERROR') : new AuthError('INTERNAL_ERROR', 500)
+    if (failure.status >= 500) {
+      deps.logger.error('api.unhandled_error', {
+        requestId: c.get('requestId'),
+        method: c.req.method,
+        path: sanitizeLogText(c.req.path),
+        status: failure.status,
+        code: failure.code,
+        ...summarizeError(error),
+      })
+    }
     if (c.req.path === '/mcp' && [401, 403].includes(failure.status)) {
       c.header('WWW-Authenticate',
         `Bearer resource_metadata="${deps.config.appOrigin}/.well-known/oauth-protected-resource"`)

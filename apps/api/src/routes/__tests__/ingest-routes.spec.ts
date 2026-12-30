@@ -128,8 +128,10 @@ describe.skipIf(!process.env.DATABASE_URL)('ingest with live PostgreSQL 17 and B
     const check = await pool.query("SELECT current_schema() AS name, current_setting('server_version_num')::int AS version")
     expect(check.rows[0].name).toBe(schema)
     expect(check.rows[0].version).toBeGreaterThanOrEqual(170000)
-    for (const name of ['0000_wave0_foundation', '0001_wave1_auth']) {
-      const ddl = await readFile(new URL(`../../../../../packages/db/drizzle/${name}.sql`, import.meta.url), 'utf8')
+    const migrations = new URL('../../../../../packages/db/drizzle/', import.meta.url)
+    const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8'))
+    for (const { tag } of journal.entries) {
+      const ddl = await readFile(new URL(`${tag}.sql`, migrations), 'utf8')
       await pool.query(ddl.replaceAll('"public".', `"${schema}".`))
     }
     app = createApp({ db, config, registerRoutes })

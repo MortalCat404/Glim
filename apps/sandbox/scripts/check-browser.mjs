@@ -37,7 +37,9 @@ const host = await build({
         import { createElement } from 'react'
         import { createRoot } from 'react-dom/client'
         import { MotionSandbox, singleActiveSandbox } from '../web/src/components/sandbox/index.ts'
+        import { playbackCoordinator } from '../web/src/lib/playback/coordinator.ts'
         const root = createRoot(document.getElementById('host'))
+        window.playback = playbackCoordinator
         window.events = []
         window.pauseAll = () => singleActiveSandbox.pauseAll()
         window.show = (motionCode, options = {}) => root.render([0, 1].map(i => createElement(MotionSandbox, {
@@ -51,7 +53,7 @@ const host = await build({
 })
 const chunk = host.output[0]
 assert.equal(chunk.type, 'chunk')
-assert.ok(!Object.keys(chunk.modules).some(id => /\/sucrase\/|\/gsap\/|\/sandbox\/src\/(runner|whitelist)\./.test(id)))
+assert.ok(!Object.keys(chunk.modules).some(id => /\/sucrase\/|\/gsap\/|\/sandbox\/src\/(runner|whitelist|capture)\./.test(id)))
 console.log('Verified the host bundle excludes the evaluator, Sucrase and GSAP.')
 if (process.argv.includes('--static')) process.exit(0)
 
@@ -93,6 +95,29 @@ try {
   const cards = page.locator('.card')
   const frames = page.locator('iframe')
   const stage = page.frameLocator('iframe')
+  await page.evaluate(() => window.show(`
+    import { gsap } from 'gsap'
+    window.readTicker = () => gsap.ticker.frame
+    window.wakeTicker = () => gsap.to({ x: 0 }, { x: 1, duration: 1 })
+    export default () => <canvas />
+  `))
+  await cards.first().hover()
+  await stage.locator('canvas').waitFor()
+  await page.waitForFunction(() => window.events.some(event => event.type === 'rendered'))
+  const canvas = page.frames().find(frame => frame.url() === runner + '/runner.html')
+  assert.deepEqual(await canvas.evaluate(async () => {
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    const start = window.readTicker()
+    await nextFrame()
+    await nextFrame()
+    const asleep = window.readTicker() === start
+    const compiled = [...document.head.querySelectorAll('style')].some(el => el.textContent.includes('tailwindcss v'))
+    window.wakeTicker()
+    await nextFrame()
+    await nextFrame()
+    return [asleep, compiled, window.readTicker() > start]
+  }), [true, false, true])
+  console.log('Verified canvas startup skips Tailwind and GSAP wakes only on tween creation.')
   await page.evaluate(code => window.show(code), code)
   await cards.first().hover()
   await stage.locator('#demo').waitFor()
@@ -145,9 +170,35 @@ try {
   await cards.first().hover()
   await page.waitForTimeout(200)
   assert.equal(await frames.count(), 0)
-  await cards.first().getByRole('button').click()
+  await cards.first().getByRole('button', { name: 'Play preview', exact: true }).click()
   await stage.locator('#demo').waitFor()
   await page.evaluate(() => window.pauseAll())
+  await frames.waitFor({ state: 'detached' })
+  await page.mouse.move(1, 1)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(code => {
+    window.loadCount = 0
+    window.show(null, {
+      mode: 'hover', compact: true, preview: 'Static cover',
+      renderWithCode(frame) { window.loadCount++; return frame(code) },
+    })
+  }, code)
+  await page.waitForFunction(() => document.querySelector('.card')?.textContent === 'Static cover')
+  assert.equal(await frames.count(), 0)
+  assert.equal(await page.evaluate(() => window.loadCount), 0)
+  await cards.first().hover()
+  await cards.first().locator('iframe[data-rendered="true"]').waitFor()
+  assert.equal(await frames.count(), 1)
+  assert.ok((await cards.first().textContent()).includes('Static cover'))
+  await page.evaluate(() => window.playback.enterDetailMutex('detail'))
+  await frames.waitFor({ state: 'detached' })
+  await cards.nth(1).hover()
+  await page.waitForTimeout(200)
+  assert.equal(await frames.count(), 0)
+  await page.evaluate(() => window.playback.exitDetailMutex('detail'))
+  await cards.first().hover()
+  await cards.first().locator('iframe[data-rendered="true"]').waitFor()
+  await page.mouse.move(1, 1)
   await frames.waitFor({ state: 'detached' })
   assert.deepEqual(unexpected, [])
   console.log('Verified opaque frame, local rendering, playback, errors, CSP, single ownership and teardown.')

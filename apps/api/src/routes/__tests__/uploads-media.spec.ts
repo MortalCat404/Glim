@@ -3,12 +3,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { CompleteUploadResponseSchema, InitUploadResponseSchema, UserDtoSchema, type InitUploadResponse } from '@glim/contracts'
 import { auditService } from '@glim/core/audit'
-import { agentGrants, assets, assetVersions, auditLogs, createDb, oauthAccessTokens, oauthClients,
+import { agentGrants, assets, assetVersions, auditLogs, createDb, domainEvents, oauthAccessTokens, oauthClients,
   spaceMembers, spaces, uploadSessions, users, type GlimDb } from '@glim/db'
 import { createMediaQueues, derivativeKey, enqueueMediaJob, LocalStorageDriver, MEDIA_BASIC_QUEUE,
-  MEDIA_ENHANCE_QUEUE, readManifest, type MediaJobPayload } from '@glim/storage'
+  MEDIA_ENHANCE_QUEUE, readManifest, type MediaJobPayload, type StorageDriver } from '@glim/storage'
 import { eq, sql, type SQL } from 'drizzle-orm'
 import { PgDialect } from 'drizzle-orm/pg-core'
 import { fromDrizzle, PgBoss } from 'pg-boss'
@@ -177,6 +178,136 @@ describe('gateway without PostgreSQL', () => {
       await boss.stop()
     }
   })
+
+  function cloudUpload(etag = '"inspected"') {
+    const id = randomUUID()
+    const owner = { id: 'owner', status: 'ACTIVE', role: 'MEMBER' } as const
+    const bytes = Buffer.concat([png, Buffer.alloc(65536)])
+    const row = { ...image, id, tmpStorageKey: `tmp-uploads/${id}/fixture`, storageDriver: 's3',
+      sizeBytes: bytes.length, declaredSha256: sha256(bytes), ownerId: owner.id, status: 'INITIATED',
+      expiresAt: new Date(Date.now() + 60_000) }
+    const object = (data: Buffer) => ({ stream: Readable.from([data.subarray(0, 5), data.subarray(5)]),
+      sizeBytes: data.length, contentLength: data.length, etag })
+    const storage = {
+      driver: 's3', getObjectStream: vi.fn(async (_key: string) => object(bytes)),
+      copyObject: vi.fn().mockResolvedValue({ etag: '"dest"' }), deleteObject: vi.fn().mockResolvedValue(undefined),
+    }
+    const writes = new Map<unknown, Record<string, unknown>>()
+    const insert = (table: unknown) => ({ values: (data: Record<string, unknown>) => {
+      writes.set(table, data)
+      return { returning: () => [{
+        ...data, origin: 'TEAM', status: 'ACTIVE', useTags: [], styleTags: [], licenseInfo: null,
+        motionParams: null, motionCode: null, motionIdea: null, processError: null, width: null, height: null,
+        durationMs: null, phash: null, thumbHash: null, dominantColors: [], isFeatured: false,
+        citationCount: 0, createdAt: new Date(), updatedAt: new Date(),
+      }] }
+    } })
+    const db = {
+      select: () => ({ from: (table: unknown) => ({ where: () => table === uploadSessions ? [row] :
+        table === users ? { for: () => [owner] } : [] }) }),
+      transaction: vi.fn((fn: (tx: unknown) => unknown) => fn(db)),
+      update: (table: unknown) => ({ set: (data: Record<string, unknown>) => {
+        writes.set(table, { ...writes.get(table), ...data })
+        return { where: () => ({ returning: () => [{ id }] }) }
+      } }), insert,
+    }
+    vi.spyOn(auditService, 'record').mockResolvedValue({} as never)
+    vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue({
+      type: 'web', userId: owner.id, status: owner.status, role: owner.role, projectSpaceIds: [],
+    })
+    const boss = new PgBoss('postgresql://localhost/test')
+    vi.spyOn(boss, 'send').mockResolvedValue(randomUUID())
+    const app = createApp({ db: db as unknown as GlimDb, config,
+      registerRoutes: mediaRoutes({ storage: storage as unknown as StorageDriver, boss }) })
+    const complete = () => app.request(completeUrl(id), json('', { title: '光影交错', etag: '"untrusted"' }))
+    return { db, row, storage, bytes, object, complete, writes }
+  }
+
+  it('binds cloud COPY to the single inspected GET and never trusts the client ETag', async () => {
+    const { writes, row, storage, complete } = cloudUpload()
+    const response = await complete()
+    expect(response.status).toBe(201)
+    const { asset } = CompleteUploadResponseSchema.parse(await response.json())
+    expect(asset.sha256).toBe(row.declaredSha256)
+    expect(storage.getObjectStream.mock.calls).toEqual([[row.tmpStorageKey]])
+    expect(storage.copyObject).toHaveBeenCalledWith(row.tmpStorageKey,
+      `assets/originals/${asset.id}/1/${asset.sha256}.png`, { ifMatch: '"inspected"' })
+    expect(writes.get(domainEvents)).toEqual({ type: 'ASSET_CHANGED', resourceId: asset.id })
+    const indexed = writes.get(assets)!
+    expect(String(indexed.searchTokens).split(' ')).toEqual(expect.arrayContaining(['影交', asset.code.toLowerCase()]))
+    expect(new PgDialect().sqlToQuery(indexed.searchVector as SQL).params).toEqual([indexed.searchTokens])
+  })
+
+  it.each([{ status: 412 }, { $metadata: { httpStatusCode: 412 } }, { name: 'PreconditionFailed' },
+    { code: 'PreconditionFailed' }])('fails closed on a changed cloud source %j', async error => {
+    const { db, storage, complete } = cloudUpload()
+    storage.copyObject.mockRejectedValueOnce(error)
+    const response = await complete()
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ code: 'INVALID_FILE_SIGNATURE' })
+    expect(db.transaction).not.toHaveBeenCalled()
+    expect(storage.getObjectStream).toHaveBeenCalledOnce()
+  })
+
+  it('rechecks the entire immutable copy when the cloud returns no ETag', async () => {
+    const { db, storage, row, complete, object, bytes } = cloudUpload('')
+    const changed = Buffer.from(bytes)
+    changed[changed.length - 1] = 1
+    storage.getObjectStream.mockResolvedValueOnce(object(bytes)).mockResolvedValueOnce(object(changed))
+    expect(await (await complete()).json()).toMatchObject({ code: 'INVALID_FILE_SIGNATURE' })
+    const dest = storage.copyObject.mock.calls[0]![1]
+    expect(storage.getObjectStream.mock.calls).toEqual([[row.tmpStorageKey], [dest]])
+    expect(storage.deleteObject).toHaveBeenCalledWith(dest)
+    expect(db.transaction).not.toHaveBeenCalled()
+    expect((await complete()).status).toBe(201)
+    expect(storage.getObjectStream).toHaveBeenCalledTimes(4)
+  })
+
+  it('records the verified length when the object is smaller than the declared limit', async () => {
+    const { storage, complete, bytes, row, writes } = cloudUpload()
+    row.sizeBytes = bytes.length + 1
+    expect((await complete()).status).toBe(201)
+    expect(writes.get(uploadSessions)).toMatchObject({ actualSizeBytes: bytes.length })
+    expect(writes.get(assets)).toMatchObject({ sizeBytes: bytes.length })
+    expect(writes.get(assetVersions)).toMatchObject({ sizeBytes: bytes.length })
+    expect(storage.getObjectStream.mock.calls).toEqual([[row.tmpStorageKey]])
+  })
+
+  it('rejects an object above the declared limit before consuming the stream', async () => {
+    const { storage, complete, object, bytes, row } = cloudUpload()
+    row.sizeBytes = bytes.length - 1
+    const source = object(bytes)
+    storage.getObjectStream.mockResolvedValueOnce(source)
+    const response = await complete()
+    expect(response.status).toBe(413)
+    expect(await response.json()).toMatchObject({ code: 'FILE_TOO_LARGE' })
+    expect(source.stream.destroyed).toBe(true)
+    expect(source.stream.readableDidRead).toBe(false)
+    expect(storage.copyObject).not.toHaveBeenCalled()
+  })
+
+  it('rejects a local object whose length differs from the recorded PUT', async () => {
+    const { storage, complete, bytes, row } = cloudUpload()
+    storage.driver = 'local'
+    Object.assign(row, { storageDriver: 'local', status: 'UPLOADED', actualSizeBytes: bytes.length - 1 })
+    expect(await (await complete()).json()).toMatchObject({ code: 'INVALID_FILE_SIGNATURE' })
+    expect(storage.copyObject).not.toHaveBeenCalled()
+  })
+
+  it('rejects a missing, short, empty or digest-mismatched object before copy', async () => {
+    const { storage, complete, object, bytes, row } = cloudUpload()
+    storage.getObjectStream.mockRejectedValueOnce({ $metadata: { httpStatusCode: 404 } })
+      .mockResolvedValueOnce({ ...object(png), sizeBytes: bytes.length })
+      .mockResolvedValueOnce(object(Buffer.alloc(0)))
+    row.declaredSha256 = sha256(png)
+    expect(await (await complete()).json()).toMatchObject({ code: 'UPLOAD_SESSION_INVALID' })
+    expect(await (await complete()).json()).toMatchObject({ code: 'INVALID_FILE_SIGNATURE' })
+    const empty = await complete()
+    expect(empty.status).toBe(413)
+    expect(await empty.json()).toMatchObject({ code: 'FILE_TOO_LARGE' })
+    expect(await (await complete()).json()).toMatchObject({ code: 'INVALID_FILE_SIGNATURE' })
+    expect(storage.copyObject).not.toHaveBeenCalled()
+  })
 })
 
 describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional jobs and protected media', () => {
@@ -212,8 +343,10 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
     const check = await pool.query("SELECT current_schema() AS name, current_setting('server_version_num')::int AS version")
     expect(check.rows[0].name).toBe(schema)
     expect(check.rows[0].version).toBeGreaterThanOrEqual(170000)
-    for (const name of ['0000_wave0_foundation', '0001_wave1_auth']) {
-      const sqlText = await readFile(new URL(`../../../../../packages/db/drizzle/${name}.sql`, import.meta.url), 'utf8')
+    const migrations = new URL('../../../../../packages/db/drizzle/', import.meta.url)
+    const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8'))
+    for (const { tag } of journal.entries) {
+      const sqlText = await readFile(new URL(`${tag}.sql`, migrations), 'utf8')
       await pool.query(sqlText.replaceAll('"public".', `"${schema}".`))
     }
     boss = new PgBoss({ connectionString: url.toString(), schema: jobs, supervise: false, schedule: false })
@@ -301,12 +434,13 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
   })
 
   it('rolls back a real job, asset and session together on audit failure, then allows exactly one completion', async () => {
-    const p = await init()
+    const p = await init({ sizeBytes: png.length + 1 })
     expect((await put(p)).status).toBe(204)
     const complete = () => app.request(completeUrl(p.sessionId), json(cookie, { sessionId: p.sessionId, title: 'Test' }))
     const audit = vi.spyOn(auditService, 'record').mockRejectedValueOnce(new Error('intentional rollback'))
     try { expect((await complete()).status).toBe(500) } finally { audit.mockRestore() }
     expect(await db.select().from(assets)).toHaveLength(0)
+    expect(await db.select().from(domainEvents).where(eq(domainEvents.type, 'ASSET_CHANGED'))).toHaveLength(0)
     expect(await boss.findJobs(MEDIA_BASIC_QUEUE)).toHaveLength(0)
     const results = await Promise.all([complete(), complete()])
     expect(results.filter(r => r.status === 201)).toHaveLength(1)
@@ -317,8 +451,13 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
     expect(session).toMatchObject({ status: 'COMPLETED', assetId: asset.id, actualSizeBytes: png.length, detectedMimeType: 'image/png' })
     expect(await storage.headObject(session!.tmpStorageKey)).toBeNull()
     expect(await boss.findJobs(MEDIA_BASIC_QUEUE)).toHaveLength(1)
+    const events = () => db.select({ type: domainEvents.type }).from(domainEvents)
+      .where(eq(domainEvents.resourceId, asset.id))
+    expect(await events()).toEqual([{ type: 'ASSET_CHANGED' }])
+    expect((await getAsset(asset.id)).completeness).toBe(20)
     expect((await run(asset.id)).singletonKey).toBe(`${asset.id}:1:media-basic:v1`)
-    expect(await getAsset(asset.id)).toMatchObject({ processState: 'READY', width: 12, height: 8 })
+    expect(await getAsset(asset.id)).toMatchObject({ processState: 'READY', width: 12, height: 8, completeness: 30 })
+    expect(await events()).toEqual([{ type: 'ASSET_CHANGED' }, { type: 'ASSET_CHANGED' }])
     expect((await getVersion(asset.id)).phash).toMatch(/^[01]{64}$/)
     const actions = (await db.select().from(auditLogs)).map(row => row.action)
     expect(actions).toEqual(expect.arrayContaining(['UPLOAD_INIT', 'UPLOAD_COMPLETE', 'ASSET_CREATE']))
@@ -448,9 +587,100 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 uploads, transactional
     const manifest = readManifest((await getVersion(asset.id)).derivativesManifest)
     expect(manifest.filmstrip).toBeDefined()
     expect(manifest.clip_preview).toBeUndefined()
+    const head = vi.spyOn(storage, 'headObject').mockResolvedValueOnce(null)
+    try {
+      await expect(handleMediaEnhanceJob({ db, storage, boss }, { assetId: asset.id, version: 1 }))
+        .rejects.toThrow('MEDIA_PROCESSING_FAILED')
+    } finally { head.mockRestore() }
+    expect((await getAsset(asset.id)).processState).toBe('READY')
+    expect(await getVersion(asset.id)).toMatchObject({
+      processState: 'READY', derivativesManifest: { ...manifest, enhanceError: 'MEDIA_ENHANCE_FAILED' },
+    })
     await run(asset.id, true)
     const result = readManifest((await getVersion(asset.id)).derivativesManifest)
+    expect(result.enhanceError).toBeUndefined()
     expect(result.clip_preview?.sizeBytes).toBeGreaterThan(0)
     expect(result.shotBoundariesMs).toBeInstanceOf(Array)
+  })
+
+  it('attaches, replaces, serves and removes custom covers for IDEA/CODE/bookmark assets without breaking READY state', async () => {
+    const ideaId = randomUUID()
+    await db.insert(assets).values({
+      id: ideaId, code: 'A-99001', ownerId, spaceType: 'PERSONAL_DRAFT', licenseType: 'INTERNAL_ORIGINAL',
+      mediaType: 'UI_MOTION', motionKind: 'IDEA', motionIdea: { trigger: 'Tap', change: 'Spring', endState: 'Open' },
+      title: 'Spring Note', processState: 'READY', currentVersion: 1,
+    })
+
+    // Non-owner cannot see or edit a private draft (zero-oracle 404).
+    const memberUpload = await init({}, memberCookie)
+    expect((await put(memberUpload, png, memberCookie)).status).toBe(204)
+    expect((await app.request(`/api/v1/assets/${ideaId}/cover`, {
+      ...json(memberCookie, { sessionId: memberUpload.sessionId }), method: 'PUT',
+    })).status).toBe(404)
+
+    // Non-image session is rejected (415); regular uploaded IMAGE asset cannot use /cover (409).
+    const uploadedImg = await create()
+    await run(uploadedImg.asset.id)
+    const vidSession = await init({ fileName: 'clip.mp4', mimeType: 'video/mp4', mediaType: 'VIDEO' })
+    expect((await put(vidSession, png)).status).toBe(204)
+    expect((await app.request(`/api/v1/assets/${ideaId}/cover`, {
+      ...json(cookie, { sessionId: vidSession.sessionId }), method: 'PUT',
+    })).status).toBe(415)
+
+    const cover1 = await init({ fileName: 'cover.png', sizeBytes: png.length })
+    expect((await put(cover1, png)).status).toBe(204)
+    expect((await app.request(`/api/v1/assets/${uploadedImg.asset.id}/cover`, {
+      ...json(cookie, { sessionId: cover1.sessionId }), method: 'PUT',
+    })).status).toBe(409)
+
+    // Attach cover #1 to IDEA draft.
+    const set1 = await app.request(`/api/v1/assets/${ideaId}/cover`, {
+      ...json(cookie, { sessionId: cover1.sessionId }), method: 'PUT',
+    })
+    expect(set1.status).toBe(200)
+    expect(await set1.json()).toMatchObject({
+      id: ideaId, currentVersion: 2, processState: 'READY', sha256: null, thumbHash: null,
+    })
+    await run(ideaId)
+    const after1 = await getAsset(ideaId)
+    expect(after1).toMatchObject({ processState: 'READY', sha256: null, currentVersion: 2 })
+    expect(after1.thumbHash).toBeTruthy()
+    expect(after1.dominantColors.length).toBeGreaterThan(0)
+    // Draft cover is protected and never cached.
+    const readOwn = await app.request(`/media/${ideaId}/thumb_480/2`, { headers: { cookie } })
+    expect(readOwn.status).toBe(200)
+    expect(readOwn.headers.get('Cache-Control')).toBe('private, no-store')
+    await readOwn.arrayBuffer()
+    expect((await app.request(`/media/${ideaId}/thumb_480/2`, { headers: { cookie: memberCookie } })).status).toBe(404)
+
+    // Replace cover with corrupted JPEG: version fails without breaking asset.processState = READY.
+    const badJpeg = Buffer.from('ffd8ffe9000000000000', 'hex')
+    const badCover = await init({ fileName: 'bad.jpg', mimeType: 'image/jpeg', sizeBytes: badJpeg.length })
+    expect((await put(badCover, badJpeg)).status).toBe(204)
+    const set2 = await app.request(`/api/v1/assets/${ideaId}/cover`, {
+      ...json(cookie, { sessionId: badCover.sessionId }), method: 'PUT',
+    })
+    expect(set2.status).toBe(200)
+    // Superseded version 2 is immediately removed.
+    expect((await app.request(`/media/${ideaId}/thumb_480/2`, { headers: { cookie } })).status).toBe(404)
+    await run(ideaId, false, true)
+    expect((await getAsset(ideaId)).processState).toBe('READY')
+    expect((await getVersion(ideaId)).processState).toBe('FAILED')
+
+    // Replace with valid PNG again, then DELETE /cover.
+    const cover3 = await init({ fileName: 'cover3.png', sizeBytes: png.length })
+    expect((await put(cover3, png)).status).toBe(204)
+    expect((await app.request(`/api/v1/assets/${ideaId}/cover`, {
+      ...json(cookie, { sessionId: cover3.sessionId }), method: 'PUT',
+    })).status).toBe(200)
+    await run(ideaId)
+    expect((await app.request(`/media/${ideaId}/thumb_480/4`, { headers: { cookie } })).status).toBe(200)
+
+    const del = await app.request(`/api/v1/assets/${ideaId}/cover`, {
+      method: 'DELETE', headers: { cookie, origin: config.appOrigin },
+    })
+    expect(del.status).toBe(200)
+    expect(await del.json()).toMatchObject({ id: ideaId, currentVersion: 5, thumbHash: null, dominantColors: [] })
+    expect((await app.request(`/media/${ideaId}/thumb_480/4`, { headers: { cookie } })).status).toBe(404)
   })
 })

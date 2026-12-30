@@ -1,7 +1,7 @@
 // Local zero-Docker development runner: PostgreSQL + API + Worker + Sandbox + Vite HMR.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -82,7 +82,18 @@ if (migrateRes.status !== 0) {
 // 3. Start isolated cross-site sandbox server (if configured)
 let sandboxServer = null
 if (sandboxOrigin) {
-  const runnerHtml = readFileSync(runnerPath, 'utf8')
+  let runnerHtml = readFileSync(runnerPath, 'utf8')
+  let runnerMtime = statSync(runnerPath).mtimeMs
+  function readRunnerHtml() {
+    try {
+      const mtime = statSync(runnerPath).mtimeMs
+      if (mtime !== runnerMtime) {
+        runnerHtml = readFileSync(runnerPath, 'utf8')
+        runnerMtime = mtime
+      }
+    } catch { /* keep serving last good bundle while rebuilding */ }
+    return runnerHtml
+  }
   const csp = [
     "default-src 'none'",
     "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
@@ -111,7 +122,7 @@ if (sandboxOrigin) {
     }
     if (pathname === '/runner.html' && (req.method === 'GET' || req.method === 'HEAD')) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
-      if (req.method === 'GET') res.end(runnerHtml)
+      if (req.method === 'GET') res.end(readRunnerHtml())
       else res.end()
       return
     }
@@ -166,8 +177,12 @@ function launch(name, command, args, env) {
   return child
 }
 
-// 4. Start API
-launch('api', tsxBin, ['--conditions=@glim/source', 'apps/api/src/server.ts'], {
+const watchArgs = [
+  'watch', '--clear-screen=false', '--exclude', '.glim-local/**', '--exclude', '**/dist/**', '--conditions=@glim/source',
+]
+
+// 4. Start API (restarts automatically on API or @glim/* source changes)
+launch('api', tsxBin, [...watchArgs, 'apps/api/src/server.ts'], {
   ...sharedEnv,
   PORT: String(apiPort),
 })
@@ -184,8 +199,8 @@ while (Date.now() < deadline) {
 }
 console.log(`[api] Ready on http://127.0.0.1:${apiPort} (proxied via ${appOrigin})`)
 
-// 5. Start Worker
-launch('worker', tsxBin, ['--conditions=@glim/source', 'apps/worker/src/main.ts'], sharedEnv)
+// 5. Start Worker (restarts automatically on worker or @glim/* source changes)
+launch('worker', tsxBin, [...watchArgs, 'apps/worker/src/main.ts'], sharedEnv)
 
 // 6. Start Vite Web Dev Server
 launch('web', pnpmBin, ['--filter', '@glim/web', 'dev', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], {

@@ -12,6 +12,7 @@ export interface AuthConfig {
   authSecret: string
   trustProxy?: boolean
   masterEncryptionKey?: string | undefined
+  selfHostedAllowedHosts?: readonly string[]
   sandboxOrigin?: string | undefined
   storageDriver?: StorageDriver
 }
@@ -21,6 +22,8 @@ export function loadConfig(env = process.env) {
     appOrigin: appOriginSchema.parse(env.APP_ORIGIN),
     authSecret: z.string().min(32).parse(env.AUTH_SECRET),
     masterEncryptionKey: z.string().min(32).optional().parse(env.MASTER_ENCRYPTION_KEY?.trim() || undefined),
+    selfHostedAllowedHosts: (env.AI_SELF_HOSTED_ALLOWED_HOSTS ?? '').split(',')
+      .map(host => host.trim().toLowerCase()).filter(Boolean),
     sandboxOrigin: appOriginSchema.optional().parse(env.SANDBOX_ORIGIN || undefined),
     storageDriver: StorageDriverSchema.default('local').parse(env.STORAGE_DRIVER),
     port: z.coerce.number().int().min(1).max(65535).default(3000).parse(env.PORT),

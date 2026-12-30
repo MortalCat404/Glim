@@ -20,6 +20,7 @@ import { createApp, type ApiApp, type ApiDeps } from '../../app.js'
 import { newToken } from '../../auth/common.js'
 import * as middleware from '../../auth/middleware.js'
 import { bootstrapAdmin } from '../../cli/bootstrap-admin.js'
+import { loadConfig } from '../../config.js'
 import { registerAdminRoutes } from '../admin.js'
 import { registerBusinessRoutes } from '../index.js'
 
@@ -57,7 +58,11 @@ describe('admin route boundaries', () => {
 
   it('validates AI tests before egress, enforces CSRF and returns only sanitized probe results', async () => {
     vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue({ ...member, role: 'ADMIN' })
-    const app = createApp({ db: {} as GlimDb, config, registerRoutes: registerAdminRoutes })
+    const env = { APP_ORIGIN: config.appOrigin, AUTH_SECRET: config.authSecret }
+    expect(loadConfig(env).selfHostedAllowedHosts).toEqual([])
+    const runtime = loadConfig({ ...env, AI_SELF_HOSTED_ALLOWED_HOSTS: ' Ollama.Internal, ,127.0.0.1:443 ' })
+    expect(runtime.selfHostedAllowedHosts).toEqual(['ollama.internal', '127.0.0.1:443'])
+    const app = createApp({ db: {} as GlimDb, config: runtime, registerRoutes: registerAdminRoutes })
     const apiKey = newToken()
     const probe = (endpoint: string, mode = 'CLOUD_API') => makeRequest(app, '', 'admin/ai/test', 'POST',
       { mode, endpoint, model: 'vision', apiKey })
@@ -74,14 +79,16 @@ describe('admin route boundaries', () => {
     }
     expect(httpsRequest).not.toHaveBeenCalled()
     const endpoint = 'https://1.1.1.1/v1/'
-    vi.mocked(httpsRequest).mockImplementationOnce((_url, _options, done?: (msg: IncomingMessage) => void) =>
-      Object.assign(new EventEmitter(), { end() {
-        done!({ statusCode: 200, destroy() {} } as IncomingMessage)
-      } }) as unknown as ClientRequest)
-    const ok = await probe(endpoint)
-    expect(ok.status).toBe(200)
-    expect(ok.headers.get('cache-control')).toBe('private, no-store')
-    expect(await ok.json()).toEqual({ ok: true, status: 200, latencyMs: expect.any(Number) })
+    for (const [target, mode] of [[endpoint, 'CLOUD_API'], ['https://127.0.0.1/v1', 'SELF_HOSTED']] as const) {
+      vi.mocked(httpsRequest).mockImplementationOnce((_url, _options, done?: (msg: IncomingMessage) => void) =>
+        Object.assign(new EventEmitter(), { end() {
+          done!({ statusCode: 200, destroy() {} } as IncomingMessage)
+        } }) as unknown as ClientRequest)
+      const ok = await probe(target, mode)
+      expect(ok.status).toBe(200)
+      expect(ok.headers.get('cache-control')).toBe('private, no-store')
+      expect(await ok.json()).toEqual({ ok: true, status: 200, latencyMs: expect.any(Number) })
+    }
     vi.mocked(httpsRequest).mockImplementationOnce(() => { throw new Error('Authorization: Bearer ' + apiKey) })
     const failure = await probe(endpoint)
     expect(await failure.json()).toEqual({ ok: false, errorCode: 'AI_PROVIDER_ERROR', latencyMs: expect.any(Number) })
@@ -232,8 +239,10 @@ describe.skipIf(!process.env.DATABASE_URL)('admin and self-service routes with P
     db = createDb(url.toString())
     await db.$client.query(`CREATE SCHEMA "${schema}"`)
     expect((await db.$client.query('select current_schema() as name')).rows[0].name).toBe(schema)
-    for (const file of ['0000_wave0_foundation', '0001_wave1_auth']) {
-      const migration = await readFile(new URL(`../../../../../packages/db/drizzle/${file}.sql`, import.meta.url), 'utf8')
+    const migrations = new URL('../../../../../packages/db/drizzle/', import.meta.url)
+    const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8'))
+    for (const { tag } of journal.entries) {
+      const migration = await readFile(new URL(`${tag}.sql`, migrations), 'utf8')
       await db.$client.query(migration.replaceAll('"public".', `"${schema}".`))
     }
     app = createApp({ db, config, registerRoutes: (app, deps) => registerBusinessRoutes(app, deps, { boss }) })
@@ -330,6 +339,9 @@ describe.skipIf(!process.env.DATABASE_URL)('admin and self-service routes with P
     expect(await db.select().from(annotations).where(eq(annotations.assetId, id))).toHaveLength(0)
     await db.update(assets).set({ licenseType: 'COMMERCIAL' }).where(eq(assets.id, id))
     expect((await tag(false)).written).toBe(1)
+    const [indexed] = await db.select().from(assets).where(eq(assets.id, id))
+    expect(indexed?.searchTokens).toContain('边缘')
+    expect(indexed?.searchVector).toContain('rim')
     expect((await tag(false)).written).toBe(0)
     expect(await db.select().from(annotations).where(eq(annotations.assetId, id))).toMatchObject([{ state: 'AI' }])
     expect(await (await request('ai', 'PUT', { apiKey: null })).json()).toMatchObject({ hasApiKey: false })

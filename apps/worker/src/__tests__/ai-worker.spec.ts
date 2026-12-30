@@ -12,17 +12,20 @@ function fixture() {
     id: randomUUID(), ownerId: 'owner', spaceType: 'TEAM_PUBLIC', spaceId: null, status: 'ACTIVE',
     licenseType: 'COMMERCIAL', mediaType: 'IMAGE', currentVersion: 1, durationMs: null, motionKind: null,
   }
-  const catalog = [{ id: randomUUID() }]
+  const catalog = [{ id: randomUUID(), nameZh: '渐变', nameEn: 'Gradient', aliasesZh: [], aliasesEn: ['Ramp'] }]
   const versions: Partial<typeof assetVersions.$inferSelect>[] = []
   const notes: unknown[] = []
   let engine = 'SELF_HOSTED'
   const db = {
     execute: vi.fn(),
     transaction: (fn: (tx: GlimTx) => unknown) => fn(db),
-    select: () => ({
+    selectDistinct: () => db.select(),
+    select: (fields?: { code?: unknown }) => ({
       from(table: unknown) {
         const rows = new Map<unknown, unknown[]>([
-          [assets, [{ asset: { ...asset }, mode: engine }]], [techniques, catalog], [assetVersions, versions],
+          [assets, fields?.code ? [{ id: asset.id, code: 'A-0001' }] : [{ asset: { ...asset }, mode: engine }]],
+          [techniques, catalog], [assetVersions, versions],
+          [annotations, notes.map(() => ({ assetId: asset.id, techniqueId: catalog[0]!.id, ...catalog[0] }))],
           [systemSettings, [{ key: 'AI_ENGINE_MODE', value: engine }]],
         ])
         return {

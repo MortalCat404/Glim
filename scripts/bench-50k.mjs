@@ -138,8 +138,10 @@ function vocabulary(formatSearchTokens) {
 
 async function migrations(schema) {
   check(/^bench_50k_[0-9a-f]{8,32}$/.test(schema), 'Invalid isolated schema name')
-  return Promise.all(['0000_wave0_foundation', '0001_wave1_auth'].map(async name => {
-    const file = new URL('../packages/db/drizzle/' + name + '.sql', import.meta.url)
+  const folder = new URL('../packages/db/drizzle/', import.meta.url)
+  const journal = JSON.parse(await readFile(new URL('meta/_journal.json', folder), 'utf8'))
+  return Promise.all(journal.entries.map(async ({ tag }) => {
+    const file = new URL(tag + '.sql', folder)
     const ddl = (await readFile(file, 'utf8')).replaceAll('"public".', `"${schema}".`)
       .replace('IF NOT EXISTS pg_trgm;', `IF NOT EXISTS pg_trgm WITH SCHEMA "${schema}";`)
     check(!/\bpublic"?\s*\./i.test(ddl), 'Unexpected public schema reference in migration')
@@ -400,7 +402,9 @@ async function main(args) {
   if (args['dry-run']) {
     assert.equal(new Set(terms.map(row => row.slug)).size, 7)
     assert.equal(new Set(terms.map(row => row.code)).size, 42)
-    assert.ok(ddl.every(sql => sql.includes('"' + schema + '".')))
+    // Index-only migrations can use unqualified names resolved via the isolated search_path.
+    assert.ok(ddl[0].includes('"' + schema + '".'))
+    assert.ok(ddl.every(sql => sql.trim() && !/\bpublic"?\s*\./i.test(sql)))
     // Exercise real Drizzle compilation with an in-memory transport.
     const sql = []
     const db = dbLib.createDb({ query: async query => { sql.push(query.text); return { rows: [] } } })

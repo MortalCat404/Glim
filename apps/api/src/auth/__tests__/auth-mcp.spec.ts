@@ -289,9 +289,10 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 auth and immediate rev
     const check = await pool.query('SELECT current_schema() AS name, current_setting(\'server_version_num\')::int AS version')
     expect(check.rows[0].name).toBe(fixture)
     expect(check.rows[0].version).toBeGreaterThanOrEqual(170000)
-    for (const migration of ['0000_wave0_foundation', '0001_wave1_auth']) {
-      const file = new URL(`../../../../../packages/db/drizzle/${migration}.sql`, import.meta.url)
-      const sql = await readFile(file, 'utf8')
+    const migrations = new URL('../../../../../packages/db/drizzle/', import.meta.url)
+    const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8'))
+    for (const { tag } of journal.entries) {
+      const sql = await readFile(new URL(`${tag}.sql`, migrations), 'utf8')
       await pool.query(sql.replaceAll('"public".', `"${fixture}".`))
     }
     auth = createAuth(db, config)

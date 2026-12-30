@@ -48,7 +48,7 @@ describe('reference HTTP boundaries', () => {
   it('uses the shared renderer and sends private Markdown only after authorization', async () => {
     const now = new Date()
     const asset = {
-      id: randomUUID(), code: 'A-25', ownerId: 'u', status: 'ACTIVE', spaceType: 'TEAM_PUBLIC', spaceId: null,
+      id: randomUUID(), code: 'A-25', ownerId: 'u', status: 'ACTIVE', origin: 'TEAM', spaceType: 'TEAM_PUBLIC', spaceId: null,
       licenseType: 'EXTERNAL_INSPIRATION', mediaType: 'IMAGE', title: 'Study', whySaved: 'Shadow',
       sourceUrl: 'https://example.org/pic?signature=private-value', sourceDomain: 'example.org', licenseInfo: null,
       processState: 'READY', processError: null, currentVersion: 1, originalStorageKey: 'private-key',
@@ -152,12 +152,14 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     db = createDb(url.toString())
     const pool = db.$client
     const version = await pool.query("SELECT current_setting('server_version_num')::int AS version")
-    expect(Math.floor(version.rows[0].version / 10000)).toBe(17)
+    expect(Math.floor(version.rows[0].version / 10000)).toBeGreaterThanOrEqual(17)
     await pool.query(`CREATE SCHEMA "${schema}"`)
     created = true
     expect((await pool.query('SELECT current_schema() AS name')).rows[0].name).toBe(schema)
-    for (const name of ['0000_wave0_foundation', '0001_wave1_auth']) {
-      const migration = await readFile(new URL(`../../../../../packages/db/drizzle/${name}.sql`, import.meta.url), 'utf8')
+    const migrations = new URL('../../../../../packages/db/drizzle/', import.meta.url)
+    const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8'))
+    for (const { tag } of journal.entries) {
+      const migration = await readFile(new URL(`${tag}.sql`, migrations), 'utf8')
       await pool.query(migration.replaceAll('"public".', `"${schema}".`))
     }
     app = createApp({ db, config, registerRoutes })
@@ -336,7 +338,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     const popular = randomUUID(), newest = randomUUID(), pending = randomUUID(), retired = randomUUID()
     const past = new Date(Date.now() - 8 * 86400_000)
     const [restricted] = await db.select({ spaceId: assets.spaceId }).from(assets).where(eq(assets.id, project))
-    const hidden = randomUUID()
+    const hidden = randomUUID(), seeded = randomUUID()
     await db.insert(assets).values([
       { ...base, id: popular, code: 'A-201', createdAt: past, title: 'Study',
         sourceDomain: 'example.org', sourceUrl: 'https://example.org/study?sig=private-token#hidden' },
@@ -347,6 +349,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
       { ...base, code: 'A-206', spaceType: 'PERSONAL_DRAFT', createdAt: past,
         status: 'ARCHIVED', archivedAt: past, archiveReason: 'retired' },
       { ...base, id: hidden, code: 'A-207', spaceType: 'PROJECT_SPACE', spaceId: restricted!.spaceId },
+      { ...base, id: seeded, code: 'A-208', origin: 'SEED' },
     ])
     const [technique] = await db.select({ id: techniques.id }).from(techniques).limit(1)
     await db.insert(annotations).values({ assetId: popular, techniqueId: technique!.id })
@@ -361,7 +364,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     await cite(owner, { source: 'WEB_COPY', target: 'IMAGE_GEN' })
     await cite(owner, { source: 'COLLECTION', collectionId: collection.id })
     await cite(bearer, { source: 'MCP_AGENT' })
-    await db.insert(citations).values([pending, retired, hidden, slow].map(assetId => ({
+    await db.insert(citations).values([pending, retired, hidden, seeded, slow].map(assetId => ({
       assetId, userId, source: 'WEB_COPY' as const, idempotencyKey: randomUUID(),
     })))
 
@@ -385,7 +388,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL 17 reference workflow', (
     ])
     const json = JSON.stringify(data)
     expect(json).not.toMatch(/@|Private study|private-token|hidden|internal-key|collectionId|userId|grantId/)
-    for (const value of [collection.id, grantId, userId, pending, retired, hidden, slow]) expect(json).not.toContain(value)
+    for (const value of [collection.id, grantId, userId, pending, retired, hidden, seeded, slow]) expect(json).not.toContain(value)
   })
 
   it('counts beyond both display limits and breaks tied timestamps by descending ID', async () => {

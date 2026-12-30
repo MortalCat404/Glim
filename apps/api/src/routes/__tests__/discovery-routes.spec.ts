@@ -1,6 +1,8 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
-  DomainEventSchema, ProposedTechniquesResponseSchema, TaxonomySnapshotDtoSchema, TechniqueDtoSchema, type McpActorContext, type WebActorContext,
+  CheckSimilarTechniquesResponseSchema, DomainEventSchema, GalleryCardDtoSchema, MergeTechniqueImpactResponseSchema,
+  MyProposalsResponseSchema, ProposedTechniquesResponseSchema, TaxonomyCurationWorkspaceResponseSchema,
+  TaxonomySnapshotDtoSchema, TechniqueDtoSchema, type McpActorContext, type WebActorContext,
 } from '@glim/contracts'
 import { getDiscoverFeed, getSearchSuggestions, searchAssets } from '@glim/core/search'
 import { getTechniqueDetail, mergeTechnique, rejectTechnique } from '@glim/core/taxonomy'
@@ -15,6 +17,7 @@ import { createAuth } from '../../auth/better-auth.js'
 import { newToken } from '../../auth/common.js'
 import * as middleware from '../../auth/middleware.js'
 import { registerEventRoutes } from '../events.js'
+import { registerPromptRoutes } from '../prompts.js'
 import { registerSearchRoutes } from '../search.js'
 import { registerTaxonomyRoutes } from '../taxonomy.js'
 
@@ -43,7 +46,7 @@ let db: ReturnType<typeof createDb>
 function fixture(run: (tx: GlimTx, app: ApiApp, login: (id: string) => Promise<string>) => Promise<void>) {
   return db.transaction(async tx => {
     for (const table of ['users', 'sessions', 'accounts', 'spaces', 'space_members', 'assets', 'annotations',
-      'techniques', 'domains', 'technique_relations', 'audit_logs', 'domain_events']) {
+      'techniques', 'domains', 'technique_relations', 'audit_logs', 'domain_events', 'collections', 'citations']) {
       await tx.execute(sql`create temp table ${sql.identifier(table)}
         (like public.${sql.identifier(table)} including all) on commit drop`)
     }
@@ -76,6 +79,7 @@ function fixture(run: (tx: GlimTx, app: ApiApp, login: (id: string) => Promise<s
       registerTaxonomyRoutes(app, deps)
       registerSearchRoutes(app, deps)
       registerEventRoutes(app, deps)
+      registerPromptRoutes(app, deps)
     } })
     async function login(id: string) {
       const password = newToken()
@@ -115,8 +119,26 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
       expect((await searchAssets(tx, web, { cursor: page.nextCursor!, sort: 'featured' })).items[0]?.id).toBe(team)
       expect((await app.request('/api/v1/search?limit=-1', { headers })).status).toBe(400)
       expect((await app.request('/api/v1/techniques/search?query=Zoom', { headers })).status).toBe(200)
+
+      // Origin filtering & permission-first facets endpoint
+      await tx.update(assets).set({ origin: 'SEED' }).where(eq(assets.id, team))
+      const seedRes = await app.request('/api/v1/search?origin=SEED', { headers })
+      expect(seedRes.status).toBe(200)
+      expect(await seedRes.json()).toMatchObject({ totalCount: 1, items: [{ id: team, origin: 'SEED' }] })
+      const teamRes = await app.request('/api/v1/search?origin=TEAM', { headers })
+      expect(teamRes.status).toBe(200)
+      expect(await teamRes.json()).toMatchObject({ totalCount: 1, items: [{ id: restricted, origin: 'TEAM' }] })
+      const facetsRes = await app.request('/api/v1/search/facets?origin=SEED', { headers })
+      expect(facetsRes.status).toBe(200)
+      expect(await facetsRes.json()).toEqual({
+        totalAssets: 2,
+        matchedAssets: 1,
+        domains: { camera_movement: 1 },
+        origins: { all: 2, TEAM: 1, SEED: 1 },
+      })
+      expect((await app.request('/api/v1/search?origin=INVALID', { headers })).status).toBe(400)
       const snapshot = TaxonomySnapshotDtoSchema.parse(await (await app.request('/api/v1/taxonomy', { headers })).json())
-      expect(snapshot.domains).toHaveLength(7)
+      expect(snapshot.domains).toHaveLength(11)
       expect(JSON.stringify(snapshot)).not.toContain(draft)
       const [incomplete] = await tx.insert(assets).values({
         code: 'A-6', ownerId: web.userId, spaceType: 'PERSONAL_DRAFT', mediaType: 'VIDEO',
@@ -126,6 +148,51 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
       expect(ranked.totalCount).toBe(3)
       expect(ranked.items.at(-1)?.id).toBe(incomplete!.id)
       expect((await searchAssets(tx, mcp, { query: phrase })).totalCount).toBe(1)
+    }))
+
+  it('preserves readable items and cursors when omitting the exact total', () =>
+    fixture(async (_tx, app, login) => {
+      const headers = { cookie: await login('member') }
+      const url = '/api/v1/search?mediaType=VIDEO&sort=featured&limit=1'
+      for (const [cursor, id, nextCursor] of [['0', restricted, '1'], ['1', team, null]] as const) {
+        const path = url + '&cursor=' + cursor
+        const counted = await (await app.request(path, { headers })).json()
+        expect(counted).toMatchObject({ items: [{ id }], nextCursor, totalCount: 2 })
+        const uncounted = await (await app.request(path + '&includeTotal=0', { headers })).json()
+        expect(uncounted).toEqual({ ...counted, totalCount: null })
+      }
+    }))
+
+  it('projects compact Web motion cards while retaining the exact authenticated detail and MCP data', () =>
+    fixture(async (tx, app, login) => {
+      const headers = { cookie: await login('member') }
+      const motionCode = '  export default () => <div>动效🎬</div>\n'
+      const motionCodeHash = createHash('sha256').update(motionCode).digest('hex')
+      const sha256 = 'a'.repeat(64)
+      const base = { ownerId: 'owner', mediaType: 'UI_MOTION' as const, motionKind: 'CODE' as const,
+        motionCode, isFeatured: true, sha256 }
+      const id = randomUUID()
+      await tx.insert(assets).values([
+        { ...base, id, code: 'A-6', featuredRank: 1 },
+        { ...base, code: 'A-7', featuredRank: 2 },
+      ])
+      const page = await (await app.request('/api/v1/search?mediaType=UI_MOTION', { headers })).json()
+      const feed = await (await app.request('/api/v1/discover?mediaType=UI_MOTION', { headers })).json()
+      expect(page.items).toHaveLength(2)
+      expect(feed.heroAsset.id).toEqual(id)
+      expect(feed.curatedAssets).toHaveLength(1)
+      for (const card of [...page.items, feed.heroAsset, ...feed.curatedAssets]) {
+        expect(GalleryCardDtoSchema.parse(card)).toMatchObject({ motionKind: 'CODE', motionCode: null, motionCodeHash, sha256 })
+      }
+      const detail = await app.request('/api/v1/assets/' + id, { headers })
+      expect(await detail.json()).toMatchObject({ asset: { id, motionCode } })
+      expect((await searchAssets(tx, mcp, { mediaType: 'UI_MOTION' })).items[0]).toMatchObject({ motionCode })
+      const newCode = motionCode + '// edited'
+      await tx.update(assets).set({ motionCode: newCode }).where(eq(assets.id, id))
+      const edited = await (await app.request('/api/v1/search?query=A-6', { headers })).json()
+      expect(edited.items[0]).toMatchObject({
+        id, motionCode: null, motionCodeHash: createHash('sha256').update(newCode).digest('hex'),
+      })
     }))
 
   it('uses the same permission boundary for totals, rankings, suggestions, demo IDs, examples and feed', () =>
@@ -250,6 +317,113 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
       expect(audit.map(row => row.action)).toEqual(['TECHNIQUE_PROPOSE', 'TECHNIQUE_PROPOSE', 'TECHNIQUE_MERGE'])
     }))
 
+  it('runs the full taxonomy curation lifecycle: create, edit bilingual, demo guard, lossless merge, reject/reopen, deprecate/restore', () =>
+    fixture(async (tx, app, login) => {
+      const member = await login('member')
+      const curator = await login('curator')
+      const root = '/api/v1/techniques'
+      const req = (path: string, method: string, cookie: string, body?: unknown) => app.request(root + path, {
+        method,
+        headers: { origin: config.appOrigin, cookie, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      })
+
+      // 1. Direct active creation: member forbidden, curator succeeds
+      expect((await req('', 'POST', member, { domainId: camera, nameZh: '不可直接建' })).status).toBe(403)
+      const createdRes = await req('', 'POST', curator, {
+        domainId: camera, nameZh: '伦勃朗光', nameEn: 'Rembrandt Lighting', aliasesZh: ['三角光'],
+        summaryZh: '侧上方45度柔光', summaryEn: '45-degree soft key lighting',
+      })
+      expect(createdRes.status).toBe(201)
+      const created = TechniqueDtoSchema.parse(await createdRes.json())
+      expect(created.status).toBe('ACTIVE')
+
+      // 2. Check similar: exact alias hit, zero random Latin false positive
+      const exactRes = await req('/check-similar', 'POST', member, { query: '三角光' })
+      expect(exactRes.status).toBe(200)
+      expect(CheckSimilarTechniquesResponseSchema.parse(await exactRes.json()).matches[0]).toMatchObject({
+        tier: 'EXACT', reason: 'EXACT_ALIAS', technique: { id: created.id },
+      })
+      const staggerRes = await req('/check-similar', 'POST', member, { query: 'Stagger' })
+      expect(CheckSimilarTechniquesResponseSchema.parse(await staggerRes.json()).matches).toEqual([])
+
+      // 3. Edit entry preserves English fields when editing Chinese, blocks self-confusable, saves valid confusable
+      expect((await req('/' + created.id, 'PATCH', curator, {
+        confusableRelations: [{ relatedTechniqueId: created.id, comparisonNoteZh: '自引用' }],
+      })).status).toBe(400)
+      const patchedRes = await req('/' + created.id, 'PATCH', curator, {
+        summaryZh: '更精准的三角高光定义',
+        aliasesZh: ['三角光', '伦勃朗打光'],
+        confusableRelations: [{ relatedTechniqueId: zoom, comparisonNoteZh: '光影与镜头变化不同' }],
+      })
+      expect(patchedRes.status).toBe(200)
+      expect(TechniqueDtoSchema.parse(await patchedRes.json())).toMatchObject({
+        summaryZh: '更精准的三角高光定义',
+        summaryEn: '45-degree soft key lighting',
+        aliasesZh: ['三角光', '伦勃朗打光'],
+      })
+
+      // 4. Promote demo: rejects confidential & private draft, accepts team-public & auto-confirms annotation
+      expect((await req('/' + created.id + '/demo', 'POST', curator, { assetId: restricted })).status).toBe(403)
+      expect((await req('/' + created.id + '/demo', 'POST', curator, { assetId: draft })).status).toBe(404)
+      const demoRes = await req('/' + created.id + '/demo', 'POST', curator, { assetId: team })
+      expect(demoRes.status).toBe(200)
+      expect((await demoRes.json()).demoAssetId).toBe(team)
+      const teamNotes = await tx.select().from(annotations).where(eq(annotations.techniqueId, created.id))
+      expect(teamNotes).toHaveLength(1)
+      expect(teamNotes[0]).toMatchObject({ assetId: team, state: 'CONFIRMED' })
+
+      // 5. Lossless merge with overlapping TIME_RANGE annotation: preserves CONFIRMED + motionParams + distinct notes
+      await tx.insert(annotations).values({
+        assetId: team, techniqueId: zoom, scopeType: 'TIME_RANGE', startMs: 100, endMs: 700,
+        state: 'AI', note: 'zoom note', motionParams: { specPoints: ['target spec'] },
+      })
+      await tx.update(annotations).set({
+        note: 'push note', motionParams: { askAi: 'Keep slow push feel' },
+      }).where(eq(annotations.techniqueId, push))
+      const impactRes = await req('/' + push + '/merge-impact?targetId=' + zoom, 'GET', curator)
+      expect(impactRes.status).toBe(200)
+      expect(MergeTechniqueImpactResponseSchema.parse(await impactRes.json())).toMatchObject({
+        sourceId: push, targetId: zoom, overlappingAnnotationCount: 1,
+      })
+      const mergeRes = await req('/' + push + '/merge', 'POST', curator, { targetId: zoom })
+      expect(mergeRes.status).toBe(200)
+      const mergedNotes = await tx.select().from(annotations).where(eq(annotations.techniqueId, zoom))
+      const teamMerged = mergedNotes.find(n => n.assetId === team && n.startMs === 100 && n.endMs === 700)
+      expect(teamMerged).toMatchObject({
+        state: 'CONFIRMED',
+        motionParams: { specPoints: ['target spec'], askAi: 'Keep slow push feel' },
+      })
+      expect(teamMerged?.note).toContain('zoom note')
+      expect(teamMerged?.note).toContain('push note')
+
+      // 6. Proposal -> Reject with reason -> My Proposals & Curation Workspace -> Reopen -> Deprecate/Restore
+      const propRes = await req('/propose', 'POST', member, {
+        domainId: camera, nameZh: '三角打光', nameEn: 'Triangle Key', demoAssetId: team,
+      })
+      expect(propRes.status).toBe(201)
+      const prop = TechniqueDtoSchema.parse(await propRes.json())
+
+      const workspaceBefore = TaxonomyCurationWorkspaceResponseSchema.parse(
+        await (await req('/curation', 'GET', curator)).json(),
+      )
+      expect(workspaceBefore.health.pendingCount).toBe(1)
+      expect(workspaceBefore.pendingProposals[0]?.similarMatches.length).toBeGreaterThanOrEqual(0)
+
+      expect((await req('/' + prop.id + '/reject', 'POST', curator, { reason: '与伦勃朗光重复' })).status).toBe(200)
+      const mine = MyProposalsResponseSchema.parse(await (await req('/my-proposals', 'GET', member)).json())
+      expect(mine.items[0]).toMatchObject({ technique: { id: prop.id, status: 'DEPRECATED' }, declineReason: '与伦勃朗光重复' })
+
+      const workspaceAfterReject = TaxonomyCurationWorkspaceResponseSchema.parse(
+        await (await req('/curation', 'GET', curator)).json(),
+      )
+      expect(workspaceAfterReject.resolvedProposals.find(p => p.technique.id === prop.id)?.declineReason).toBe('与伦勃朗光重复')
+
+      expect((await req('/' + prop.id + '/reopen', 'POST', curator, {})).status).toBe(200)
+      expect((await req('/' + created.id + '/deprecate', 'POST', curator, {})).status).toBe(200)
+      expect((await req('/' + created.id + '/restore', 'POST', curator, {})).status).toBe(200)
+    }))
+
   it('authenticates SSE, suppresses private frames and rejects disabled sessions', () =>
     fixture(async (tx, app, login) => {
       const url = '/api/v1/events'
@@ -277,6 +451,36 @@ describe.skipIf(!process.env.DATABASE_URL)('discovery on PostgreSQL 17', () => {
 })
 
 describe('discovery boundaries without PostgreSQL', () => {
+  it('skips the COUNT query only for includeTotal=0 or false and issues the same filtered page SQL', async () => {
+    const offline = createDb('postgresql://localhost/test')
+    const resolve = vi.spyOn(middleware, 'resolveWebActor').mockResolvedValue(web)
+    const statements: string[] = []
+    offline.$client.query = (async ({ text }: { text: string }) => {
+      if (text.includes('from "assets"')) statements.push(text)
+      return { rows: text.includes('count(*)') ? [['2']] : [] }
+    }) as unknown as typeof offline.$client.query
+    try {
+      const app = createApp({ db: offline, config, registerRoutes: registerSearchRoutes })
+      const path = '/api/v1/search?mediaType=VIDEO&limit=1&cursor=2'
+      const counted = await (await app.request(path)).json()
+      expect(counted.totalCount).toBe(2)
+      expect(statements).toHaveLength(2)
+      expect(statements).toContainEqual(expect.stringContaining('count(*)'))
+      const pageSql = statements.find(query => !query.includes('count(*)'))
+      expect(pageSql).toContain('"assets"."status" = \'ACTIVE\'')
+      expect(pageSql).toContain('"spaces"."embargo_until"')
+      for (const value of ['0', 'false']) {
+        statements.length = 0
+        const page = await (await app.request(path + '&includeTotal=' + value)).json()
+        expect(page).toEqual({ ...counted, totalCount: null })
+        expect(statements).toEqual([pageSql])
+      }
+    } finally {
+      resolve.mockRestore()
+      await offline.$client.end()
+    }
+  })
+
   it('requires a current manager on every proposal operation before loading a technique', async () => {
     const lock = vi.fn(() => [web])
     const select = () => ({ from: () => ({ where: () => ({ for: lock }) }) })
@@ -349,10 +553,23 @@ describe('discovery boundaries without PostgreSQL', () => {
         registerTaxonomyRoutes(app, deps)
       } })
       for (const route of ['events', 'search', 'discover', 'taxonomy', 'techniques/search', 'techniques/' + push,
-        'techniques/proposals', 'techniques/propose', 'techniques/merge', 'techniques/' + push + '/approve',
-        'techniques/' + push + '/reject', 'techniques/' + push + '/merge']) {
-        const method = /propose|merge|approve|reject/.test(route) ? 'POST' : 'GET'
+        'techniques/proposals', 'techniques/curation', 'techniques/my-proposals', 'techniques/check-similar',
+        'techniques/propose', 'techniques/merge', 'techniques/' + push + '/approve',
+        'techniques/' + push + '/reject', 'techniques/' + push + '/reopen', 'techniques/' + push + '/deprecate',
+        'techniques/' + push + '/restore', 'techniques/' + push + '/demo', 'techniques/' + push + '/merge',
+        'techniques/' + push + '/merge-impact?targetId=' + zoom]) {
+        const method = /propose|merge$|approve|reject|reopen|deprecate|restore|demo|check-similar/.test(route) ? 'POST' : 'GET'
         const path = '/api/v1/' + route
+        const response = await app.request(path, { method, headers: { origin: config.appOrigin } })
+        expect(response.status, path).toBe(401)
+        expect(response.headers.get('cache-control')).toBe('private, no-store')
+        const denied = await app.request(path, { method, headers: { Origin: 'https://other.example.org' } })
+        expect(denied.status, path).toBe(403)
+      }
+      for (const [method, path] of [
+        ['POST', '/api/v1/techniques'],
+        ['PATCH', '/api/v1/techniques/' + push],
+      ] as const) {
         const response = await app.request(path, { method, headers: { origin: config.appOrigin } })
         expect(response.status, path).toBe(401)
         expect(response.headers.get('cache-control')).toBe('private, no-store')
@@ -372,10 +589,14 @@ describe('discovery boundaries without PostgreSQL', () => {
     }) as unknown as typeof offline.$client.query
     try {
       await searchAssets(offline, mcp, { query: input, techniqueIds: [push], domains: ['lighting'] })
+      const beforeSuggestions = statements.length
       await getSearchSuggestions(offline, mcp, input)
+      const suggestionQueries = statements.slice(beforeSuggestions).filter(query => query.includes('from "assets"'))
+      expect(suggestionQueries).toHaveLength(1)
+      expect(suggestionQueries[0]).not.toContain('count(*)')
       await getDiscoverFeed(offline, mcp)
       const queries = statements.filter(query => query.includes('from "assets"'))
-      expect(queries).toHaveLength(8)
+      expect(queries).toHaveLength(7)
       expect(queries.find(q => q.includes('row_number() over'))).toContain('partition by "assets"."media_type"')
       const recent = queries.find(q => q.includes('order by "assets"."updated_at" desc'))
       expect(recent).toMatch(/and "assets"\."space_type" = \$\d+\) order by/)
@@ -393,6 +614,15 @@ describe('discovery boundaries without PostgreSQL', () => {
       expect(queries[0]).toContain('"assets"."search_tokens" like')
       expect(queries[0]).toContain('= any(array(select u.id from assets u')
       expect(queries[0]).not.toMatch(/\bunion\b/i)
+      statements.length = 0
+      await searchAssets(offline, web)
+      await getDiscoverFeed(offline, web)
+      const cards = statements.filter(query => query.includes('"motion_kind"'))
+      expect(cards).toHaveLength(3)
+      for (const query of cards) {
+        expect(query).toContain('sha256(convert_to("motion_code", \'UTF8\'))')
+        expect(query).not.toContain(', "motion_code",')
+      }
     } finally { await offline.$client.end() }
   })
 })

@@ -135,8 +135,14 @@ export async function processVideoBasicFile(localPath: string, workDir: string) 
   const grid = join(workDir, 'grid.png')
   const filmstrip = join(workDir, 'filmstrip.webp')
   // PNG intermediates also work with minimal ffmpeg distributions without libwebp.
+  // Sample across the clip and downscale before buffering up to 30 frames.
+  // Prefer a representative non-black frame, falling back to the first for all-dark clips.
   const graph = `[0:v:0]trim=end_frame=${maxFrames},setpts=PTS-STARTPTS,split=2[p][s];` +
-    '[p]trim=end_frame=1,scale=1600:1600:force_original_aspect_ratio=decrease[poster];' +
+    `[p]select='isnan(prev_selected_t)+gte(t-prev_selected_t,${seconds}/30)',trim=end_frame=30,` +
+    'scale=1600:1600:force_original_aspect_ratio=decrease,split=2[samples][fallback];' +
+    '[samples]blackframe=amount=0,metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less,' +
+    'thumbnail=n=30,setpts=PTS-STARTPTS[best];[fallback]trim=end_frame=1[first];' +
+    '[best][first]concat=n=2:v=1:a=0,trim=end_frame=1[poster];' +
     `[s]scale=192:108:force_original_aspect_ratio=decrease,pad=192:108:(ow-iw)/2:(oh-ih)/2,` +
     `fps=20/${seconds}:round=up,tpad=stop_mode=clone:stop=20,tile=5x4:nb_frames=20[strip]`
   await run('ffmpeg', ['-v', 'error', '-xerror', ...input, '-t', String(maxSeconds), '-i', localPath,

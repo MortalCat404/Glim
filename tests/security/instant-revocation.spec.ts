@@ -44,7 +44,7 @@ async function taxonomy(session: McpSession, expected: 200 | 401) {
   if (expected === 200) {
     const result = await call
     expect(result.isError).not.toBe(true)
-    expect(result.structuredContent?.domains).toHaveLength(7)
+    expect(result.structuredContent?.domains).toHaveLength(11)
   } else {
     await expect.soft(call).rejects.toThrow()
   }

@@ -26,10 +26,12 @@ export function registerEventRoutes(app: ApiApp, deps: ApiDeps) {
     c.header('Content-Type', 'text/event-stream; charset=utf-8')
     c.header('X-Accel-Buffering', 'no')
     return stream(c, async output => {
+      if (deps.shutdownSignal?.aborted) return
       const stop = new AbortController()
       const abort = () => stop.abort()
       output.onAbort(abort)
       c.req.raw.signal.addEventListener('abort', abort, { once: true })
+      deps.shutdownSignal?.addEventListener('abort', abort, { once: true })
       try {
         await output.write(': connected\n\n')
         let nextPing = Date.now() + heartbeat
@@ -77,6 +79,7 @@ export function registerEventRoutes(app: ApiApp, deps: ApiDeps) {
         }
       } finally {
         c.req.raw.signal.removeEventListener('abort', abort)
+        deps.shutdownSignal?.removeEventListener('abort', abort)
       }
     }, async () => { /* End on abort, authorization loss or database failure. Reconnect authenticates again. */ })
   }))

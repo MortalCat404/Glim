@@ -8,8 +8,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Glim motion preview</title>
     <style>
-      :root { color-scheme: dark; background: #09080e; color: #faf8ff; font: 100%/1.5 system-ui, sans-serif; }
-      :root[data-theme="light"] { color-scheme: light; background: #faf8ff; color: #14111b; }
+      :root {
+        color-scheme: dark; background: #09080e; color: #faf8ff; font: 100%/1.5 system-ui, sans-serif;
+        --background: #09080e; --foreground: #faf8ff;
+        --card: #13111c; --card-foreground: #faf8ff;
+        --popover: #13111c; --popover-foreground: #faf8ff;
+        --primary: #faf8ff; --primary-foreground: #14111b;
+        --secondary: #221f30; --secondary-foreground: #faf8ff;
+        --muted: #1c1928; --muted-foreground: #a29eb8;
+        --accent: #262238; --accent-foreground: #faf8ff;
+        --destructive: #ef4444; --destructive-foreground: #faf8ff;
+        --border: #2c2840; --input: #2c2840; --ring: #8983ff;
+        --radius: 0.625rem;
+      }
+      :root[data-theme="light"] {
+        color-scheme: light; background: #faf8ff; color: #14111b;
+        --background: #faf8ff; --foreground: #14111b;
+        --card: #ffffff; --card-foreground: #14111b;
+        --popover: #ffffff; --popover-foreground: #14111b;
+        --primary: #18181b; --primary-foreground: #fafafa;
+        --secondary: #f4f4f5; --secondary-foreground: #18181b;
+        --muted: #f4f4f5; --muted-foreground: #71717a;
+        --accent: #f4f4f5; --accent-foreground: #18181b;
+        --destructive: #ef4444; --destructive-foreground: #fafafa;
+        --border: #e4e4e7; --input: #e4e4e7; --ring: #6c4acc;
+      }
       body { margin: 0; }
       #stage { display: grid; min-height: 100dvh; place-items: center; }
       #failure { max-width: 34rem; margin: 0 auto; padding: 1.5rem; overflow-wrap: anywhere; }
@@ -24,6 +47,27 @@
     </style>
     <style type="text/tailwindcss">
       @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+      @theme inline {
+        --color-background: var(--background);
+        --color-foreground: var(--foreground);
+        --color-card: var(--card);
+        --color-card-foreground: var(--card-foreground);
+        --color-popover: var(--popover);
+        --color-popover-foreground: var(--popover-foreground);
+        --color-primary: var(--primary);
+        --color-primary-foreground: var(--primary-foreground);
+        --color-secondary: var(--secondary);
+        --color-secondary-foreground: var(--secondary-foreground);
+        --color-muted: var(--muted);
+        --color-muted-foreground: var(--muted-foreground);
+        --color-accent: var(--accent);
+        --color-accent-foreground: var(--accent-foreground);
+        --color-destructive: var(--destructive);
+        --color-destructive-foreground: var(--destructive-foreground);
+        --color-border: var(--border);
+        --color-input: var(--input);
+        --color-ring: var(--ring);
+      }
     </style>
   </head>
   <body>
